@@ -1,0 +1,2353 @@
+{
+  "format": "crtalo-pack/1",
+  "id": "uml",
+  "name": "UML",
+  "version": "1.0.0",
+  "license": {
+    "name": "MIT",
+    "url": "https://opensource.org/licenses/MIT",
+    "attribution": "Crtalo authors"
+  },
+  "description": "Use case, structure, state and activity shapes for native UML diagrams, with relationship defaults.",
+  "categories": [
+    {
+      "id": "use-case",
+      "name": "Use case"
+    },
+    {
+      "id": "structure",
+      "name": "Structure"
+    },
+    {
+      "id": "state",
+      "name": "State"
+    },
+    {
+      "id": "activity",
+      "name": "Activity"
+    }
+  ],
+  "tokens": {},
+  "shapes": [
+    {
+      "id": "actor",
+      "name": "Actor",
+      "category": "use-case",
+      "keywords": [
+        "stick figure",
+        "person",
+        "user",
+        "role",
+        "external",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        60,
+        90
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0.5000 0.0300 C0.5718 0.0300 0.6300 0.0681 0.6300 0.1150 C0.6300 0.1619 0.5718 0.2000 0.5000 0.2000 C0.4282 0.2000 0.3700 0.1619 0.3700 0.1150 C0.3700 0.0681 0.4282 0.0300 0.5000 0.0300 Z",
+          "paint": "stroke",
+          "width": 1.6
+        },
+        {
+          "d": "M0.5 0.20 L0.5 0.58 M0.18 0.34 L0.82 0.34 M0.5 0.58 L0.22 0.96 M0.5 0.58 L0.78 0.96",
+          "paint": "stroke",
+          "width": 1.6
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.03
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.82,
+            0.34
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.96
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.18,
+            0.34
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.4
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "association"
+    },
+    {
+      "id": "use-case",
+      "name": "Use case",
+      "category": "use-case",
+      "keywords": [
+        "usecase",
+        "use case",
+        "oval",
+        "ellipse",
+        "goal",
+        "action",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        72
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0.5000 0.0000 C0.7761 0.0000 1.0000 0.2239 1.0000 0.5000 C1.0000 0.7761 0.7761 1.0000 0.5000 1.0000 C0.2239 1.0000 0.0000 0.7761 0.0000 0.5000 C0.0000 0.2239 0.2239 0.0000 0.5000 0.0000 Z"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.2,
+          0.28,
+          0.6,
+          0.44
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "association"
+    },
+    {
+      "id": "system-boundary",
+      "name": "System boundary",
+      "category": "use-case",
+      "keywords": [
+        "system",
+        "boundary",
+        "frame",
+        "container",
+        "scope",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        240,
+        160
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L1 0 L1 1 L0 1 Z"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.04,
+          0.04,
+          0.52,
+          0.16
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "association"
+    },
+    {
+      "id": "collaboration",
+      "name": "Collaboration",
+      "category": "use-case",
+      "keywords": [
+        "collaboration",
+        "use case",
+        "ellipse",
+        "dashed",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        72
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0.5000 0.0000 C0.7761 0.0000 1.0000 0.2239 1.0000 0.5000 C1.0000 0.7761 0.7761 1.0000 0.5000 1.0000 C0.2239 1.0000 0.0000 0.7761 0.0000 0.5000 C0.0000 0.2239 0.2239 0.0000 0.5000 0.0000 Z",
+          "dash": "dashed"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.2,
+          0.28,
+          0.6,
+          0.44
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "association"
+    },
+    {
+      "id": "note",
+      "name": "Note",
+      "category": "structure",
+      "keywords": [
+        "note",
+        "comment",
+        "annotation",
+        "folded",
+        "remark",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        160,
+        90
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L0.82 0 L1 0.18 L1 1 L0 1 Z"
+        },
+        {
+          "d": "M0.82 0 L0.82 0.18 L1 0.18",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.07,
+          0.15,
+          0.68,
+          0.72
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "dependency"
+    },
+    {
+      "id": "package",
+      "name": "Package",
+      "category": "structure",
+      "keywords": [
+        "package",
+        "folder",
+        "tab",
+        "namespace",
+        "module",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        180,
+        120
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L0.42 0 L0.5 0.18 L1 0.18 L1 1 L0 1 Z"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.1,
+          0.3,
+          0.8,
+          0.45
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "association"
+    },
+    {
+      "id": "component",
+      "name": "Component",
+      "category": "structure",
+      "keywords": [
+        "component",
+        "module",
+        "plug",
+        "part",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        180,
+        100
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L1 0 L1 1 L0 1 Z"
+        },
+        {
+          "d": "M0.72 0.12 L0.92 0.12 L0.92 0.4 L0.72 0.4 Z M0.66 0.18 L0.72 0.18 M0.66 0.24 L0.72 0.24 M0.66 0.3 L0.72 0.3 M0.66 0.36 L0.72 0.36",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.44,
+          0.84,
+          0.44
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "association"
+    },
+    {
+      "id": "node",
+      "name": "Node",
+      "category": "structure",
+      "keywords": [
+        "node",
+        "device",
+        "3d",
+        "box",
+        "server",
+        "deployment",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        180,
+        120
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0.22 L0.16 0 L1 0 L1 0.78 L0.84 1 L0 1 Z"
+        },
+        {
+          "d": "M0 0.22 L0.84 0.22 L0.84 1 M0.84 0.22 L1 0",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.07,
+          0.36,
+          0.68,
+          0.52
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "association"
+    },
+    {
+      "id": "artifact",
+      "name": "Artifact",
+      "category": "structure",
+      "keywords": [
+        "artifact",
+        "document",
+        "dog-ear",
+        "file",
+        "deployment",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        110
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L0.78 0 L1 0.22 L1 1 L0 1 Z"
+        },
+        {
+          "d": "M0.78 0 L0.78 0.22 L1 0.22",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.28,
+          0.66,
+          0.6
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "association"
+    },
+    {
+      "id": "interface-lollipop",
+      "name": "Interface lollipop",
+      "category": "structure",
+      "keywords": [
+        "interface",
+        "lollipop",
+        "provided",
+        "ball",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        64,
+        80
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0.5000 0.0400 C0.5773 0.0400 0.6400 0.1027 0.6400 0.1800 C0.6400 0.2573 0.5773 0.3200 0.5000 0.3200 C0.4227 0.3200 0.3600 0.2573 0.3600 0.1800 C0.3600 0.1027 0.4227 0.0400 0.5000 0.0400 Z"
+        },
+        {
+          "d": "M0.5 0.32 L0.5 1",
+          "paint": "stroke",
+          "width": 1.6
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "realization"
+    },
+    {
+      "id": "required-interface",
+      "name": "Required interface (socket)",
+      "category": "structure",
+      "keywords": [
+        "interface",
+        "socket",
+        "required",
+        "cup",
+        "dependency",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        64,
+        80
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0.5 0.04 C0.577 0.04 0.64 0.103 0.64 0.18 C0.64 0.257 0.577 0.32 0.5 0.32",
+          "paint": "stroke",
+          "width": 1.6
+        },
+        {
+          "d": "M0.64 0.18 L0.64 1",
+          "paint": "stroke",
+          "width": 1.6
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "dependency"
+    },
+    {
+      "id": "port",
+      "name": "Port",
+      "category": "structure",
+      "keywords": [
+        "port",
+        "small square",
+        "interface",
+        "component",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        24,
+        24
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0.1 0.1 L0.9 0.1 L0.9 0.9 L0.1 0.9 Z"
+        }
+      ],
+      "label": {
+        "at": "none"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "association"
+    },
+    {
+      "id": "initial",
+      "name": "Initial state",
+      "category": "state",
+      "keywords": [
+        "initial",
+        "start",
+        "pseudo state",
+        "filled circle",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        24,
+        24
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5000 0.0400 C0.7541 0.0400 0.9600 0.2459 0.9600 0.5000 C0.9600 0.7541 0.7541 0.9600 0.5000 0.9600 C0.2459 0.9600 0.0400 0.7541 0.0400 0.5000 C0.0400 0.2459 0.2459 0.0400 0.5000 0.0400 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "final",
+      "name": "Final state",
+      "category": "state",
+      "keywords": [
+        "final",
+        "end",
+        "bullseye",
+        "stop",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        26,
+        26
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5000 0.0400 C0.7541 0.0400 0.9600 0.2459 0.9600 0.5000 C0.9600 0.7541 0.7541 0.9600 0.5000 0.9600 C0.2459 0.9600 0.0400 0.7541 0.0400 0.5000 C0.0400 0.2459 0.2459 0.0400 0.5000 0.0400 Z"
+        },
+        {
+          "d": "M0.5000 0.2400 C0.6436 0.2400 0.7600 0.3564 0.7600 0.5000 C0.7600 0.6436 0.6436 0.7600 0.5000 0.7600 C0.3564 0.7600 0.2400 0.6436 0.2400 0.5000 C0.2400 0.3564 0.3564 0.2400 0.5000 0.2400 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "state",
+      "name": "State",
+      "category": "state",
+      "keywords": [
+        "state",
+        "rounded",
+        "entry",
+        "do",
+        "exit",
+        "status",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        160,
+        84
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0.120 0.000 L0.880 0.000 Q1.000 0.000 1.000 0.120 L1.000 0.880 Q1.000 1.000 0.880 1.000 L0.120 1.000 Q0.000 1.000 0.000 0.880 L0.000 0.120 Q0.000 0.000 0.120 0.000 Z"
+        },
+        {
+          "d": "M0.06 0.6 L0.94 0.6",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.1,
+          0.84,
+          0.42
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "choice",
+      "name": "Choice",
+      "category": "state",
+      "keywords": [
+        "choice",
+        "decision",
+        "branch",
+        "diamond",
+        "pseudo state",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        44,
+        44
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5 0 L1 0.5 L0.5 1 L0 0.5 Z"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "junction",
+      "name": "Junction",
+      "category": "state",
+      "keywords": [
+        "junction",
+        "merge",
+        "small circle",
+        "pseudo state",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        18,
+        18
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5000 0.1300 C0.7043 0.1300 0.8700 0.2957 0.8700 0.5000 C0.8700 0.7043 0.7043 0.8700 0.5000 0.8700 C0.2957 0.8700 0.1300 0.7043 0.1300 0.5000 C0.1300 0.2957 0.2957 0.1300 0.5000 0.1300 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "fork-join",
+      "name": "Fork / join",
+      "category": "state",
+      "keywords": [
+        "fork",
+        "join",
+        "bar",
+        "synchronization",
+        "concurrency",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        6,
+        80
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L1 0 L1 1 L0 1 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "p1",
+          "at": [
+            0.5,
+            0.1
+          ]
+        },
+        {
+          "name": "p2",
+          "at": [
+            0.5,
+            0.3
+          ]
+        },
+        {
+          "name": "p3",
+          "at": [
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "name": "p4",
+          "at": [
+            0.5,
+            0.7
+          ]
+        },
+        {
+          "name": "p5",
+          "at": [
+            0.5,
+            0.9
+          ]
+        },
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "shallow-history",
+      "name": "Shallow history",
+      "category": "state",
+      "keywords": [
+        "history",
+        "shallow",
+        "pseudo state",
+        "h",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        32,
+        32
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5000 0.0400 C0.7541 0.0400 0.9600 0.2459 0.9600 0.5000 C0.9600 0.7541 0.7541 0.9600 0.5000 0.9600 C0.2459 0.9600 0.0400 0.7541 0.0400 0.5000 C0.0400 0.2459 0.2459 0.0400 0.5000 0.0400 Z"
+        },
+        {
+          "d": "M0.38 0.3 L0.38 0.7 M0.62 0.3 L0.62 0.7 M0.38 0.5 L0.62 0.5",
+          "paint": "stroke",
+          "width": 1.2
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "deep-history",
+      "name": "Deep history",
+      "category": "state",
+      "keywords": [
+        "history",
+        "deep",
+        "pseudo state",
+        "h star",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        34,
+        34
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5000 0.0400 C0.7541 0.0400 0.9600 0.2459 0.9600 0.5000 C0.9600 0.7541 0.7541 0.9600 0.5000 0.9600 C0.2459 0.9600 0.0400 0.7541 0.0400 0.5000 C0.0400 0.2459 0.2459 0.0400 0.5000 0.0400 Z"
+        },
+        {
+          "d": "M0.34 0.36 L0.34 0.74 M0.56 0.36 L0.56 0.74 M0.34 0.55 L0.56 0.55",
+          "paint": "stroke",
+          "width": 1.1
+        },
+        {
+          "d": "M0.64 0.25 L0.74 0.25 M0.69 0.2 L0.69 0.3 M0.655 0.215 L0.725 0.285 M0.725 0.215 L0.655 0.285",
+          "paint": "stroke",
+          "width": 0.7
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "terminate",
+      "name": "Terminate",
+      "category": "state",
+      "keywords": [
+        "terminate",
+        "end",
+        "cross",
+        "x",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        28,
+        28
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.15 0.15 L0.85 0.85 M0.85 0.15 L0.15 0.85",
+          "paint": "stroke",
+          "width": 2.0
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "action",
+      "name": "Action",
+      "category": "activity",
+      "keywords": [
+        "action",
+        "activity",
+        "rounded",
+        "step",
+        "task",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        160,
+        68
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0.220 0.000 L0.780 0.000 Q1.000 0.000 1.000 0.220 L1.000 0.780 Q1.000 1.000 0.780 1.000 L0.220 1.000 Q0.000 1.000 0.000 0.780 L0.000 0.220 Q0.000 0.000 0.220 0.000 Z"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.12,
+          0.84,
+          0.76
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "decision",
+      "name": "Decision / merge",
+      "category": "activity",
+      "keywords": [
+        "decision",
+        "merge",
+        "branch",
+        "diamond",
+        "activity",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        72,
+        72
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5 0 L1 0.5 L0.5 1 L0 0.5 Z"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "activity-fork-join",
+      "name": "Activity fork / join",
+      "category": "activity",
+      "keywords": [
+        "fork",
+        "join",
+        "bar",
+        "activity",
+        "concurrency",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        8,
+        80
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L1 0 L1 1 L0 1 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "p1",
+          "at": [
+            0.5,
+            0.1
+          ]
+        },
+        {
+          "name": "p2",
+          "at": [
+            0.5,
+            0.3
+          ]
+        },
+        {
+          "name": "p3",
+          "at": [
+            0.5,
+            0.5
+          ]
+        },
+        {
+          "name": "p4",
+          "at": [
+            0.5,
+            0.7
+          ]
+        },
+        {
+          "name": "p5",
+          "at": [
+            0.5,
+            0.9
+          ]
+        },
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "object-node",
+      "name": "Object node",
+      "category": "activity",
+      "keywords": [
+        "object",
+        "data",
+        "data store",
+        "rectangle",
+        "activity",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        140,
+        68
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L1 0 L1 1 L0 1 Z"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.14,
+          0.84,
+          0.72
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "send-signal",
+      "name": "Send signal",
+      "category": "activity",
+      "keywords": [
+        "send",
+        "signal",
+        "event",
+        "pentagon",
+        "activity",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        66
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L0.82 0 L1 0.5 L0.82 1 L0 1 Z"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.06,
+          0.1,
+          0.66,
+          0.8
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "accept-event",
+      "name": "Accept event",
+      "category": "activity",
+      "keywords": [
+        "accept",
+        "event",
+        "concave",
+        "signal",
+        "activity",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        66
+      ],
+      "keep_aspect": false,
+      "parts": [
+        {
+          "d": "M0 0 L1 0 L1 1 L0 1 L0.22 0.5 Z"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.3,
+          0.1,
+          0.64,
+          0.8
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "time-event",
+      "name": "Time event",
+      "category": "activity",
+      "keywords": [
+        "time",
+        "event",
+        "hourglass",
+        "timer",
+        "activity",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        56,
+        64
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.08 0 L0.92 0 L0.56 0.5 L0.92 1 L0.08 1 L0.44 0.5 Z"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "activity-final",
+      "name": "Activity final",
+      "category": "activity",
+      "keywords": [
+        "activity final",
+        "end",
+        "bullseye",
+        "final node",
+        "activity",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        26,
+        26
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5000 0.0400 C0.7541 0.0400 0.9600 0.2459 0.9600 0.5000 C0.9600 0.7541 0.7541 0.9600 0.5000 0.9600 C0.2459 0.9600 0.0400 0.7541 0.0400 0.5000 C0.0400 0.2459 0.2459 0.0400 0.5000 0.0400 Z"
+        },
+        {
+          "d": "M0.5000 0.2400 C0.6436 0.2400 0.7600 0.3564 0.7600 0.5000 C0.7600 0.6436 0.6436 0.7600 0.5000 0.7600 C0.3564 0.7600 0.2400 0.6436 0.2400 0.5000 C0.2400 0.3564 0.3564 0.2400 0.5000 0.2400 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    },
+    {
+      "id": "flow-final",
+      "name": "Flow final",
+      "category": "activity",
+      "keywords": [
+        "flow final",
+        "end",
+        "circled x",
+        "final node",
+        "activity",
+        "uml"
+      ],
+      "type": "path",
+      "size": [
+        28,
+        28
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5000 0.0400 C0.7541 0.0400 0.9600 0.2459 0.9600 0.5000 C0.9600 0.7541 0.7541 0.9600 0.5000 0.9600 C0.2459 0.9600 0.0400 0.7541 0.0400 0.5000 C0.0400 0.2459 0.2459 0.0400 0.5000 0.0400 Z"
+        },
+        {
+          "d": "M0.31 0.31 L0.69 0.69 M0.69 0.31 L0.31 0.69",
+          "paint": "stroke",
+          "width": 1.6
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.0
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            1.0,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            1.0
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.0,
+            0.5
+          ]
+        },
+        {
+          "name": "c",
+          "at": [
+            0.5,
+            0.5
+          ]
+        }
+      ],
+      "style": {
+        "fill": "paper",
+        "stroke": "ink",
+        "stroke_width": 2
+      },
+      "default_relation": "transition"
+    }
+  ]
+}

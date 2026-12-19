@@ -246,7 +246,8 @@ fn search_ranks_name_over_keywords() {
         ),
     );
     let mut registry = Registry::load_in(&root, &Settings::default());
-    let results = registry.search("queue", &Filter::default(), 20);
+    let in_alpha = Filter::pack("alpha");
+    let results = registry.search("queue", &in_alpha, 20);
     let ids: Vec<&str> = results
         .iter()
         .map(|(_, shape, _)| shape.id.as_str())
@@ -260,12 +261,12 @@ fn search_ranks_name_over_keywords() {
     assert!(results[0].2 > results[1].2, "name beats keyword");
     assert_eq!(results.len(), 3);
 
-    let limited = registry.search("queue", &Filter::default(), 1);
+    let limited = registry.search("queue", &in_alpha, 1);
     assert_eq!(limited.len(), 1);
     assert_eq!(limited[0].1.id, "queue");
-    assert!(registry.search("queue", &Filter::default(), 0).is_empty());
+    assert!(registry.search("queue", &in_alpha, 0).is_empty());
 
-    let by_category = registry.search("core", &Filter::default(), 20);
+    let by_category = registry.search("core", &in_alpha, 20);
     assert_eq!(by_category.len(), 3, "category name matches all three");
     let only_pack = registry.search("queue", &Filter::pack("alpha"), 20);
     assert_eq!(only_pack.len(), 3);
@@ -282,6 +283,7 @@ fn search_ranks_name_over_keywords() {
     let by_kind = registry.search(
         "queue",
         &Filter {
+            pack: Some("alpha".into()),
             kind: Some(ShapeType::Icon),
             ..Default::default()
         },
@@ -291,6 +293,7 @@ fn search_ranks_name_over_keywords() {
     let by_kind = registry.search(
         "queue",
         &Filter {
+            pack: Some("alpha".into()),
             kind: Some(ShapeType::Path),
             ..Default::default()
         },
@@ -302,7 +305,7 @@ fn search_ranks_name_over_keywords() {
     assert!(registry.toggle_favourite("alpha/worker"));
     assert!(registry.is_favourite("alpha/worker"));
     registry.record_recent("alpha/queue");
-    let boosted = registry.search("queue", &Filter::default(), 20);
+    let boosted = registry.search("queue", &in_alpha, 20);
     let score_of = |list: &[(&LoadedPack, &PackShape, i32)], id: &str| {
         list.iter()
             .find(|(_, s, _)| s.id == id)
@@ -335,12 +338,13 @@ fn disabled_packs_are_not_searched() {
         ),
     );
     let settings = Settings {
-        packs_disabled: vec!["alpha".into(), "test".into()],
+        packs_disabled: vec!["alpha".into(), "test".into(), "uml".into()],
         ..Settings::default()
     };
     let mut registry = Registry::load_in(&root, &settings);
     assert!(!registry.enabled("alpha"));
     assert!(!registry.enabled("test"));
+    assert!(!registry.enabled("uml"));
     assert!(registry.search("queue", &Filter::default(), 20).is_empty());
     assert!(
         registry
@@ -844,4 +848,275 @@ fn shared_scorer_keeps_palette_weights_and_empty_query() {
     assert_eq!(score_text("history", &fields), Some(60));
     assert_eq!(score_text("undo zzznope", &fields), None);
     assert!(score_text("slct", &fields).is_some());
+}
+
+fn bundled_uml() -> format::Pack {
+    let (_, text) = BUNDLED
+        .iter()
+        .find(|(id, _)| *id == "uml")
+        .expect("the UML pack is bundled");
+    parse_and_validate(text.as_bytes())
+        .expect("the UML pack validates")
+        .0
+}
+
+#[test]
+fn uml_pack_has_documented_shapes_categories_and_default_relations() {
+    use crate::scene::Relation;
+    let pack = bundled_uml();
+    assert_eq!(pack.id, "uml");
+    assert_eq!(
+        pack.categories
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["use-case", "structure", "state", "activity"]
+    );
+    let expected: &[(&str, &[&str])] = &[
+        (
+            "use-case",
+            &["actor", "use-case", "system-boundary", "collaboration"],
+        ),
+        (
+            "structure",
+            &[
+                "note",
+                "package",
+                "component",
+                "node",
+                "artifact",
+                "interface-lollipop",
+                "required-interface",
+                "port",
+            ],
+        ),
+        (
+            "state",
+            &[
+                "initial",
+                "final",
+                "state",
+                "choice",
+                "junction",
+                "fork-join",
+                "shallow-history",
+                "deep-history",
+                "terminate",
+            ],
+        ),
+        (
+            "activity",
+            &[
+                "action",
+                "decision",
+                "activity-fork-join",
+                "object-node",
+                "send-signal",
+                "accept-event",
+                "time-event",
+                "activity-final",
+                "flow-final",
+            ],
+        ),
+    ];
+    for (category, ids) in expected {
+        for id in *ids {
+            let shape = pack
+                .shapes
+                .iter()
+                .find(|s| s.id == *id)
+                .unwrap_or_else(|| panic!("missing UML shape {id}"));
+            assert_eq!(shape.category.as_deref(), Some(*category), "{id}");
+            assert_eq!(shape.kind, ShapeType::Path, "{id}");
+            let ports: Vec<String> = shape.ports.list().into_iter().map(|p| p.name).collect();
+            for required in ["n", "e", "s", "w", "c"] {
+                assert!(
+                    ports.iter().any(|p| p == required),
+                    "{id} has no {required} port: {ports:?}"
+                );
+            }
+            if id.starts_with("fork-join") || *id == "activity-fork-join" {
+                for p in ["p1", "p2", "p3", "p4", "p5"] {
+                    assert!(ports.iter().any(|port| port == p), "{id} has no {p}");
+                }
+            }
+            let relation = shape
+                .default_relation
+                .as_deref()
+                .unwrap_or_else(|| panic!("{id} has no default_relation"));
+            let relation = Relation::parse(&relation.to_lowercase())
+                .unwrap_or_else(|| panic!("{id} has unknown relation {relation}"));
+            let wanted = match *id {
+                "actor" | "use-case" | "system-boundary" | "collaboration" | "package"
+                | "component" | "node" | "artifact" | "port" => Relation::Association,
+                "note" | "required-interface" => Relation::Dependency,
+                "interface-lollipop" => Relation::Realization,
+                _ => Relation::Transition,
+            };
+            assert_eq!(relation, wanted, "{id}");
+            assert!(!crate::uml::relation::title(relation).is_empty());
+        }
+    }
+    assert_eq!(pack.shapes.len(), 30);
+    assert_eq!(
+        crate::packs::default_relation("uml", "actor"),
+        Some(Relation::Association)
+    );
+    assert_eq!(
+        crate::packs::default_relation("uml", "state"),
+        Some(Relation::Transition)
+    );
+    assert_eq!(
+        crate::packs::default_relation("uml", "send-signal"),
+        Some(Relation::Transition)
+    );
+    assert_eq!(crate::packs::default_relation("uml", "missing"), None);
+    assert_eq!(
+        crate::packs::default_relation("test", "exclusive-gateway"),
+        None
+    );
+}
+
+#[test]
+fn bundled_shapes_have_ports_and_inside_labels_within_the_outline() {
+    use crate::geometry::Point;
+    for (id, text) in BUNDLED {
+        let (pack, _) =
+            parse_and_validate(text.as_bytes()).unwrap_or_else(|e| panic!("bundled {id}: {e}"));
+        for shape in &pack.shapes {
+            if shape.kind != ShapeType::Path {
+                continue;
+            }
+            assert!(
+                !shape.ports.list().is_empty(),
+                "{id}/{} has no ports",
+                shape.id
+            );
+            if shape.label.at != LabelAt::Inside {
+                continue;
+            }
+            let e = crate::shape::element(
+                "probe",
+                0.0,
+                0.0,
+                shape.size[0],
+                shape.size[1],
+                crate::shape::from_pack_shape(&pack.id, &pack.version, shape),
+            );
+            let (rings, rule) = crate::shape::outline_rings(&e)
+                .unwrap_or_else(|| panic!("{}/{} has no outline to hold its label", id, shape.id));
+            let [x, y, w, h] = shape.label.label_box.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            let samples: [Point; 5] = [
+                [x * e.w, y * e.h],
+                [(x + w) * e.w, y * e.h],
+                [x * e.w, (y + h) * e.h],
+                [(x + w) * e.w, (y + h) * e.h],
+                [(x + w / 2.0) * e.w, (y + h / 2.0) * e.h],
+            ];
+            for p in samples {
+                let winding: i32 = rings
+                    .iter()
+                    .map(|ring| crate::geometry::winding(p, ring))
+                    .sum();
+                let inside = match rule {
+                    super::format::FillRule::NonZero => winding != 0,
+                    super::format::FillRule::EvenOdd => winding % 2 != 0,
+                };
+                assert!(
+                    inside,
+                    "{}/{} label point {p:?} is outside its outline",
+                    id, shape.id
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn uml_shapes_expand_into_strokes_at_every_hand() {
+    use crate::scene::{Brush, Hand, StencilRef};
+    let pack = bundled_uml();
+    let hands = [
+        Hand::Clean,
+        Hand::Careful,
+        Hand::Sketch,
+        Hand::Loose,
+        Hand::Mine,
+    ];
+    for shape in &pack.shapes {
+        let mut e = crate::shape::element(
+            &format!("uml-{}", shape.id),
+            10.0,
+            20.0,
+            shape.size[0],
+            shape.size[1],
+            crate::shape::from_pack_shape(&pack.id, &pack.version, shape),
+        );
+        let style = shape.style.clone().unwrap_or_default();
+        e.style.fill = style.fill;
+        e.style.stroke = style.stroke;
+        e.style.stroke_width = style.stroke_width;
+        e.style.fill_style = crate::scene::FillStyle::Solid;
+        e.label = Some(shape.name.clone());
+        e.brush = Some(Brush::Ink);
+        e.stencil = Some(StencilRef {
+            pack: pack.id.clone(),
+            id: shape.id.clone(),
+            version: pack.version.clone(),
+        });
+        for hand in hands {
+            e.hand = Some(hand);
+            let children = crate::shape::expand(&e)
+                .unwrap_or_else(|err| panic!("{}/{} at {hand:?}: {}", pack.id, shape.id, err));
+            let freehands: Vec<_> = children.iter().filter(|c| c.kind == "freehand").collect();
+            assert_eq!(
+                freehands.len(),
+                shape.parts.len(),
+                "{}/{} at {hand:?}",
+                pack.id,
+                shape.id
+            );
+            let mut points = 0usize;
+            for child in &freehands {
+                let d = child.d.as_deref().expect("a shape part has a path");
+                let rings = crate::geometry::svg_path(d);
+                assert!(!rings.is_empty(), "{}/{} part is empty", pack.id, shape.id);
+                points += rings.iter().map(Vec::len).sum::<usize>();
+            }
+            assert!(points > 1, "{}/{} is blank at {hand:?}", pack.id, shape.id);
+            if shape.label.at != LabelAt::None {
+                assert!(
+                    children.iter().any(
+                        |c| c.kind == "text" && c.label.as_deref() == Some(shape.name.as_str())
+                    ),
+                    "{}/{} has no label at {hand:?}",
+                    pack.id,
+                    shape.id
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn uml_pack_is_bundled_and_searchable() {
+    let root = temp_root("uml-search");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (pack, shape) = registry.shape("uml", "state").expect("bundled UML state");
+    assert_eq!(pack.meta.name, "UML");
+    assert_eq!(pack.source, PackSource::Bundled);
+    assert_eq!(shape.default_relation.as_deref(), Some("transition"));
+    let hits = registry.search("hourglass", &Filter::all(), 10);
+    assert!(
+        hits.iter()
+            .any(|(p, s, _)| p.meta.id == "uml" && s.id == "time-event"),
+        "search hourglass -> {hits:?}"
+    );
+    let actors = registry.search("actor", &Filter::all(), 10);
+    assert!(
+        actors
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "uml" && s.id == "actor"),
+        "search actor -> {actors:?}"
+    );
 }

@@ -36,6 +36,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Shape pack format and registry.** `crtalo pack validate|install|remove|list|build` validates, installs, lists and builds local shape packs from SVG folders; search ranks shapes across bundled and user packs.
 - **Vector shape elements and named ports.** A `shape` element saves pack or hand-made path parts in a unit box (outline, stroke, ink and fill paints, labels, aspect fit) and expands through the source-element dispatcher for render, export, replay and inspect; elements can carry named ports, arrows bind to port fractions that follow resizes, and connector ends snap to nearby ports with accent dots while dragging (Alt disables port snapping and binds to the edge).
 - **Bundled shape packs.** Five MIT-licensed vector packs drawn for Crtalo ship compiled in: Flowchart (28 shapes), BPMN 2.0 (60 shapes including generated event/marker combinations, tasks, gateways and data), C4 model (people, systems, containers, components and boundaries with C4 colour tokens), Network (26 line icons) and Cloud (generic, 22 shapes), each with categories, search keywords, default sizes, labels, styles and ports; sources are in `assets/packs/src/*.py` with the generator in `assets/packs/src/generate.py`, and reviewed sheets live in `tests/golden/packs/`. See [Shape packs](docs/features/shape-packs.md).
+- **Bundled UML shape pack.** Original Crtalo artwork for use case, structure, state and activity notation (actor, use cases, boundaries, notes, packages, components, nodes, artifacts, interfaces, ports, initial/final/state shapes, choice, junction, fork/join, history, terminate, actions, decisions, object nodes, signals and events), each with named ports, label boxes and default relationship presets; connectors started on a state default to transition, an actor to association and a note to dependency.
 
 ### Changed
 
@@ -44,6 +45,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Fixed
 
 - **Dashed connectors in SVG.** Connector bodies honour their dash style instead of exporting solid.
+- **Vector shape zoom caching.** Shape outlines expanded into freehand children keep their wrapper zoom and origin in the ink cache key, so a shape does not stay at the first frame's scale after zoom or layout changes.
 
 ## [0.16.2] - 2026-12-18
 
