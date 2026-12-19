@@ -1,21 +1,22 @@
-//! Picture edits from the image toolbar: crop, redact, spotlight, trace and reset. They run the
-//! editor's own functions (`app::annotate`) on the picture's data, so a redaction is the same list the
-//! editor keeps, and exports and renders read it. A redaction hides pixels in what is drawn and
-//! exported. It does not change the picture file, which stays in the drawing's folder, and reset
-//! brings the whole picture back. Redaction therefore protects an export, not the source: the
+//! Picture edits from the image toolbar: crop, redact, blur, pixelate, spotlight, trace and reset.
+//! They run the editor's own functions (`app::annotate`) on the picture's data, so a redaction or
+//! obscured region is the same list the editor keeps, and exports and renders read it. A redaction
+//! hides pixels in what is drawn and exported; blur and pixelate obscure them from a casual look but
+//! are not a redaction. None of them changes the picture file, which stays in the drawing's folder,
+//! and reset brings the whole picture back. So redaction protects an export, not the source: the
 //! original file and the drawing's history are still there.
 //!
 //! Only draw mode may do this. Annotate marks up a picture and never changes it, so these are refused
 //! there. A locked picture is refused, and so is one the request may not change. Every check runs
 //! before the one change is committed, so a refused call leaves the drawing as it was.
-use super::args::{Field, Object, Problems};
+use super::args::{Field, Object, Problems, number};
 use super::draw::receipt;
 use super::{Draft, Host, Mode, Outcome};
 use crate::app::annotate::{
     MAX_REDACTIONS, crop_to, inside_picture, is_image, redact_picture, reset_picture,
-    spotlight_picture, toggle_trace,
+    spotlight_picture, to_original, toggle_trace,
 };
-use crate::scene::Element;
+use crate::scene::{Element, MAX_OBSCURE, MIN_OBSCURE, OBSCURE_PRESETS, Obscure, ObscureKind};
 use serde_json::{Value, json};
 
 const FIELDS: &[Field] = &[
@@ -23,15 +24,28 @@ const FIELDS: &[Field] = &[
     ("action", &["op"]),
     ("rect", &["region", "box", "area"]),
     ("on", &[]),
+    ("strength", &[]),
 ];
-/// The smallest side a crop, redaction or spotlight may have, in world units.
+/// The smallest side a crop, redaction, blur, pixelate or spotlight may have, in world units.
 const MIN_SIDE: f32 = 1.0;
-const ACTIONS: [&str; 5] = ["crop", "redact", "spotlight", "trace", "reset"];
+/// Most blurred and pixelated regions one picture may hold: the drawing format's limit.
+const MAX_OBSCURED: usize = 200;
+const ACTIONS: [&str; 7] = [
+    "crop",
+    "redact",
+    "blur",
+    "pixelate",
+    "spotlight",
+    "trace",
+    "reset",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Crop,
     Redact,
+    Blur,
+    Pixelate,
     Spotlight,
     Trace,
     Reset,
@@ -42,6 +56,8 @@ impl Action {
         Some(match name {
             "crop" => Action::Crop,
             "redact" => Action::Redact,
+            "blur" => Action::Blur,
+            "pixelate" => Action::Pixelate,
             "spotlight" => Action::Spotlight,
             "trace" => Action::Trace,
             "reset" => Action::Reset,
@@ -55,8 +71,64 @@ impl Action {
 
     /// Whether the action covers a rectangle of the picture.
     fn takes_rect(self) -> bool {
-        matches!(self, Action::Crop | Action::Redact | Action::Spotlight)
+        matches!(
+            self,
+            Action::Crop | Action::Redact | Action::Blur | Action::Pixelate | Action::Spotlight
+        )
     }
+
+    /// Whether the action adds an obscured (blurred or pixelated) region.
+    fn obscures(self) -> bool {
+        matches!(self, Action::Blur | Action::Pixelate)
+    }
+
+    /// Whether the action adds a region that counts toward the picture's region limits.
+    fn adds_region(self) -> bool {
+        matches!(self, Action::Redact) || self.obscures()
+    }
+}
+
+/// Reads `strength` as a preset name or a number in the drawing's allowed range.
+fn parse_strength(call: &Object, problems: &mut Problems) -> Option<f32> {
+    let value = call.get("strength")?;
+    if let Some(text) = value.as_str() {
+        let wanted = text.trim().to_lowercase();
+        if let Some((_, strength)) = OBSCURE_PRESETS.iter().find(|(name, _)| *name == wanted) {
+            return Some(*strength);
+        }
+        problems.add(
+            call.path("strength"),
+            format!(
+                "expected light, medium, strong or a number in {MIN_OBSCURE}..={MAX_OBSCURE}, got {text:?}"
+            ),
+        );
+        return None;
+    }
+    let Some(n) = number(value) else {
+        problems.add(
+            call.path("strength"),
+            format!(
+                "expected light, medium, strong or a number in {MIN_OBSCURE}..={MAX_OBSCURE}, got {value}"
+            ),
+        );
+        return None;
+    };
+    if !(MIN_OBSCURE..=MAX_OBSCURE).contains(&n) {
+        problems.add(
+            call.path("strength"),
+            format!("strength {n} is outside {MIN_OBSCURE}..={MAX_OBSCURE}"),
+        );
+        return None;
+    }
+    Some(n)
+}
+
+/// The default strength, the drawing format's medium preset.
+fn default_strength() -> f32 {
+    OBSCURE_PRESETS
+        .iter()
+        .find(|(name, _)| *name == "medium")
+        .map_or(0.015, |(_, strength)| *strength)
 }
 
 pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
@@ -71,11 +143,18 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
     let action = call.one_of("action", &ACTIONS, Action::parse, &[], &mut problems);
     call.require(
         "action",
-        "one of crop, redact, spotlight, trace, reset",
+        "one of crop, redact, blur, pixelate, spotlight, trace, reset",
         &mut problems,
     );
     let rect = call.rect("rect", &mut problems);
     let on = call.flag("on", &mut problems);
+    // Only parse a strength that belongs to an obscuring action, so a strength on any other
+    // action gets the "only for blur and pixelate" refusal below rather than a range error.
+    let strength = if action.is_some_and(Action::obscures) && call.has("strength") {
+        parse_strength(&call, &mut problems)
+    } else {
+        None
+    };
     problems.check()?;
     let (Some(id), Some(action)) = (id, action) else {
         return Err(Problems::one("picture", "give a picture and an action"));
@@ -98,6 +177,12 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
     }
     if action != Action::Trace && call.has("on") {
         return Err(Problems::one("on", "on is only for trace"));
+    }
+    if !action.obscures() && call.has("strength") {
+        return Err(Problems::one(
+            "strength",
+            "strength is only for blur and pixelate",
+        ));
     }
     if draft.mode != Mode::Draw {
         return Err(Problems::one(
@@ -149,13 +234,27 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
             ));
         }
     }
-    let redactions = current.image.as_ref().map_or(0, |data| data.redact.len());
-    if action == Action::Redact && redactions >= MAX_REDACTIONS {
+    let (redactions, obscured) = current
+        .image
+        .as_ref()
+        .map_or((0, 0), |data| (data.redact.len(), data.obscure.len()));
+    if action.obscures() && obscured >= MAX_OBSCURED {
         return Err(Problems::one(
             "action",
-            format!("a picture may hold at most {MAX_REDACTIONS} redactions"),
+            format!(
+                "too many regions: a picture may hold at most {MAX_OBSCURED} blurred and pixelated regions"
+            ),
         ));
     }
+    if action.adds_region() && redactions + obscured >= MAX_REDACTIONS {
+        return Err(Problems::one(
+            "action",
+            format!(
+                "too many regions: a picture may hold at most {MAX_REDACTIONS} redactions, blurs and pixelates together"
+            ),
+        ));
+    }
+    let strength = strength.unwrap_or_else(default_strength);
 
     let mut next = draft.stage();
     let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
@@ -167,9 +266,16 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
     match (action, corners) {
         (Action::Crop, Some(c)) => crop_to(e, c),
         (Action::Redact, Some(c)) => redact_picture(e, c),
+        (Action::Blur, Some(c)) => obscure_picture(e, c, ObscureKind::Blur, strength),
+        (Action::Pixelate, Some(c)) => obscure_picture(e, c, ObscureKind::Pixelate, strength),
         (Action::Spotlight, Some(c)) => spotlight_picture(e, c),
         (Action::Trace, _) if want_trace != traced => toggle_trace(e),
-        (Action::Reset, _) => reset_picture(e),
+        (Action::Reset, _) => {
+            reset_picture(e);
+            if let Some(data) = e.image.as_mut() {
+                data.obscure.clear();
+            }
+        }
         _ => {}
     }
     let changed = next != *draft.document;
@@ -181,8 +287,20 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
     Ok(result)
 }
 
-/// What the call did, as the picture now stands. Crop, redactions and spotlight are fractions of
-/// the original picture file.
+/// Stores a blurred or pixelated region on the picture, as fractions of the original picture.
+fn obscure_picture(e: &mut Element, corners: [f32; 4], kind: ObscureKind, strength: f32) {
+    let rect = to_original(e, corners);
+    if let Some(data) = e.image.as_mut() {
+        data.obscure.push(Obscure {
+            rect,
+            kind,
+            strength,
+        });
+    }
+}
+
+/// What the call did, as the picture now stands. Crop, redactions, obscured regions and spotlight
+/// are fractions of the original picture file.
 fn report(id: &str, action: Action, changed: bool, e: &Element) -> Value {
     let data = e.image.as_ref();
     json!({
@@ -191,11 +309,12 @@ fn report(id: &str, action: Action, changed: bool, e: &Element) -> Value {
         "changed": changed,
         "crop": data.and_then(|d| d.crop),
         "redactions": data.map_or(0, |d| d.redact.len()),
+        "obscured": data.map_or(0, |d| d.obscure.len()),
         "spotlight": data.and_then(|d| d.spotlight),
         "traced": data.is_some_and(|d| d.trace.is_some()),
         "locked": e.locked,
         "source_file": "unchanged",
-        "say": "A redaction is stored on this picture and drawn black in SVG, PDF, PNG and MP4 exports of this drawing. The picture's source file is unchanged and reset brings the area back, so a redaction is not secure deletion.",
+        "say": "A redaction is stored on this picture and drawn black in SVG, PDF, PNG and MP4 exports of this drawing. The picture's source file is unchanged and reset brings the area back, so a redaction is not secure deletion. Blurred and pixelated regions hide things from a casual look in SVG, PDF, PNG and MP4 exports; they are not a redaction.",
     })
 }
 
@@ -654,6 +773,234 @@ mod tests {
                 .spotlight
                 .is_none()
         );
+        assert_shown(&svg_picture(&export_svg(&dir, &d.document)), "reset");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pixelated_region_is_the_editors_data_and_the_picture_is_kept() {
+        let (dir, original) = folder("pixelate-data");
+        let mut d = draft(document(), Profile::Headless, Mode::Draw);
+        let reply = run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"pixelate","rect":[50,40,30,30],"strength":"strong","revision":3}),
+        );
+        assert_eq!(reply["picture"]["changed"], true);
+        assert_eq!(reply["picture"]["obscured"], 1);
+        assert_eq!(reply["picture"]["source_file"], "unchanged");
+        assert!(
+            reply["picture"]["say"]
+                .as_str()
+                .unwrap()
+                .contains("not a redaction"),
+            "{}",
+            reply["picture"]["say"]
+        );
+
+        // The same region the editor's drag makes over the same rectangle.
+        let editor = picture_of(&d);
+        let mut expected = document().elements[0].clone();
+        let rect = crate::app::annotate::to_original(&expected, [50.0, 40.0, 80.0, 70.0]);
+        expected.image.as_mut().unwrap().obscure.push(Obscure {
+            rect,
+            kind: ObscureKind::Pixelate,
+            strength: 0.03,
+        });
+        assert_eq!(
+            editor.image, expected.image,
+            "one obscure list, as the editor keeps it"
+        );
+        assert_eq!(editor.x, 40.0, "the box is not moved by pixelating");
+
+        // The file on disk is not touched by pixelating.
+        assert_eq!(std::fs::read(dir.join(ASSET)).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blur_defaults_to_medium_and_keeps_a_numeric_strength() {
+        let mut d = draft(document(), Profile::Headless, Mode::Draw);
+        let reply = run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"blur","rect":[50,40,30,30]}),
+        );
+        assert_eq!(reply["picture"]["obscured"], 1);
+        let regions = picture_of(&d).image.unwrap().obscure;
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].kind, ObscureKind::Blur);
+        assert_eq!(regions[0].strength, 0.015, "medium is the default");
+        let rect = regions[0].rect;
+        for (got, want) in [
+            (rect[0], 0.05),
+            (rect[1], 0.1),
+            (rect[2], 0.15),
+            (rect[3], 0.3),
+        ] {
+            assert!((got - want).abs() < 1e-5, "{got} is not {want}");
+        }
+
+        let strength = 0.02;
+        run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"blur","rect":[100,40,30,30],"strength":strength}),
+        );
+        let regions = picture_of(&d).image.unwrap().obscure;
+        assert_eq!(regions.len(), 2);
+        assert_eq!(regions[1].strength, strength);
+    }
+
+    #[test]
+    fn a_pixelated_svg_picture_is_rastered_without_its_source_text() {
+        let (dir, original) = svg_folder("svg-pixelate");
+        let mut d = draft(document_with(SVG_ASSET), Profile::Headless, Mode::Draw);
+        // The rectangle crosses the red square's edge (fraction 0.20) so the pixelated block
+        // averages red and white instead of keeping a pure red pixel.
+        run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"pixelate","rect":[79,45,6,20],"strength":"strong"}),
+        );
+        let svg = export_svg(&dir, &d.document);
+        assert!(
+            !svg.contains(SECRET),
+            "the SVG source text reached the export"
+        );
+        assert!(
+            !svg.contains("image/svg+xml"),
+            "the original SVG was embedded"
+        );
+        let assert_no_red_in_region = |picture: &image::RgbImage, label: &str| {
+            let (w, h) = picture.dimensions();
+            let x0 = (0.195 * w as f32).floor() as u32;
+            let x1 = (0.225 * w as f32).ceil() as u32;
+            let y0 = (0.15 * h as f32).floor() as u32;
+            let y1 = (0.35 * h as f32).ceil() as u32;
+            assert!(x1 > x0 && y1 > y0, "{label}: empty region");
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    assert!(
+                        !close(picture.get_pixel(x, y), RED),
+                        "{label}: pixel ({x}, {y}) is still red"
+                    );
+                }
+            }
+        };
+        assert_no_red_in_region(&svg_picture(&svg), "svg source svg");
+
+        let pdf = crate::export::pdf::from_svg(&svg).unwrap();
+        assert!(
+            !pdf.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()),
+            "the SVG source text reached the PDF"
+        );
+        assert_no_red_in_region(&pdf_picture(&pdf), "svg source pdf");
+        assert_eq!(std::fs::read(dir.join(SVG_ASSET)).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_strength_out_of_range_is_refused_and_changes_nothing() {
+        let mut d = draft(document(), Profile::Headless, Mode::Draw);
+        let before = d.document.clone();
+        let revision = d.revision;
+        for bad in [json!(0.005), json!(0.081), json!("huge"), json!(true)] {
+            let message = fails(
+                &mut d,
+                "picture",
+                json!({"picture":"shot","action":"blur","rect":[50,40,30,30],"strength":bad}),
+            );
+            assert!(
+                message.contains("0.006") && message.contains("0.08"),
+                "{bad}: {message}"
+            );
+            assert_eq!(d.document, before, "{bad}: the drawing changed");
+            assert_eq!(d.revision, revision, "{bad}: the revision moved");
+        }
+        let message = fails(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"redact","rect":[50,40,30,30],"strength":"strong"}),
+        );
+        assert!(message.contains("only for blur and pixelate"), "{message}");
+        assert_eq!(d.document, before, "a refused strength changed the drawing");
+        assert_eq!(d.revision, revision);
+    }
+
+    #[test]
+    fn region_caps_refuse_more_regions_with_too_many_regions() {
+        let mut full = document();
+        full.elements[0].image.as_mut().unwrap().obscure = vec![
+            Obscure {
+                rect: [0.0, 0.0, 0.01, 0.01],
+                kind: ObscureKind::Blur,
+                strength: 0.015,
+            };
+            MAX_OBSCURED
+        ];
+        let mut d = draft(full, Profile::Headless, Mode::Draw);
+        let before = d.document.clone();
+        let message = fails(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"blur","rect":[50,40,30,30]}),
+        );
+        assert!(message.contains("too many regions"), "{message}");
+        assert_eq!(d.document, before);
+
+        // Under the obscured cap, the combined 1,000-region cap still refuses.
+        let mut nearly = document();
+        let data = nearly.elements[0].image.as_mut().unwrap();
+        data.redact = vec![[0.0, 0.0, 0.01, 0.01]; MAX_REDACTIONS - 1];
+        data.obscure = vec![Obscure {
+            rect: [0.0, 0.0, 0.01, 0.01],
+            kind: ObscureKind::Pixelate,
+            strength: 0.015,
+        }];
+        let mut d = draft(nearly, Profile::Headless, Mode::Draw);
+        let before = d.document.clone();
+        let message = fails(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"pixelate","rect":[50,40,30,30]}),
+        );
+        assert!(message.contains("too many regions"), "{message}");
+        assert_eq!(d.document, before);
+        let message = fails(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"redact","rect":[50,40,30,30]}),
+        );
+        assert!(message.contains("too many regions"), "{message}");
+        assert_eq!(d.document, before);
+    }
+
+    #[test]
+    fn reset_brings_obscured_pixels_back() {
+        let (dir, _) = folder("reset-obscure");
+        let mut d = draft(document(), Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"pixelate","rect":[79,45,6,20],"strength":"strong"}),
+        );
+        let pixelated = svg_picture(&export_svg(&dir, &d.document));
+        let (w, h) = pixelated.dimensions();
+        for y in ((0.15 * h as f32).floor() as u32)..((0.35 * h as f32).ceil() as u32) {
+            for x in ((0.195 * w as f32).floor() as u32)..((0.225 * w as f32).ceil() as u32) {
+                assert!(
+                    !close(pixelated.get_pixel(x, y), RED),
+                    "the pixelated block kept its red pixel at ({x}, {y})"
+                );
+            }
+        }
+        let reply = run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"reset"}),
+        );
+        assert_eq!(reply["picture"]["obscured"], 0);
         assert_shown(&svg_picture(&export_svg(&dir, &d.document)), "reset");
         let _ = std::fs::remove_dir_all(&dir);
     }

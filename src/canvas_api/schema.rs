@@ -3,7 +3,9 @@ use super::Profile;
 use super::registry::ToolDef;
 
 type Tool = ToolDef;
-use crate::scene::{Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, Route, Stage};
+use crate::scene::{
+    Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, MAX_OBSCURE, MIN_OBSCURE, Route, Stage,
+};
 use serde_json::{Value, json};
 
 /// The resource crtalo://guide/drawing.
@@ -673,17 +675,18 @@ pub(crate) fn generate_image_tool(_profile: Profile) -> Tool {
 pub(crate) fn picture_tool(_profile: Profile) -> Tool {
     Tool {
         name: "picture",
-        title: "Crop, redact, spotlight, trace or reset a picture",
+        title: "Edit a picture",
         read_only: false,
         destructive: false,
-        description: r##"Picture tool actions on one picture, in draw mode only. crop keeps a rectangle; redact turns its rectangle black in SVG, PDF, PNG and MP4 exports (the source picture file is kept, so this is not secure deletion); spotlight dims everything outside a rectangle (it does not hide pixels); trace makes the picture faint and locked so you can draw over it; reset brings back the whole picture. Rectangles are [x,y,w,h] in world units and must lie inside the visible picture. Example: {"picture":"shot1","action":"redact","rect":[420,180,160,24]}"##,
+        description: r##"Picture edits, draw only. crop keeps a rectangle; blur/pixelate obscure one (casual look, not redaction; strength light/medium/strong or 0.006–0.08); redact blackens it in SVG/PDF/PNG/MP4 (source kept, not secure deletion); spotlight dims outside a rectangle; trace fades and locks, on:false restores; reset undoes all. rect [x,y,w,h] world units inside picture. Example: {"picture":"shot1","action":"redact","rect":[420,180,160,24]}"##,
         schema: object(
             &["picture", "action"],
             json!({
                 "picture": text("Id of the picture"),
-                "action": choice(&["crop", "redact", "spotlight", "trace", "reset"]),
-                "rect": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"[x,y,w,h] in world units, inside the picture (crop, redact, spotlight)"},
+                "action": choice(&["crop", "redact", "blur", "pixelate", "spotlight", "trace", "reset"]),
+                "rect": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"[x,y,w,h] world units inside the picture"},
                 "on": {"type":"boolean","description":"trace only: true (default) traces, false restores the picture"},
+                "strength": {"type":["string","number"],"anyOf":[choice(&["light", "medium", "strong"]),{"type":"number","minimum":MIN_OBSCURE,"maximum":MAX_OBSCURE}]},
             }),
         ),
     }

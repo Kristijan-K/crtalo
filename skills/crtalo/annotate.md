@@ -57,17 +57,21 @@ A callout is an arrow from a spot to a note. The start can be on anything: a spo
 
 ## Crop, redaction and hiding content
 
-Redaction changes the picture itself, so it is only in draw mode: open the drawing with `mode: 'draw'` when the request includes a crop, redaction, spotlight, trace or reset. To change a saved drawing that was made in another mode, reopen it with `crtalo.open({id, mode: 'draw'})`; the mode is saved with it. In draw mode, `canvas.picture` changes one picture. It takes the picture id and one action:
+Redaction and obscuring change the picture itself, so they are only in draw mode: open the drawing with `mode: 'draw'` when the request includes a crop, redaction, blur, pixelation, spotlight, trace or reset. To change a saved drawing that was made in another mode, reopen it with `crtalo.open({id, mode: 'draw'})`; the mode is saved with it. In draw mode, `canvas.picture` changes one picture. It takes the picture id and one action:
 
 | Action | What it does |
 |---|---|
 | `crop` | Keeps a rectangle; the picture's box becomes that rectangle and the other pixels stop being shown. |
 | `redact` | Draws a rectangle black in SVG, PDF, PNG and MP4 exports of this drawing. |
+| `blur` | Blurs a rectangle in SVG, PDF, PNG and MP4 exports. A casual look only, not a redaction. |
+| `pixelate` | Pixelates a rectangle (mosaic) in SVG, PDF, PNG and MP4 exports. A casual look only, not a redaction. |
 | `spotlight` | Dims everything outside a rectangle. It does not hide pixels. |
 | `trace` | Makes the picture faint and locked so marks can be drawn over it. `on: false` restores it. |
-| `reset` | Removes the crop, redactions and spotlight and shows the whole picture again. |
+| `reset` | Removes the crop, redactions, blurs, pixelations, spotlight and brings back the whole picture. |
 
-Give `rect` as `[x, y, w, h]` in world units, inside the visible picture, for `crop`, `redact` and `spotlight`. A locked picture refuses every action except restoring its own trace. For example: `canvas.picture({picture: 'shot', action: 'redact', rect: [420, 180, 160, 24]})`.
+Give `rect` as `[x, y, w, h]` in world units, inside the visible picture, for `crop`, `redact`, `blur`, `pixelate` and `spotlight`. A locked picture refuses every action except restoring its own trace. For `blur` and `pixelate`, optional `strength` is `'light'`, `'medium'` (the default), `'strong'` or a number from 0.006 to 0.08. For example: `canvas.picture({picture: 'shot', action: 'redact', rect: [420, 180, 160, 24]})` or `canvas.picture({picture: 'shot', action: 'pixelate', rect: [420, 180, 160, 24], strength: 'strong'})`.
+
+Use `redact` for keys, passwords and personal data; `pixelate`/`blur` for faces and incidental detail. Blur and pixelate hide things from a casual look only; they are not a redaction and may be reversible, so do not promise that blurred or pixelated content is gone.
 
 Redaction protects the export, not the source. Crtalo leaves the original image file unchanged, and `reset` can bring the area back, so do not call a redaction secure deletion or promise that the content is gone from the drawing, its images or its history. If the person needs the original destroyed, say that the source picture must be edited outside Crtalo.
 
