@@ -1561,6 +1561,11 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         {
             v.to_bits().hash(state);
         }
+        for obscure in &image.obscure {
+            obscure.rect.map(f32::to_bits).hash(state);
+            obscure.kind.name().hash(state);
+            obscure.strength.to_bits().hash(state);
+        }
     }
     if let Some(code) = code {
         (&code.text, &code.lang, &code.title, &code.theme).hash(state);

@@ -10,8 +10,8 @@ use crate::persistence;
 use crate::scene::{
     Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, CodeData, Dash, Document,
     Element, Flow, FlowDirection, FlowLook, Font, Hand, ImageData, LaneData, LaneOrientation,
-    LineJump, MarkdownData, Meta, PictureSource, Route, SceneSettings, SourceData, Stage, Style,
-    TableData, TimelineData, Trace, Transition, Viewport,
+    LineJump, MarkdownData, Meta, Obscure, ObscureKind, PictureSource, Route, SceneSettings,
+    SourceData, Stage, Style, TableData, TimelineData, Trace, Transition, Viewport,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -103,6 +103,11 @@ fn kitchen_sink() -> Document {
             natural: [640.0, 480.0],
             crop: Some([0.1, 0.1, 0.8, 0.8]),
             redact: vec![[0.0, 0.0, 0.1, 0.1]],
+            obscure: vec![Obscure {
+                rect: [0.2, 0.3, 0.4, 0.1],
+                kind: ObscureKind::Pixelate,
+                strength: 0.015,
+            }],
             alt: Some("Alt text".into()),
             source: Some(PictureSource {
                 format: "mermaid".into(),

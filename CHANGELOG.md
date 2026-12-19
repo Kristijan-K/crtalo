@@ -16,6 +16,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
+- **Picture blur and pixelate foundation.** Pictures save blurred and pixelated regions (position, kind and strength), computed on the CPU once and applied to their own pixels before redactions and crop in SVG and PDF exports.
 - **Connector flow foundation.** Connectors can save and validate animated flow settings (dots, dashes, comet or pulse, speed, spacing, direction, colour, size, scenes and delay), backed by a pure particle engine for the editor and replays.
 
 ## [0.16.2] - 2026-12-18

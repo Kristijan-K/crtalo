@@ -612,6 +612,28 @@ fn is_true(v: &bool) -> bool {
     *v
 }
 
+/// A region of a picture whose pixels are blurred or pixelated in every output.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Obscure {
+    /// `[x, y, w, h]` fractions of the whole, uncropped picture (same space as `redact`).
+    pub rect: [f32; 4],
+    pub kind: ObscureKind,
+    /// Strength as a fraction of the picture's longer natural side: the pixelate block side,
+    /// or the blur radius. Clamped to [MIN_OBSCURE, MAX_OBSCURE] on write.
+    #[serde(default = "obscure_default")]
+    pub strength: f32,
+}
+names!(ObscureKind { Blur = "blur", Pixelate = "pixelate" });
+
+pub const MIN_OBSCURE: f32 = 0.006;
+pub const MAX_OBSCURE: f32 = 0.08;
+#[allow(dead_code)] // used by the editor and script API packages
+pub const OBSCURE_PRESETS: [(&str, f32); 3] =
+    [("light", 0.008), ("medium", 0.015), ("strong", 0.03)];
+fn obscure_default() -> f32 {
+    0.015
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct ImageData {
     /// `sha256-<64 hex>.<png|jpg|webp|svg>`, stored beside the document.
@@ -623,6 +645,9 @@ pub struct ImageData {
     /// Regions, as fractions of the original, whose pixels are destroyed on export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub redact: Vec<[f32; 4]>,
+    /// Blurred and pixelated regions, applied in order, before redactions and before the crop.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub obscure: Vec<Obscure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
     /// The text this picture was drawn from, when it was drawn from text (a Mermaid diagram, say),
@@ -1374,6 +1399,13 @@ fn valid_content(e: &Element) -> bool {
                 && i.crop.as_ref().is_none_or(valid_fraction)
                 && i.redact.len() <= 1_000
                 && i.redact.iter().all(valid_fraction)
+                && i.obscure.len() <= 200
+                && i.redact.len() + i.obscure.len() <= 1_000
+                && i.obscure.iter().all(|o| {
+                    valid_fraction(&o.rect)
+                        && o.strength.is_finite()
+                        && (MIN_OBSCURE..=MAX_OBSCURE).contains(&o.strength)
+                })
                 && i.spotlight.as_ref().is_none_or(valid_fraction)
                 && i.trace
                     .as_ref()
@@ -2202,6 +2234,98 @@ mod tests {
         assert!(check(&image).is_err());
         image.image.as_mut().unwrap().asset = format!("sha256-{}.png", "a".repeat(64));
         assert!(check(&image).is_ok());
+    }
+
+    #[test]
+    fn obscured_picture_regions_round_trip_and_validate_limits() {
+        let region = |kind, strength| Obscure {
+            rect: [0.1, 0.1, 0.2, 0.2],
+            kind,
+            strength,
+        };
+        let mut e = Element::new("image", 0.0, 0.0);
+        e.image = Some(ImageData {
+            asset: format!("sha256-{}.png", "a".repeat(64)),
+            natural: [200.0, 100.0],
+            obscure: vec![
+                region(ObscureKind::Blur, MIN_OBSCURE),
+                region(ObscureKind::Pixelate, MAX_OBSCURE),
+            ],
+            ..ImageData::default()
+        });
+        let mut d = Document::default();
+        d.elements.push(e.clone());
+        d.validate().unwrap();
+        let saved = String::from_utf8(crate::persistence::document_bytes(&d).unwrap()).unwrap();
+        let back: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            back.elements[0].image.as_ref().unwrap().obscure,
+            e.image.as_ref().unwrap().obscure
+        );
+        // The default strength when absent is medium.
+        let parsed: Obscure =
+            serde_json::from_value(serde_json::json!({"rect":[0.1,0.1,0.2,0.2],"kind":"blur"}))
+                .unwrap();
+        assert_eq!(parsed.strength, 0.015);
+
+        let bad = e.clone();
+        let check = |obscure: Vec<Obscure>, redact: Vec<[f32; 4]>| {
+            let mut probe = bad.clone();
+            let data = probe.image.as_mut().unwrap();
+            data.obscure = obscure;
+            data.redact = redact;
+            let mut doc = Document::default();
+            doc.elements.push(probe);
+            doc.validate()
+        };
+        assert!(
+            check(vec![region(ObscureKind::Blur, MIN_OBSCURE - 0.001)], vec![]).is_err(),
+            "below the minimum strength"
+        );
+        assert!(
+            check(vec![region(ObscureKind::Blur, MAX_OBSCURE + 0.001)], vec![]).is_err(),
+            "above the maximum strength"
+        );
+        assert!(
+            check(vec![region(ObscureKind::Blur, f32::NAN)], vec![]).is_err(),
+            "NaN strength"
+        );
+        assert!(
+            check(vec![region(ObscureKind::Blur, f32::INFINITY)], vec![]).is_err(),
+            "infinite strength"
+        );
+        assert!(
+            check(
+                vec![Obscure {
+                    rect: [0.9, 0.0, 0.2, 0.1],
+                    kind: ObscureKind::Blur,
+                    strength: 0.015,
+                }],
+                vec![]
+            )
+            .is_err(),
+            "a region outside the picture"
+        );
+        assert!(
+            check(vec![region(ObscureKind::Blur, 0.015); 201], vec![]).is_err(),
+            "more than 200 obscured regions"
+        );
+        assert!(
+            check(
+                vec![region(ObscureKind::Blur, 0.015); 200],
+                vec![[0.0, 0.0, 0.1, 0.1]; 801]
+            )
+            .is_err(),
+            "more than 1000 obscured and redacted regions together"
+        );
+        assert!(
+            check(
+                vec![region(ObscureKind::Blur, 0.015); 200],
+                vec![[0.0, 0.0, 0.1, 0.1]; 800]
+            )
+            .is_ok(),
+            "200 obscured and 800 redacted regions are allowed"
+        );
     }
 
     #[test]

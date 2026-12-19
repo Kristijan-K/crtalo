@@ -3,7 +3,7 @@
 //! block in the half a crop removes; an SVG picture also carries a text marker that must never reach
 //! an export.
 use super::*;
-use crate::scene::{Document, Element, ImageData, Viewport};
+use crate::scene::{Document, Element, ImageData, Obscure, ObscureKind, Viewport};
 use base64::engine::general_purpose::STANDARD;
 use image::{Rgba, RgbaImage};
 use std::path::{Path, PathBuf};
@@ -24,7 +24,25 @@ struct Feature {
     name: &'static str,
     crop: Option<[f32; 4]>,
     redact: Vec<[f32; 4]>,
+    obscure: Vec<Obscure>,
     rotation: f32,
+}
+
+/// The red square ends at x = 40 of 200; a region crossing that edge mixes both colours.
+fn blur_region() -> Obscure {
+    Obscure {
+        rect: [0.18, 0.15, 0.03, 0.2],
+        kind: ObscureKind::Blur,
+        strength: 0.03,
+    }
+}
+
+fn pixelate_region() -> Obscure {
+    Obscure {
+        rect: [0.195, 0.15, 0.03, 0.2],
+        kind: ObscureKind::Pixelate,
+        strength: 0.03,
+    }
 }
 
 fn features() -> Vec<Feature> {
@@ -33,25 +51,54 @@ fn features() -> Vec<Feature> {
             name: "redact",
             crop: None,
             redact: vec![REDACT],
+            obscure: vec![],
             rotation: 0.0,
         },
         Feature {
             name: "crop",
             crop: Some(LEFT_HALF),
             redact: vec![],
+            obscure: vec![],
             rotation: 0.0,
         },
         Feature {
             name: "crop+redact",
             crop: Some(LEFT_HALF),
             redact: vec![REDACT],
+            obscure: vec![],
             rotation: 0.0,
         },
         Feature {
             name: "rotated+redact",
             crop: None,
             redact: vec![REDACT],
+            obscure: vec![],
             rotation: 30.0,
+        },
+        Feature {
+            name: "blur",
+            crop: None,
+            redact: vec![],
+            obscure: vec![blur_region()],
+            rotation: 0.0,
+        },
+        Feature {
+            name: "pixelate",
+            crop: None,
+            redact: vec![],
+            obscure: vec![pixelate_region()],
+            rotation: 0.0,
+        },
+        Feature {
+            name: "pixelate+redact",
+            crop: None,
+            redact: vec![REDACT],
+            obscure: vec![Obscure {
+                rect: [0.595, 0.2, 0.03, 0.4],
+                kind: ObscureKind::Pixelate,
+                strength: 0.03,
+            }],
+            rotation: 0.0,
         },
     ]
 }
@@ -106,6 +153,7 @@ fn picture_element(asset: &str, feature: &Feature) -> Element {
         natural: [200.0, 100.0],
         crop: feature.crop,
         redact: feature.redact.clone(),
+        obscure: feature.obscure.clone(),
         ..Default::default()
     });
     e
@@ -225,6 +273,41 @@ fn assert_picture(picture: &image::RgbImage, feature: &Feature, label: &str) {
     }
 }
 
+/// An obscured region has no pixel of the original high-contrast marker colours and its colour
+/// variance is below a bound (it has been blurred or pixellated, not left as it was).
+fn assert_obscured(picture: &image::RgbImage, region: &Obscure, label: &str) {
+    let (w, h) = picture.dimensions();
+    let [rx, ry, rw, rh] = region.rect;
+    let x0 = ((rx * w as f32).floor() as u32).min(w);
+    let y0 = ((ry * h as f32).floor() as u32).min(h);
+    let x1 = (((rx + rw) * w as f32).ceil() as u32).clamp(x0, w);
+    let y1 = (((ry + rh) * h as f32).ceil() as u32).clamp(y0, h);
+    assert!(x1 > x0 && y1 > y0, "{label}: empty obscure region");
+    let (mut sum, mut sum_sq, mut count) = (0f64, 0f64, 0u64);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let pixel = picture.get_pixel(x, y);
+            assert!(
+                !close(pixel, RED) && !close(pixel, MARKER),
+                "{label}: pixel ({x}, {y}) is still a marker colour {:?}",
+                pixel.0
+            );
+            for &channel in &pixel.0[..3] {
+                let value = channel as f64;
+                sum += value;
+                sum_sq += value * value;
+                count += 1;
+            }
+        }
+    }
+    let mean = sum / count as f64;
+    let variance = (sum_sq / count as f64 - mean * mean).max(0.0);
+    assert!(
+        variance < 6000.0,
+        "{label}: region variance {variance:.1} is too high (mean {mean:.1})"
+    );
+}
+
 #[test]
 fn every_picture_feature_reaches_svg_and_pdf_as_the_editor_draws_it() {
     let folder = picture_folder();
@@ -251,6 +334,9 @@ fn every_picture_feature_reaches_svg_and_pdf_as_the_editor_draws_it() {
             }
             let picture = image::load_from_memory(&pictures[0].1).unwrap().to_rgb8();
             assert_picture(&picture, &feature, &format!("{label} svg"));
+            for region in &feature.obscure {
+                assert_obscured(&picture, region, &format!("{label} svg"));
+            }
             if feature.rotation != 0.0 {
                 assert!(
                     text.contains("rotate(30.00 140.00 80.00)"),
@@ -266,6 +352,9 @@ fn every_picture_feature_reaches_svg_and_pdf_as_the_editor_draws_it() {
             let images = pdf_images(&pdf);
             assert_eq!(images.len(), 1, "{label}: the picture is in the PDF");
             assert_picture(&images[0], &feature, &format!("{label} pdf"));
+            for region in &feature.obscure {
+                assert_obscured(&images[0], region, &format!("{label} pdf"));
+            }
         }
     }
 }
@@ -279,6 +368,7 @@ fn an_unedited_svg_stays_vector_in_svg_and_is_drawn_in_pdf() {
             name: "plain",
             crop: None,
             redact: vec![],
+            obscure: vec![],
             rotation: 0.0,
         },
     );
@@ -310,20 +400,20 @@ fn an_unedited_svg_stays_vector_in_svg_and_is_drawn_in_pdf() {
 fn a_redaction_covers_every_pixel_its_region_touches() {
     // A one-pixel strip at 50.5 of 100 pixels covers pixel 50, and an edge at 99.5 covers 99.
     assert_eq!(
-        redaction_pixels([0.505, 0.0, 0.0001, 1.0], 100, 10),
+        crate::picture_fx::region_pixels([0.505, 0.0, 0.0001, 1.0], 100, 10),
         [50, 0, 51, 10]
     );
     assert_eq!(
-        redaction_pixels([0.0, 0.0, 0.9995, 1.0], 1000, 10),
+        crate::picture_fx::region_pixels([0.0, 0.0, 0.9995, 1.0], 1000, 10),
         [0, 0, 1000, 10]
     );
     // Clamped to the picture, and never inverted.
     assert_eq!(
-        redaction_pixels([0.9, -0.5, 0.5, 0.7], 100, 100),
+        crate::picture_fx::region_pixels([0.9, -0.5, 0.5, 0.7], 100, 100),
         [90, 0, 100, 20]
     );
     assert_eq!(
-        redaction_pixels([2.0, 2.0, -1.0, -1.0], 100, 100),
+        crate::picture_fx::region_pixels([2.0, 2.0, -1.0, -1.0], 100, 100),
         [100, 100, 100, 100]
     );
 }
@@ -348,6 +438,7 @@ fn spotlight_dims_the_picture_outside_its_lit_area() {
             name: "spot",
             crop: None,
             redact: vec![],
+            obscure: vec![],
             rotation: 0.0,
         },
     );
@@ -357,4 +448,48 @@ fn spotlight_dims_the_picture_outside_its_lit_area() {
     // The dim is the one the window draws with, 35% black.
     assert_eq!(crate::render::SPOTLIGHT_DIM, 0.35);
     assert_eq!(text.matches("fill-opacity='0.350'").count(), 2, "{text}");
+}
+
+#[test]
+fn an_svg_with_an_obscured_region_is_rastered_without_its_source_text() {
+    let folder = picture_folder();
+    let e = picture_element(
+        SVG_ASSET,
+        &Feature {
+            name: "obscured-svg",
+            crop: None,
+            redact: vec![],
+            obscure: vec![blur_region()],
+            rotation: 0.0,
+        },
+    );
+    let text = export_svg(&folder, e);
+    assert!(
+        !text.contains(SECRET),
+        "the SVG source text reached the export"
+    );
+    let pictures = embedded(&text);
+    assert_eq!(pictures.len(), 1, "one picture in the SVG");
+    assert_eq!(
+        pictures[0].0, "image/png",
+        "an obscured SVG picture is rastered to pixels"
+    );
+    assert!(
+        !text.contains("image/svg+xml"),
+        "the original SVG was embedded as vector"
+    );
+    assert!(
+        find(&pictures[0].1, SECRET.as_bytes()).is_none(),
+        "the marker reached the PNG payload"
+    );
+    let picture = image::load_from_memory(&pictures[0].1).unwrap().to_rgb8();
+    assert_obscured(&picture, &blur_region(), "obscured svg");
+    let pdf = pdf::from_svg(&text).unwrap();
+    assert!(
+        find(&pdf, SECRET.as_bytes()).is_none(),
+        "the SVG source text reached the PDF"
+    );
+    let images = pdf_images(&pdf);
+    assert_eq!(images.len(), 1, "the picture is in the PDF");
+    assert_obscured(&images[0], &blur_region(), "obscured svg pdf");
 }
