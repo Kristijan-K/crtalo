@@ -551,6 +551,29 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
             }
         }
     }
+    /// Whether `web` is an `http(s)://` address with a host: the check this paste
+    /// detection made with reqwest's `Url` parser, spelled out so the module also
+    /// builds for the browser viewer (which links no HTTP client).
+    fn has_http_host(web: &str) -> bool {
+        let Some(rest) = web
+            .strip_prefix("https://")
+            .or_else(|| web.strip_prefix("http://"))
+        else {
+            return false;
+        };
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = authority.rsplit('@').next().unwrap_or_default();
+        let (host, port) = match host.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (host, None),
+        };
+        !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+            && port.is_none_or(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+    }
+
     // A bare `www.` address is a web link too; it is opened as https.
     let web = if s.starts_with("www.") {
         format!("https://{s}")
@@ -560,7 +583,7 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     if s.len() < 4_096
         && !s.contains(char::is_whitespace)
         && (web.starts_with("https://") || web.starts_with("http://"))
-        && reqwest::Url::parse(&web).is_ok_and(|url| url.host_str().is_some())
+        && has_http_host(&web)
     {
         add(Format::Url, "URL", 0.99);
     }
