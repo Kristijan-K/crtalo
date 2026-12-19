@@ -2,6 +2,7 @@
 //! settings and the flow's local time, so the editor, presentation, replay and video all agree.
 use crate::geometry::Point;
 use crate::scene::{Flow, FlowDirection, FlowLook};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 /// The most particles one connector may draw in a frame.
@@ -17,6 +18,9 @@ pub enum FlowClock<'a> {
     Scenes { starts: &'a [(String, f32, f32)] },
     /// Document replays: seconds at which this connector finished being drawn.
     DrawnAt(f32),
+    /// Document replays keyed by connector id: each connector starts once its own pen reveal
+    /// has finished (missing or hidden connectors start at zero), then waits its `delay`.
+    Replay { drawn_at: &'a HashMap<String, f32> },
 }
 
 /// A connector's visible shaft, prepared for binary-search lookup along its length.
@@ -275,10 +279,25 @@ fn fade(coord: f32, length: f32, spacing: f32) -> f32 {
 
 /// When a connector's flow is running at document time `t`, and its local flow time.
 pub fn flow_time(flow: &Flow, clock: &FlowClock, t: f32) -> Option<f32> {
+    flow_time_at(None, flow, clock, t)
+}
+
+/// Like [`flow_time`], naming the connector whose flow is sampled. A [`FlowClock::Replay`] uses
+/// the connector's own reveal time from its plan; other clocks ignore the id.
+pub fn flow_time_for(id: &str, flow: &Flow, clock: &FlowClock, t: f32) -> Option<f32> {
+    flow_time_at(Some(id), flow, clock, t)
+}
+
+fn flow_time_at(id: Option<&str>, flow: &Flow, clock: &FlowClock, t: f32) -> Option<f32> {
     match clock {
         FlowClock::Always => Some(t),
         FlowClock::DrawnAt(drawn_at) => {
             let start = drawn_at + flow.delay;
+            (t >= start).then_some(t - start)
+        }
+        FlowClock::Replay { drawn_at } => {
+            let drawn = id.and_then(|id| drawn_at.get(id).copied()).unwrap_or(0.0);
+            let start = drawn + flow.delay;
             (t >= start).then_some(t - start)
         }
         FlowClock::Scenes { starts } => {
@@ -468,6 +487,24 @@ mod tests {
         assert_eq!(flow_time(&flow, &FlowClock::DrawnAt(2.0), 2.25), None);
         assert_eq!(flow_time(&flow, &FlowClock::DrawnAt(2.0), 3.0), Some(0.5));
         assert_eq!(flow_time(&flow, &FlowClock::Always, 1.0), Some(1.0));
+    }
+
+    #[test]
+    fn replay_clock_waits_for_each_connectors_own_reveal() {
+        let mut drawn = HashMap::new();
+        drawn.insert("first".to_string(), 1.0);
+        drawn.insert("second".to_string(), 3.0);
+        let clock = FlowClock::Replay { drawn_at: &drawn };
+        let mut flow = flow(36.0);
+        flow.delay = 0.5;
+        assert_eq!(flow_time_for("first", &flow, &clock, 1.25), None);
+        assert_eq!(flow_time_for("first", &flow, &clock, 1.5), Some(0.0));
+        assert_eq!(flow_time_for("first", &flow, &clock, 2.0), Some(0.5));
+        assert_eq!(flow_time_for("second", &flow, &clock, 2.0), None);
+        assert_eq!(flow_time_for("second", &flow, &clock, 3.5), Some(0.0));
+        // A connector with no recorded reveal starts at delay from the beginning.
+        assert_eq!(flow_time_for("missing", &flow, &clock, 0.25), None);
+        assert_eq!(flow_time_for("missing", &flow, &clock, 0.5), Some(0.0));
     }
 
     #[test]

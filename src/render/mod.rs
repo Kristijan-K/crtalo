@@ -670,7 +670,7 @@ pub(crate) fn flow_element(
     if !geometry::is_connector(e) {
         return None;
     }
-    let seconds = crate::flow::flow_time(flow, &frame.clock, frame.seconds)?;
+    let seconds = crate::flow::flow_time_for(&e.id, flow, &frame.clock, frame.seconds)?;
     let path = connector_flow_path(index, e);
     if path.length <= 0.0 || !path.length.is_finite() {
         return None;
@@ -1961,6 +1961,9 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         timeline,
         chart,
         diagram,
+        shape,
+        stencil,
+        ports,
         source: _,
     } = e;
     let Style {
@@ -1979,6 +1982,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         arrow_end,
         arrow_size,
         font,
+        bold,
         font_size,
         align,
         text_color,
@@ -2026,6 +2030,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         .hash(state);
     (
         font,
+        bold,
         align,
         text_color,
         bits(fill_angle),
@@ -2095,6 +2100,26 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         }
         diagram.direction.map(|d| d.name()).hash(state);
         diagram.reveal.map(f32::to_bits).hash(state);
+    }
+    if let Some(shape) = shape {
+        shape.parts.len().hash(state);
+        for part in &shape.parts {
+            part.d.hash(state);
+            (part.paint as u8).hash(state);
+            part.dash.map(|d| d as u8).hash(state);
+            part.width.map(f32::to_bits).hash(state);
+            (part.fill_rule as u8).hash(state);
+        }
+        shape.keep_aspect.hash(state);
+        (shape.label_at as u8).hash(state);
+        shape.label_box.map(|b| b.map(f32::to_bits)).hash(state);
+    }
+    if let Some(stencil) = stencil {
+        (&stencil.pack, &stencil.id, &stencil.version).hash(state);
+    }
+    ports.len().hash(state);
+    for port in ports {
+        (&port.name, port.at.map(f32::to_bits)).hash(state);
     }
 }
 

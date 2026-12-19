@@ -61,6 +61,8 @@ pub struct Input {
     pub items: Vec<Item>,
     pub links: Vec<Link>,
     pub groups: Vec<Group>,
+    /// Explicit layout direction for a container; absent inherits the parent's direction.
+    pub group_directions: Vec<Option<Direction>>,
     pub direction: Direction,
     /// Ends may swap to balance the drawing.
     pub undirected: bool,
@@ -83,6 +85,424 @@ pub struct Placed {
 pub const PAD: f32 = 18.0;
 
 pub fn layout(input: &Input) -> Placed {
+    if has_effective_direction_change(input) {
+        return layout_scoped(input);
+    }
+    layout_flat(input)
+}
+
+/// Whether any container's effective direction differs from its parent's, so the scoped
+/// solver is needed. Explicit directions equal to the inherited one keep the flat solver's
+/// existing layout.
+fn has_effective_direction_change(input: &Input) -> bool {
+    fn effective(input: &Input, c: usize, depth: usize) -> Direction {
+        if let Some(d) = input.group_directions.get(c).and_then(|d| *d) {
+            return d;
+        }
+        if depth > input.groups.len() {
+            return input.direction;
+        }
+        match input.groups.get(c).and_then(|g| g.parent) {
+            Some(p) => effective(input, p, depth + 1),
+            None => input.direction,
+        }
+    }
+    for c in 0..input.groups.len() {
+        let parent = input.groups[c].parent;
+        let inherited = match parent {
+            Some(p) => effective(input, p, 0),
+            None => input.direction,
+        };
+        if effective(input, c, 0) != inherited {
+            return true;
+        }
+    }
+    false
+}
+
+/// Lays out a graph with per-container directions. Containers are solved as nested blocks:
+/// each container's contents use its own direction (inheriting the parent's when unset), then
+/// become one box in the parent's layout. Graphs without container directions keep the flat
+/// solver unchanged.
+fn layout_scoped(input: &Input) -> Placed {
+    let n = input.items.len();
+    let m = input.groups.len();
+    let l = input.links.len();
+    let mut out = Placed {
+        items: vec![[0.0; 4]; n],
+        groups: vec![[0.0; 4]; m],
+        routes: vec![Vec::new(); l],
+    };
+    let mut reroute = vec![false; l];
+    solve_scope(input, None, input.direction, &mut out, &mut reroute);
+    if reroute.iter().any(|f| *f) {
+        reroute_crossing(input, &mut out, &reroute);
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Direct,
+    Child(usize),
+    Outside,
+}
+
+fn placement_in_scope(input: &Input, scope: Option<usize>, node: usize) -> Placement {
+    let mut at = input.items[node].cluster;
+    for _ in 0..=input.groups.len() {
+        if at == scope {
+            return Placement::Direct;
+        }
+        let Some(c) = at else {
+            return Placement::Outside;
+        };
+        let parent = input.groups.get(c).and_then(|g| g.parent);
+        if parent == scope {
+            return Placement::Child(c);
+        }
+        at = parent;
+    }
+    Placement::Outside
+}
+
+fn translate_inside(c: usize, dx: f32, dy: f32, input: &Input, out: &mut Placed) {
+    if dx == 0.0 && dy == 0.0 {
+        return;
+    }
+    let inside = |mut at: Option<usize>| {
+        for _ in 0..=input.groups.len() {
+            let Some(p) = at else { return false };
+            if p == c {
+                return true;
+            }
+            at = input.groups.get(p).and_then(|g| g.parent);
+        }
+        false
+    };
+    for (v, rect) in out.items.iter_mut().enumerate() {
+        if inside(input.items[v].cluster) {
+            rect[0] += dx;
+            rect[1] += dy;
+        }
+    }
+    for (g, rect) in out.groups.iter_mut().enumerate() {
+        if g != c {
+            let parent = input.groups.get(g).and_then(|group| group.parent);
+            if inside(parent) {
+                rect[0] += dx;
+                rect[1] += dy;
+            }
+        }
+    }
+    for (i, route) in out.routes.iter_mut().enumerate() {
+        let link = &input.links[i];
+        if inside(input.items[link.from].cluster) && inside(input.items[link.to].cluster) {
+            for point in route.iter_mut() {
+                point[0] += dx;
+                point[1] += dy;
+            }
+        }
+    }
+}
+
+fn solve_scope(
+    input: &Input,
+    scope: Option<usize>,
+    inherited: Direction,
+    out: &mut Placed,
+    reroute: &mut [bool],
+) -> [f32; 2] {
+    let dir = match scope {
+        Some(c) => input
+            .group_directions
+            .get(c)
+            .and_then(|d| *d)
+            .unwrap_or(inherited),
+        None => input.direction,
+    };
+    let children: Vec<usize> = (0..input.groups.len())
+        .filter(|&c| input.groups[c].parent == scope)
+        .collect();
+    let mut child_sizes = Vec::with_capacity(children.len());
+    for &c in &children {
+        let size = solve_scope(input, Some(c), dir, out, reroute);
+        child_sizes.push((c, size));
+    }
+    let mut local = Input {
+        items: Vec::new(),
+        links: Vec::new(),
+        groups: Vec::new(),
+        group_directions: Vec::new(),
+        direction: dir,
+        undirected: input.undirected,
+        gap: input.gap,
+        rank_gap: input.rank_gap,
+    };
+    #[derive(Clone, Copy)]
+    enum Source {
+        Node(usize),
+        Child(usize),
+    }
+    let mut sources: Vec<Source> = Vec::new();
+    let mut local_for_node: Vec<Option<usize>> = vec![None; input.items.len()];
+    for (v, input_item) in input.items.iter().enumerate() {
+        if placement_in_scope(input, scope, v) == Placement::Direct {
+            let li = local.items.len();
+            let mut item = input_item.clone();
+            item.cluster = None;
+            local.items.push(item);
+            sources.push(Source::Node(v));
+            local_for_node[v] = Some(li);
+        }
+    }
+    let mut child_group_local: Vec<(usize, usize)> = Vec::new();
+    let mut child_item_local: Vec<(usize, usize)> = Vec::new();
+    for (c, size) in child_sizes {
+        let gl = local.groups.len();
+        local.groups.push(Group {
+            parent: None,
+            title: input.groups[c].title,
+        });
+        local.group_directions.push(None);
+        let li = local.items.len();
+        local.items.push(Item {
+            size: [size[0].max(1.0), size[1].max(1.0)],
+            cluster: Some(gl),
+            outline: Outline::Box,
+        });
+        sources.push(Source::Child(c));
+        child_group_local.push((c, gl));
+        child_item_local.push((c, li));
+    }
+    // Map every node inside the scope to its local item (a direct node or its child block).
+    for (v, slot) in local_for_node.iter_mut().enumerate() {
+        if slot.is_some() {
+            continue;
+        }
+        if let Placement::Child(c) = placement_in_scope(input, scope, v)
+            && let Some(&(_, li)) = child_item_local.iter().find(|(child, _)| *child == c)
+        {
+            *slot = Some(li);
+        }
+    }
+    let group_local = |c: Option<usize>| {
+        c.and_then(|c| {
+            child_group_local
+                .iter()
+                .find(|(child, _)| *child == c)
+                .map(|(_, gl)| *gl)
+        })
+    };
+    let mut link_sources: Vec<usize> = Vec::new();
+    for (orig, link) in input.links.iter().enumerate() {
+        let (Some(fl), Some(tl)) = (local_for_node[link.from], local_for_node[link.to]) else {
+            continue;
+        };
+        let same_child = matches!(
+            (sources.get(fl), sources.get(tl)),
+            (Some(Source::Child(a)), Some(Source::Child(b))) if a == b
+        );
+        if same_child {
+            continue;
+        }
+        let from_child = matches!(sources.get(fl), Some(Source::Child(_)));
+        let to_child = matches!(sources.get(tl), Some(Source::Child(_)));
+        if (from_child && link.from_cluster.is_none()) || (to_child && link.to_cluster.is_none()) {
+            reroute[orig] = true;
+        }
+        let from_cluster = group_local(link.from_cluster);
+        let to_cluster = group_local(link.to_cluster);
+        local.links.push(Link {
+            from: fl,
+            to: tl,
+            from_at: if from_child { None } else { link.from_at },
+            to_at: if to_child { None } else { link.to_at },
+            from_cluster,
+            to_cluster,
+            label: link.label,
+            span: link.span,
+            hidden: link.hidden,
+        });
+        link_sources.push(orig);
+    }
+    let placed = layout_flat(&local);
+    let mut low = [f32::MAX; 2];
+    let mut high = [f32::MIN; 2];
+    let mut grow = |r: [f32; 4]| {
+        if r[2] <= 0.0 && r[3] <= 0.0 {
+            return;
+        }
+        low[0] = low[0].min(r[0]);
+        low[1] = low[1].min(r[1]);
+        high[0] = high[0].max(r[0] + r[2]);
+        high[1] = high[1].max(r[1] + r[3]);
+    };
+    for r in &placed.items {
+        grow(*r);
+    }
+    for r in &placed.groups {
+        grow(*r);
+    }
+    if low[0] > high[0] || low[1] > high[1] {
+        low = [0.0; 2];
+        high = [0.0; 2];
+    }
+    let offset = low;
+    let size = [(high[0] - low[0]).max(0.0), (high[1] - low[1]).max(0.0)];
+    for (li, source) in sources.iter().enumerate() {
+        let mut r = placed.items[li];
+        r[0] -= offset[0];
+        r[1] -= offset[1];
+        match *source {
+            Source::Node(v) => out.items[v] = r,
+            Source::Child(c) => translate_inside(c, r[0], r[1], input, out),
+        }
+    }
+    for &(c, gl) in &child_group_local {
+        let mut g = placed.groups[gl];
+        g[0] -= offset[0];
+        g[1] -= offset[1];
+        out.groups[c] = g;
+    }
+    for (lli, &orig) in link_sources.iter().enumerate() {
+        out.routes[orig] = placed.routes[lli]
+            .iter()
+            .map(|p| [p[0] - offset[0], p[1] - offset[1]])
+            .collect();
+    }
+    size
+}
+
+fn screen_to_layout(direction: Direction, p: [f32; 2], span: f32) -> [f32; 2] {
+    match direction {
+        Direction::Down => p,
+        Direction::Up => [p[0], span - p[1]],
+        Direction::Right => [p[1], p[0]],
+        Direction::Left => [p[1], span - p[0]],
+    }
+}
+
+fn layout_to_screen(direction: Direction, p: [f32; 2], span: f32) -> [f32; 2] {
+    match direction {
+        Direction::Down => p,
+        Direction::Up => [p[0], span - p[1]],
+        Direction::Right => [p[1], p[0]],
+        Direction::Left => [span - p[1], p[0]],
+    }
+}
+
+fn layout_rect(direction: Direction, r: [f32; 4], span: f32) -> [f32; 4] {
+    let a = screen_to_layout(direction, [r[0], r[1]], span);
+    let b = screen_to_layout(direction, [r[0] + r[2], r[1] + r[3]], span);
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+    ]
+}
+
+fn reroute_crossing(input: &Input, out: &mut Placed, reroute: &[bool]) {
+    let direction = input.direction;
+    let across = direction.across();
+    let mut span = 0.0f32;
+    for r in &out.items {
+        span = span.max(if across { r[0] + r[2] } else { r[1] + r[3] });
+    }
+    for r in &out.groups {
+        if r[2] > 0.0 || r[3] > 0.0 {
+            span = span.max(if across { r[0] + r[2] } else { r[1] + r[3] });
+        }
+    }
+    for path in &out.routes {
+        for p in path {
+            span = span.max(if across { p[0] } else { p[1] });
+        }
+    }
+    let rects: Vec<[f32; 4]> = out
+        .items
+        .iter()
+        .map(|r| layout_rect(direction, *r, span))
+        .collect();
+    let frames: Vec<[f32; 4]> = out
+        .groups
+        .iter()
+        .map(|r| layout_rect(direction, *r, span))
+        .collect();
+    let mut by_rank: std::collections::BTreeMap<i32, (f32, f32)> =
+        std::collections::BTreeMap::new();
+    for r in &rects {
+        if r[2] <= r[0] || r[3] <= r[1] {
+            continue;
+        }
+        let centre = (r[1] + r[3]) / 2.0;
+        let key = (centre * 10.0).round() as i32;
+        let entry = by_rank.entry(key).or_insert((r[1], r[3]));
+        entry.0 = entry.0.min(r[1]);
+        entry.1 = entry.1.max(r[3]);
+    }
+    let levels: Vec<Level> = by_rank
+        .into_values()
+        .map(|(top, bottom)| Level { top, bottom })
+        .collect();
+    let swap = |s: [f32; 2]| if across { [s[1], s[0]] } else { s };
+    let mut indices = Vec::new();
+    let mut jobs = Vec::new();
+    for (i, link) in input.links.iter().enumerate() {
+        if !reroute[i] || link.hidden {
+            continue;
+        }
+        if link.from >= rects.len() || link.to >= rects.len() {
+            continue;
+        }
+        let outline = |v: usize| match (input.items[v].outline, across) {
+            (Outline::Pill, true) => Outline::Box,
+            (o, _) => o,
+        };
+        let frame = |c: Option<usize>| c.filter(|c| *c < frames.len());
+        jobs.push(Job {
+            from: End {
+                item: link.from,
+                outline: outline(link.from),
+                at: link.from_at,
+                frame: frame(link.from_cluster),
+            },
+            to: End {
+                item: link.to,
+                outline: outline(link.to),
+                at: link.to_at,
+                frame: frame(link.to_cluster),
+            },
+            label: link.label.map(|s| swap([s[0] + 10.0, s[1] + 8.0])),
+            reversed: false,
+            columns: Vec::new(),
+            hidden: false,
+        });
+        indices.push(i);
+    }
+    if jobs.is_empty() {
+        return;
+    }
+    let titles: Vec<[f32; 4]> = Vec::new();
+    let paths = route::routes(
+        &route::Scene {
+            rects: &rects,
+            frames: &frames,
+            titles: &titles,
+            levels: &levels,
+        },
+        &jobs,
+    );
+    for (index, path) in indices.into_iter().zip(paths) {
+        out.routes[index] = path
+            .into_iter()
+            .map(|p| layout_to_screen(direction, p, span))
+            .collect();
+    }
+}
+
+fn layout_flat(input: &Input) -> Placed {
     let n = input.items.len();
     let mut placed = Placed {
         items: vec![[0.0; 4]; n],

@@ -19,6 +19,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `G` | Diamond at the pointer |
 | `L` | Line |
 | `A` | Arrow (drag, or click the start and click the end; ends bind to shapes) |
+| `Alt` while placing a connector end | Skip port snapping and bind to the shape edge |
 | `T` | Text (opens a text box; double-click an element to edit its label) |
 | `S` | Sticky note at the pointer |
 | `F` | Frame at the pointer |

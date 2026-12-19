@@ -97,7 +97,7 @@ mod tests {
     use super::*;
     use crate::camera::frame_rect;
     use crate::canvas_api::segments::split;
-    use crate::scene::{Document, Element, SceneSettings, Transition};
+    use crate::scene::{Document, Element, Flow, SceneSettings, Transition};
     use crate::scene_plan::Rest;
 
     const CANVAS: [f32; 2] = [640.0, 400.0];
@@ -245,6 +245,53 @@ mod tests {
             .expect("a caption");
         assert_eq!(caption.label.as_deref(), Some("2 · Part 2"));
         assert!((caption.style.opacity - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn scene_flow_starts_gate_flow_to_its_scene_and_delay() {
+        let d = three_scenes();
+        let p = plan(&d);
+        let starts = p.flow_starts();
+        assert_eq!(starts.len(), 3);
+        let ids: Vec<&str> = starts.iter().map(|(id, _, _)| id.as_str()).collect();
+        assert_eq!(ids, ["s1", "s2", "s3"]);
+        for entry in starts {
+            assert!(
+                entry.1 < entry.2,
+                "scene {} has a positive span: {entry:?}",
+                entry.0
+            );
+        }
+        for pair in starts.windows(2) {
+            assert!(
+                pair[0].2 <= pair[1].1 + 1e-4,
+                "scenes do not overlap: {pair:?}"
+            );
+        }
+        let s2 = starts[1].1;
+        let s3 = starts[2].1;
+        let flow = Flow {
+            scenes: vec!["s2".into()],
+            delay: 0.5,
+            ..Flow::default()
+        };
+        let clock = crate::flow::FlowClock::Scenes { starts };
+        assert_eq!(
+            crate::flow::flow_time_for("rel", &flow, &clock, (s2 - 0.1).max(0.0)),
+            None
+        );
+        assert_eq!(
+            crate::flow::flow_time_for("rel", &flow, &clock, s2 + 0.4),
+            None
+        );
+        let local = crate::flow::flow_time_for("rel", &flow, &clock, s2 + 0.75)
+            .expect("running in scene 2");
+        assert!((local - 0.25).abs() < 1e-3);
+        assert_eq!(
+            crate::flow::flow_time_for("rel", &flow, &clock, s3 + 0.5),
+            None,
+            "the flow stops when its scene leaves the screen"
+        );
     }
 
     #[test]

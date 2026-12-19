@@ -47,6 +47,7 @@ mod packs;
 mod paths;
 mod persistence;
 mod picture_fx;
+mod ports;
 mod process;
 // The recipe library's public API awaits its editor picker (docs/features/recipes.md);
 // the recipes subcommand below already uses run_cli, so nothing here is dead yet.
@@ -62,6 +63,7 @@ mod selftest;
 mod service;
 mod service_manager;
 mod setup_assistant;
+mod shape;
 mod shortcut_text;
 mod source_element;
 mod spatial;

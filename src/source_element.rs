@@ -213,6 +213,7 @@ pub const KINDS: &[&dyn SourceKind] = &[
     &crate::timeline::KIND,
     &crate::chart::KIND,
     &crate::diagram::KIND,
+    &crate::shape::KIND,
 ];
 
 /// The source kind of an element, by its `kind`.
@@ -254,6 +255,13 @@ mod tests {
     fn probe_document(kind: &str) -> Document {
         let mut e = Element::new(kind, 40.0, 50.0);
         e.id = format!("probe-{kind}");
+        if kind == "shape" {
+            e.label = Some("Shape probe".into());
+            e.shape = Some(crate::scene::ShapeData {
+                parts: crate::shape::rect_parts(),
+                ..Default::default()
+            });
+        }
         let mut doc = Document::default();
         doc.elements.push(e);
         doc
@@ -276,6 +284,13 @@ mod tests {
             let name = kind.kind();
             let mut doc = probe_document(name);
             let e = &mut doc.elements[0];
+            if name == "shape" {
+                assert!(kind.source(e).is_none());
+                assert!(kind.set_source(e, "x".into()).is_err());
+                kind.clear(e);
+                assert!(e.shape.is_none(), "shape clears its payload");
+                continue;
+            }
             let original = kind.source(e).expect("source").to_owned();
             let bad = match name {
                 "timeline" => "lane",
@@ -314,15 +329,16 @@ mod tests {
             assert_eq!(named(name).map(|k| k.kind()), Some(name));
             assert_eq!(kind.title().to_uppercase(), name.to_uppercase());
 
-            let source = kind.source(e).expect("source text");
-            assert!(!source.is_empty(), "{name} has source");
-            let fields = fields_of(e);
-            assert!(
-                fields
-                    .iter()
-                    .any(|(field, text)| *field == TextField::Source(name) && text == source),
-                "{name} is searchable source text"
-            );
+            if let Some(source) = kind.source(e) {
+                assert!(!source.is_empty(), "{name} has source");
+                let fields = fields_of(e);
+                assert!(
+                    fields
+                        .iter()
+                        .any(|(field, text)| *field == TextField::Source(name) && text == source),
+                    "{name} is searchable source text"
+                );
+            }
 
             let ctx = Ctx::new(Some(&doc), false);
             let children = kind.expand(e, &ctx, None).expect("children");
@@ -381,7 +397,11 @@ mod tests {
             assert!(!report.blank, "{name} inspect is not blank");
 
             let searchable = crate::canvas_api::query::searchable(e);
-            assert!(searchable.contains(source), "{name} query sees its text");
+            if let Some(source) = kind.source(e) {
+                assert!(searchable.contains(source), "{name} query sees its text");
+            } else {
+                assert!(searchable.contains(token), "{name} query sees its label");
+            }
         }
     }
 }

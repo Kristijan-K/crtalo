@@ -241,6 +241,7 @@ pub struct Paint {
     pub stroke: Option<String>,
     pub fill: Option<String>,
     pub text: Option<String>,
+    pub bold: Option<bool>,
     pub width: Option<f32>,
     pub dash: Option<Dash>,
 }
@@ -252,12 +253,14 @@ impl Paint {
             stroke,
             fill,
             text,
+            bold,
             width,
             dash,
         } = other.clone();
         self.stroke = stroke.or(self.stroke.take());
         self.fill = fill.or(self.fill.take());
         self.text = text.or(self.text.take());
+        self.bold = bold.or(self.bold);
         self.width = width.or(self.width);
         self.dash = dash.or(self.dash);
     }
@@ -308,6 +311,8 @@ pub struct Cluster {
     pub title: String,
     pub parent: Option<usize>,
     pub paint: Paint,
+    /// Layout direction inside this container; absent inherits the parent's direction.
+    pub direction: Option<Direction>,
 }
 
 #[derive(Clone, Debug, Default)]

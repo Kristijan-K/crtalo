@@ -283,6 +283,22 @@ impl ReplayBar {
         Some(viewport_for(plan.at(self.position).camera, canvas))
     }
 
+    /// The connector-flow frame clock for the replay at its current position.
+    pub(crate) fn flow_frame(&self) -> crate::render::FlowFrame<'_> {
+        let clock = match &self.scene_plan {
+            Some(plan) => crate::flow::FlowClock::Scenes {
+                starts: plan.flow_starts(),
+            },
+            None => crate::flow::FlowClock::Replay {
+                drawn_at: self.prepared.drawn_at(),
+            },
+        };
+        crate::render::FlowFrame {
+            seconds: self.position,
+            clock,
+        }
+    }
+
     /// The video time each scene's camera move starts, in scene order. Empty without scenes.
     pub fn scene_starts(&self) -> Vec<(usize, f32)> {
         self.scene_plan
