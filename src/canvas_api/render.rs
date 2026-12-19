@@ -622,7 +622,8 @@ fn prepare_narration(
         cues,
         burned: narration.burn,
     };
-    let timing_path = part.with_file_name("narration-timing.json");
+    // Every export gets its own timing file: two narrated renders may share one directory.
+    let timing_path = part.with_file_name(format!("narration-{}.json", Uuid::new_v4().simple()));
     replace_private(
         &timing_path,
         &serde_json::to_vec(&timing).map_err(|e| e.to_string())?,
@@ -1859,6 +1860,91 @@ mod narration_tests {
             (seconds - 0.2).abs() < 0.1,
             "first sound at {seconds}s, not within a frame of 0.2 s"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_narrated_renders_in_one_directory_use_separate_timing_files() {
+        let dir = scratch("shared-narration");
+        let mut document = Document::default();
+        let mut scene = crate::scene::Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        (scene.w, scene.h) = (400.0, 300.0);
+        scene.scene = Some(crate::scene::SceneSettings {
+            order: 1,
+            narration: Some("Hello world. This is a test.".into()),
+            ..Default::default()
+        });
+        document.elements.push(scene);
+        let clip = dir.join("clip.wav");
+        write_clip(&clip, &vec![100i16; 24_000]);
+        let narration = Narration {
+            clips: vec![NarrationClip {
+                scene: "s1".into(),
+                path: clip,
+                seconds: 0.5,
+            }],
+            lead_in: 0.4,
+            tail: 0.6,
+            burn: false,
+            track: false,
+            files: false,
+        };
+        let shot = Shot {
+            document: &document,
+            assets: &[],
+            frame: Frame {
+                world: [0.0, 0.0, 400.0, 300.0],
+                px: [320, 240],
+                scale: 1.0,
+            },
+            dark: false,
+            paper: None,
+            plain: true,
+            grid: false,
+            only: &[],
+            mine: None,
+        };
+        let staged_document = staged(&shot);
+        let motion = Motion {
+            scenes: true,
+            ..Default::default()
+        };
+        let (one, _) = prepare_narration(
+            &shot,
+            &staged_document,
+            motion,
+            None,
+            1.0,
+            Some(&narration),
+            &dir.join("render-one.mp4"),
+        )
+        .unwrap();
+        let (two, _) = prepare_narration(
+            &shot,
+            &staged_document,
+            motion,
+            None,
+            1.0,
+            Some(&narration),
+            &dir.join("render-two.mp4"),
+        )
+        .unwrap();
+        let one = one.expect("first timing");
+        let two = two.expect("second timing");
+        assert_ne!(
+            one.timing_path, two.timing_path,
+            "two renders in one folder shared a timing file"
+        );
+        assert_eq!(one.timing_path.parent(), Some(dir.as_path()));
+        assert_eq!(two.timing_path.parent(), Some(dir.as_path()));
+        assert!(!dir.join("narration-timing.json").exists());
+        assert!(one.timing_path.is_file() && two.timing_path.is_file());
+        // Cleaning up one render's timing file leaves the other render's intact.
+        fs::remove_file(&one.timing_path).unwrap();
+        let timing: NarrationTiming =
+            serde_json::from_str(&fs::read_to_string(&two.timing_path).unwrap()).unwrap();
+        assert_eq!(timing.scenes.get("s1"), Some(&1.5));
         let _ = fs::remove_dir_all(&dir);
     }
 

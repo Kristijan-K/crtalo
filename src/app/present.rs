@@ -3227,6 +3227,41 @@ mod flow_tests {
     }
 
     #[test]
+    fn still_window_child_turns_off_the_editor_flow_overlay() {
+        let mut editor = flowing_deck();
+        editor.snapshot_only = false;
+        let viewport = editor.store.document.viewport.clone();
+        let context = editor.render_context(&viewport, [1200.0, 800.0], false);
+        let frame = context.flow.expect("the editor keeps its flow frame");
+        assert!(matches!(frame.clock, crate::flow::FlowClock::Always));
+        let rt = rt_for(editor);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("flow-overlay")),
+            "the editor still draws its flowing overlay"
+        );
+
+        let mut still = flowing_deck();
+        still.headless.replay_flow = false;
+        let viewport = still.store.document.viewport.clone();
+        assert!(
+            still
+                .render_context(&viewport, [1200.0, 800.0], false)
+                .flow
+                .is_none(),
+            "a still window child has no flow frame"
+        );
+        let rt = rt_for(still);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("flow-overlay")),
+            "the still window child drew flow particles"
+        );
+    }
+
+    #[test]
     fn editor_flow_off_stops_waking_and_holds_a_fixed_phase() {
         let mut s = flowing_deck();
         s.settings.animate_flow = false;
