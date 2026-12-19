@@ -1157,6 +1157,12 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             }),
         )
         .child(
+            item("insert-diagram", "Diagram (Mermaid/D2)", "G").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.insert("diagram");
+            }),
+        )
+        .child(
             item("insert-code", "Code card", "Backtick").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert("code");

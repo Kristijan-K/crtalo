@@ -73,6 +73,10 @@ fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.popover = None;
             s.insert_markdown();
         }
+        "g" => {
+            s.popover = None;
+            s.insert("diagram");
+        }
         "u" => {
             s.popover = None;
             s.modal = Modal::Picker;
@@ -159,6 +163,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if s.clear_image_tool() {
+            return true;
+        }
+        if s.modal == Modal::None && s.popover.is_none() && s.clear_diagram_inner() {
             return true;
         }
         // Escape closes the inspector before the AI panel and the region, once
@@ -606,6 +613,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 Key::Up => (0.0, -step),
                 _ => (0.0, step),
             };
+            if s.nudge_diagram_node(dx, dy) {
+                return true;
+            }
             s.run(Command::Nudge { dx, dy }, tx);
             true
         }

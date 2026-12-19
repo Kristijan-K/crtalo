@@ -33,7 +33,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `?` | Open Help: Shortcuts and What's new (installed highlights, previous releases and the offline full changelog) |
 | `F1` | Open the tutorial library |
 | **Insert** | |
-| `/` | Open the Insert menu (then press `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `` ` ``, `U`, or `I`) |
+| `/` | Open the Insert menu (then press `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `G`, `` ` ``, `U`, or `I`) |
 | Alt+H / Alt+V | Horizontal / vertical swimlanes |
 | Shift+D | Database cylinder |
 | Shift+E | ERD table |
@@ -41,6 +41,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Alt+T | Timeline |
 | Alt+C | Chart |
 | Shift+M | Markdown note |
+| `G` (in the Insert menu) | Diagram (Mermaid/D2) block |
 | `` ` `` | Code card at the pointer (the backtick key) |
 | `I` | Image from a file: choose a PNG, JPEG, WebP or SVG and it lands centred on the pointer |
 | `U`, then `B` / `I` / `K` / `N` / `M` | UI button, input, card, navbar or modal |
@@ -54,7 +55,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Alt+C / Ctrl+Alt+V | Copy style / paste style |
 | Ctrl+Shift+C | Copy the selection (or the whole drawing) as PNG |
 | Ctrl+D | Duplicate |
-| Ctrl+E | Edit the selected ERD table's fields, timeline source or Markdown source (same as double-click) |
+| Ctrl+E | Edit the selected ERD table's fields, timeline, chart, diagram block source or Markdown source (same as double-click) |
 | Delete or Backspace | Delete the selection |
 | Ctrl+G / Ctrl+Shift+G | Group / ungroup |
 | Ctrl+Shift+L | Lock / unlock selection |
