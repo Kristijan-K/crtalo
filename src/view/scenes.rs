@@ -484,7 +484,7 @@ fn scene_row(
         .child(show_for_group);
     let selected = s.selected.contains(&id);
     let (select, rename) = (id.clone(), id.clone());
-    col()
+    let mut card = col()
         .key(format!("scene-row-{n}"))
         .role("option")
         .label(name)
@@ -528,8 +528,20 @@ fn scene_row(
         })
         .child(hold_row)
         .child(speed_row)
-        .child(show_for_row)
-        .on_press(move |s: &mut AppState| s.select_scene(&select))
+        .child(show_for_row);
+    if selected {
+        let open = id.clone();
+        card = card.child(
+            row().w_full().child(
+                button(p, "Flows in this scene…", false)
+                    .key(format!("scene-flows-{n}"))
+                    .label("Flows in this scene…")
+                    .help("Choose which flowing connectors run on this slide")
+                    .on_press(move |s: &mut AppState| s.open_scene_flows(&open)),
+            ),
+        );
+    }
+    card.on_press(move |s: &mut AppState| s.select_scene(&select))
         .on_double_press(move |s: &mut AppState| {
             let label = s
                 .store

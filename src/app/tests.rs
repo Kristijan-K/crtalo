@@ -60,6 +60,7 @@ pub(crate) fn state() -> AppState {
         presentation_preview: None,
         presentation_motion: None,
         scene_notes_edit: None,
+        scene_flows_for: None,
         narration_edits: Box::new(crate::app::scene_edit::NarrationEdits::new()),
         voice_ui: Box::new(crate::app::voice_ui::VoiceUi::new()),
         style_more: false,
@@ -10642,6 +10643,43 @@ fn paste_as_reads_the_requested_form_or_says_it_is_missing() {
     rt.paste_content(rune::ClipboardContent::new("fn main() {}"));
     rt.frame(0.03);
     assert!(!rt.state.store.document.elements.is_empty());
+}
+
+#[test]
+fn animate_flow_setting_does_not_change_headless_video_flow_frames() {
+    let mut s = state();
+    let mut arrow = Element::new("arrow", 100.0, 100.0);
+    arrow.id = "flow".into();
+    arrow.w = 140.0;
+    arrow.points = vec![[0.0, 0.0], [140.0, 0.0]];
+    arrow.style.flow = Some(Flow {
+        look: crate::scene::FlowLook::Comet,
+        ..Default::default()
+    });
+    s.store.document.elements.push(arrow);
+    let document = s.store.document.clone();
+    s.canvas_size = [1200.0, 800.0];
+    let plan = crate::replay::ReplayPlan::paced(
+        &document,
+        crate::replay::ReplayPace::Duration(2.0),
+        None,
+        false,
+    );
+    s.replay = Some(HeadlessReplay {
+        source: document.clone(),
+        tip: false,
+        plan,
+        scenes: None,
+        seconds: Cell::new(0.0),
+    });
+    s.headless.replay_flow = true;
+    s.settings.animate_flow = false;
+    let viewport = document.viewport.clone();
+    let context = s.render_context(&viewport, [1200.0, 800.0], false);
+    let frame = context
+        .flow
+        .expect("video replays keep their flow clock when the editor setting is off");
+    assert!(matches!(frame.clock, crate::flow::FlowClock::Replay { .. }));
 }
 
 #[test]
