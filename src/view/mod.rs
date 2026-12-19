@@ -49,6 +49,7 @@ mod template_bar;
 mod timeline_panel;
 mod toolbar;
 mod tutorial_browser;
+mod uml_panel;
 mod updates;
 #[cfg(test)]
 mod updates_tests;
@@ -598,6 +599,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         if let Some(bar) = table_editor::bar(s, w, &p) {
             root = root.child(bar);
         }
+        if let Some(bar) = uml_panel::bar(s, w, &p) {
+            root = root.child(bar);
+        }
         if let Some(tip) = chart_panel::hover(s, &p) {
             root = root.child(tip);
         }
@@ -615,7 +619,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             el().key("popover-scrim")
                 .absolute(0.0, 0.0)
                 .size(w, h)
-                .on_press(|s: &mut AppState| s.popover = None),
+                .on_press(|s: &mut AppState| {
+                    s.popover = None;
+                    s.uml.submenu_open = false;
+                }),
         );
     }
     match s.popover {
@@ -632,7 +639,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::PresentationSettings) => {
             root = root.child(presentation_settings::popover(s, &p, w, h, context.canvas));
         }
-        Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p, w, h)),
+        Some(Popover::DiagramMenu) => {
+            root = root.child(toolbar::diagram_menu(&p, w, h, s.uml.submenu_open))
+        }
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p, w)),
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(s, w, &p)),
         Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p, w, h)),
@@ -682,6 +691,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             tutorial_category,
             demo,
         ));
+    } else if s.modal == Modal::Text && s.uml.inline_member.is_some() {
+        root = uml_panel::inline_row(root, s, w, h, &p);
     } else if s.modal == Modal::Text {
         root = inline_text::inline_text(root, s, w, h, &p, &theme);
     } else if s.modal == Modal::Replay {

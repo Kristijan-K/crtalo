@@ -173,6 +173,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         chart,
         diagram,
         shape,
+        uml_class,
         stencil,
         ports,
     } = e;
@@ -493,6 +494,30 @@ fn hash_element(f: &mut Fp, e: &Element) {
             f.opt_f32(part.width);
             f.word(part.fill_rule as u64);
         }
+    } else {
+        f.word(0);
+    }
+    if let Some(class) = uml_class {
+        f.word(1);
+        f.string(&class.name);
+        f.string(class.kind.name());
+        f.bool(class.hide_empty);
+        f.word(class.stereotypes.len() as u64);
+        for stereo in &class.stereotypes {
+            f.string(stereo);
+        }
+        let mut hash_members = |members: &[crate::scene::Member]| {
+            f.word(members.len() as u64);
+            for member in members {
+                f.string(&member.id);
+                f.string(&member.text);
+                f.bool(member.is_static);
+                f.bool(member.is_abstract);
+            }
+        };
+        hash_members(&class.attributes);
+        hash_members(&class.operations);
+        hash_members(&class.literals);
     } else {
         f.word(0);
     }

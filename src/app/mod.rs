@@ -68,6 +68,7 @@ pub mod text;
 mod theme;
 pub mod timeline;
 pub(crate) mod tutorial_state;
+pub mod uml;
 pub mod updates;
 pub mod voice_ui;
 pub(crate) mod workspace_leases;
@@ -328,6 +329,8 @@ pub struct AppState {
     pub table_edit: table::TableEditor,
     /// Diagram block editing state: inner node, warnings list and live source preview.
     pub diagram: diagram::DiagramUi,
+    /// UML class editing state: inline member row and Insert submenu.
+    pub uml: uml::UmlUi,
     /// The auto-layout panel, its captured scope and its canvas preview. Window state only: never saved or undone. See layoutui.rs.
     pub layoutui: layoutui::LayoutUi,
     draft_text: Option<Box<Element>>,
@@ -819,6 +822,7 @@ impl AppState {
             chart_edit: chart::ChartEditor::default(),
             table_edit: table::TableEditor::default(),
             diagram: diagram::DiagramUi::default(),
+            uml: uml::UmlUi::default(),
             layoutui: layoutui::LayoutUi::default(),
             draft_text: None,
             popover: None,

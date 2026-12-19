@@ -591,6 +591,7 @@ fn the_showcase_is_valid_and_hit_where_it_is_drawn() {
     d.elements.push(Element::new("timeline", 2200.0, 200.0));
     d.elements.push(Element::new("chart", 2200.0, 700.0));
     d.elements.push(Element::new("diagram", 2200.0, 1200.0));
+    d.elements.push(Element::new("uml_class", 2200.0, 1600.0));
     let mut glyph = Element::new("shape", 3200.0, 200.0);
     glyph.id = "glyph".into();
     glyph.shape = Some(crate::scene::ShapeData {

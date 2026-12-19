@@ -873,6 +873,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
             .help("Insert diagrams, tables, notes and UI components (/)")
             .child(text("Insert ▾").font(type_::LABEL).color(p.ink))
             .on_press(|s: &mut AppState| {
+                s.uml.submenu_open = false;
                 s.popover = if s.popover == Some(Popover::DiagramMenu) {
                     None
                 } else {
@@ -1104,7 +1105,7 @@ fn menu_item(p: &Palette, key: &'static str, label: &str, shortcut: &'static str
 }
 
 /// Insert is anchored to the end of the toolbar, independently of the File menu.
-pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
+pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
     use crate::app::InsertKind;
     use crate::scene::LaneOrientation;
     let item = |key: &'static str, label: &'static str, shortcut: &'static str| {
@@ -1200,7 +1201,31 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
                 s.popover = None;
                 s.open_components_library();
             }),
+        )
+        .child(
+            item("insert-uml", "UML \u{25b8}", "Y").on_press(|s: &mut AppState| {
+                s.uml.submenu_open = true;
+            }),
         );
+    let body = if uml_open {
+        col()
+            .key("diagram-menu-list")
+            .padding(6.0)
+            .gap(1.0)
+            .child(
+                item("insert-uml-back", "‹ Insert", "")
+                    .on_press(|s: &mut AppState| s.uml.submenu_open = false),
+            )
+            .child(
+                item("insert-uml-class", "Class", "C").on_press(|s: &mut AppState| {
+                    s.popover = None;
+                    s.uml.submenu_open = false;
+                    s.insert("uml_class");
+                }),
+            )
+    } else {
+        body
+    };
     let layout = placement(w);
     let y = layout.y + 48.0;
     let menu_w = menu_width(p, MENU_W_INSERT, w);

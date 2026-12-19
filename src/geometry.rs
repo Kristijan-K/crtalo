@@ -2453,6 +2453,7 @@ fn ink_key(e: &Element) -> u64 {
         chart: _,
         diagram: _,
         shape: _,
+        uml_class,
         stencil: _,
         ports: _,
         source: _,
@@ -2480,6 +2481,7 @@ fn ink_key(e: &Element) -> u64 {
     } = style;
     let mut state = DefaultHasher::new();
     (id, kind, brush, hand, smooth, closed, d, time_ms).hash(&mut state);
+    uml_class.hash(&mut state);
     crate::flow::hash_optional_flow(flow.as_ref(), &mut state);
     connector.hash(&mut state);
     [*x, *y, *w, *h, *rotation, *stroke_width]
