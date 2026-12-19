@@ -4682,6 +4682,16 @@ fn files_external_join_link_paste_stays_inside_dialog_and_keeps_paste_button() {
 
 #[test]
 fn modals_banners_and_popovers_keep_text_inside_cards() {
+    // This matrix builds several complete editor runtimes in one debug stack frame.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(check_modal_layouts)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_modal_layouts() {
     use crate::app::{Modal, Popover};
     use crate::file_lease::{Held, Holder};
 

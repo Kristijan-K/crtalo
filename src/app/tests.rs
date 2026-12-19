@@ -8115,9 +8115,10 @@ fn live_pan_and_zoom_frames_leave_no_stale_view_warnings() {
     let commits = rt.stats.commits;
     rt.wheel_event(WheelEvent::new(-12.0, -8.0).at(600.0, 400.0));
     rt.frame(1.0 / 120.0);
-    assert!(
+    assert_eq!(
         rt.stats.commits > commits,
-        "the debug self-check re-ran the view after the pan"
+        cfg!(debug_assertions),
+        "only debug builds commit for Rune’s live-only self-check"
     );
     assert!(
         on_screen(&rt, "selection-outline-a"),
@@ -8130,9 +8131,10 @@ fn live_pan_and_zoom_frames_leave_no_stale_view_warnings() {
     let commits = rt.stats.commits;
     rt.pointer_move(620.0, 410.0);
     rt.frame(1.0 / 120.0);
-    assert!(
+    assert_eq!(
         rt.stats.commits > commits,
-        "the debug self-check re-ran the view after the pan-drag move"
+        cfg!(debug_assertions),
+        "only debug builds commit for Rune’s live-only self-check"
     );
     rt.pointer_up(620.0, 410.0);
     run_until_settled(&mut rt);
@@ -8148,9 +8150,10 @@ fn live_pan_and_zoom_frames_leave_no_stale_view_warnings() {
     let commits = rt.stats.commits;
     rt.wheel_event(WheelEvent::new(0.0, -20.0).at(600.0, 400.0).mods(mods));
     rt.frame(1.0 / 120.0);
-    assert!(
+    assert_eq!(
         rt.stats.commits > commits,
-        "the debug self-check re-ran the view after the zoom"
+        cfg!(debug_assertions),
+        "only debug builds commit for Rune’s live-only self-check"
     );
     assert!(
         rt.live_only_warnings().is_empty(),
@@ -8403,9 +8406,10 @@ fn a_rigid_drag_on_a_thousand_elements_with_ink_never_commits_a_drag_frame() {
     let commits = rt.stats.commits;
     rt.pointer_move(452.0, 398.0);
     rt.frame(1.0 / 120.0);
-    assert!(
+    assert_eq!(
         rt.stats.commits > commits,
-        "the live-only check re-ran the view"
+        cfg!(debug_assertions),
+        "only debug builds commit for Rune’s live-only self-check"
     );
     assert!(
         rt.live_only_warnings().is_empty(),
@@ -8823,9 +8827,10 @@ fn rigid_drag_with_live_snap_guides_stays_live_only_with_no_stale_view_warnings(
     let check_commits = rt.stats.commits;
     rt.pointer_move(423.0, 552.0);
     rt.frame(1.0 / 120.0);
-    assert!(
+    assert_eq!(
         rt.stats.commits > check_commits,
-        "the debug live-only check re-ran the view"
+        cfg!(debug_assertions),
+        "only debug builds commit for Rune’s live-only self-check"
     );
     assert!(
         rt.live_only_warnings().is_empty(),

@@ -2159,8 +2159,11 @@ mod tests {
     }
 
     /// A host with a room, and a guest joined to it and connected.
-    fn live_pair() -> (rune::Runtime<AppState>, rune::Runtime<AppState>) {
-        let mut host_rt = rt_for(crate::app::tests::state());
+    // Keep two full editor runtimes off the test thread’s limited debug stack.
+    type TestWindow = Box<rune::Runtime<AppState>>;
+
+    fn live_pair() -> (TestWindow, TestWindow) {
+        let mut host_rt = Box::new(rt_for(crate::app::tests::state()));
         host_rt.poll = Some(crate::app::poll);
         let clipboard = rune::clipboard::memory();
         host_rt.use_clipboard(&clipboard);
@@ -2172,7 +2175,7 @@ mod tests {
         }
         let link = clipboard.text().expect("share copied link");
 
-        let mut guest_rt = rt_for(crate::app::tests::state());
+        let mut guest_rt = Box::new(rt_for(crate::app::tests::state()));
         guest_rt.poll = Some(crate::app::poll);
         guest_rt.update(|s, _| s.join_external_link(&link, Some("Ana".into())));
         settle(&mut host_rt, &mut guest_rt, |g| {
@@ -2742,9 +2745,7 @@ mod tests {
 
     /// The host shares `shared` (at x 40); the guest's window has moved it to x 300 while the connection
     /// was down, unconfirmed, and the room has moved it to x 10 meanwhile.
-    fn reconnect_setup(
-        extra_guest_box: bool,
-    ) -> (rune::Runtime<AppState>, rune::Runtime<AppState>) {
+    fn reconnect_setup(extra_guest_box: bool) -> (TestWindow, TestWindow) {
         let (mut host_rt, mut guest_rt) = live_pair();
         let mut with_shared = host_rt.state.store.document.clone();
         with_shared.elements.push(rect("shared", 40.0, 40.0));
