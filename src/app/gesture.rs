@@ -495,6 +495,17 @@ pub(super) enum Gesture {
         /// Whether Alt is held, which turns port snapping off.
         alt_held: bool,
     },
+    /// Dragging a node inside a selected diagram block; writes its placed fraction on release.
+    DiagramNode {
+        before: Document,
+        active: ActiveEdit,
+        block_id: String,
+        node_id: String,
+        /// Pointer minus node centre when the drag began, in world units.
+        grab: [f32; 2],
+        start: Point,
+        moved: bool,
+    },
     /// Dragging a smart elbow's interior segment handle to pin that segment on the grid.
     PinSegment {
         before: Document,
@@ -1215,6 +1226,9 @@ impl AppState {
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point, tx: &mut rune::Tx) {
         self.space_pan = None;
+        let had_inner = self.diagram_inner_node().is_some();
+        // A new press leaves any inner-node selection unless it lands on that node below.
+        self.diagram.inner = None;
         // A new gesture starts with the active layer on its elements, never on a stale offset.
         self.camera.clear_drag_offset();
         // Space held: a drag pans the view whatever the tool. Panning is not an edit.
@@ -1413,6 +1427,24 @@ impl AppState {
             }
             return;
         }
+        // With a diagram block selected, a press on one of its nodes selects that node and
+        // starts dragging it; a double-click still falls through to the source editor.
+        if (drag.clicks < 2 || had_inner)
+            && self.selected.len() == 1
+            && self.tool == Tool::Select
+            && let Some(block_id) = self.selected.first().cloned()
+            && self
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == block_id && e.kind == "diagram")
+            && self.unlocked_hit(point[0], point[1]).as_deref() == Some(block_id.as_str())
+            && let Some(node_id) = super::diagram::node_at(&self.store.document, &block_id, point)
+        {
+            self.begin_diagram_node_drag(block_id, node_id, point);
+            return;
+        }
         // Smart elbow segment handles: double-clicking the pinned segment releases it; dragging
         // a handle pins that segment on the grid.
         if drag.clicks >= 2
@@ -1608,6 +1640,28 @@ impl AppState {
             origin,
             step,
             shift: 0.0,
+            moved: false,
+        });
+    }
+
+    fn begin_diagram_node_drag(&mut self, block_id: String, node_id: String, point: Point) {
+        let Some(centre) = super::diagram::node_center(&self.store.document, &block_id, &node_id)
+        else {
+            return;
+        };
+        let grab = [point[0] - centre[0], point[1] - centre[1]];
+        let before = self.store.document.clone();
+        let before_key = self.alloc_snapshot_key();
+        let edited_ids: HashSet<String> = HashSet::from([block_id.clone()]);
+        let active = ActiveEdit::for_edited(&before, before_key, &edited_ids, &self.selected);
+        self.diagram.inner = Some((block_id.clone(), node_id.clone()));
+        self.gesture = Some(Gesture::DiagramNode {
+            before,
+            active,
+            block_id,
+            node_id,
+            grab,
+            start: point,
             moved: false,
         });
     }
@@ -1870,6 +1924,27 @@ impl AppState {
                 *alt_held = mods.alt;
                 apply_connector_end(&mut self.store.document, id, *end, point, mods.alt);
             }
+            Some(Gesture::DiagramNode {
+                block_id,
+                node_id,
+                grab,
+                start,
+                moved,
+                ..
+            }) => {
+                let zoom = self.store.document.viewport.zoom;
+                if (point[0] - start[0]).abs() + (point[1] - start[1]).abs() > 3.0 / zoom {
+                    let centre = [point[0] - grab[0], point[1] - grab[1]];
+                    if super::diagram::set_node_center(
+                        &mut self.store.document,
+                        block_id,
+                        node_id,
+                        centre,
+                    ) {
+                        *moved = true;
+                    }
+                }
+            }
             Some(Gesture::PinSegment {
                 id,
                 segment,
@@ -2044,6 +2119,12 @@ impl AppState {
                     self.commit(after);
                 } else {
                     self.selected.clear();
+                }
+            }
+            Some(Gesture::DiagramNode { before, moved, .. }) => {
+                let after = std::mem::replace(&mut self.store.document, before);
+                if !drag.cancelled() && moved {
+                    self.commit(after);
                 }
             }
             Some(Gesture::PinSegment {
@@ -2871,6 +2952,7 @@ impl AppState {
             | Gesture::Rotate { before, .. }
             | Gesture::PinSegment { before, .. }
             | Gesture::ConnectorPoint { before, .. }
+            | Gesture::DiagramNode { before, .. }
             | Gesture::ShapeDrag { before, .. }
             | Gesture::Erase { before, .. },
         ) = self.gesture.take()
@@ -3522,6 +3604,7 @@ impl AppState {
             Some(Gesture::Resize { active, .. })
             | Some(Gesture::Rotate { active, .. })
             | Some(Gesture::ConnectorPoint { active, .. })
+            | Some(Gesture::DiagramNode { active, .. })
             | Some(Gesture::PinSegment { active, .. })
             | Some(Gesture::ShapeDrag { active, .. }) => Some(ActiveManipulation {
                 affected_set: &active.affected_set,
@@ -3549,6 +3632,7 @@ impl AppState {
             Some(Gesture::Resize { before, active, .. })
             | Some(Gesture::Rotate { before, active, .. })
             | Some(Gesture::ConnectorPoint { before, active, .. })
+            | Some(Gesture::DiagramNode { before, active, .. })
             | Some(Gesture::PinSegment { before, active, .. })
             | Some(Gesture::ShapeDrag { before, active, .. }) => Some(ActiveEditView {
                 before,

@@ -1,5 +1,6 @@
 //! Ranked, bounded recognition of clipboard content.
 use super::{Candidate, Format, language, mermaid, sample, unfence};
+use crate::scene::DiagramLang;
 use std::collections::HashSet;
 
 /// Fields of a delimited line, splitting on `delim` only outside double quotes. The quoting is
@@ -383,6 +384,141 @@ pub fn is_json_object_array_table(text: &str) -> bool {
         .is_ok_and(|v| is_json_object_array_table_value(&v))
 }
 
+/// A D2 bare identifier, quoted or unquoted.
+fn d2_identifier(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return false;
+    }
+    if let Some(inner) = t.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+        return !inner.trim().is_empty();
+    }
+    let mut chars = t.chars();
+    chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// A D2 line without its comment, keeping `#` inside quoted strings.
+fn d2_without_comment(line: &str) -> &str {
+    let mut quoted = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '#' if !quoted => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// Whether one line is a D2 edge between bare identifiers: `a -> b`, `a <-> b`, `a <- b`,
+/// chains, and a label after the final node.
+fn d2_edge_line(line: &str) -> bool {
+    let t = d2_without_comment(line).trim();
+    if t.is_empty() {
+        return false;
+    }
+    let bytes = t.as_bytes();
+    let mut segments = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut quoted = false;
+    while i < bytes.len() {
+        if !t.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            quoted = !quoted;
+            i += 1;
+            continue;
+        }
+        if !quoted {
+            if t[i..].starts_with("<->") {
+                segments.push(&t[start..i]);
+                i += 3;
+                start = i;
+                continue;
+            }
+            if t[i..].starts_with("->")
+                && (i == 0 || bytes[i - 1] != b'-')
+                && bytes.get(i + 2).is_none_or(|b| !matches!(*b, b'>' | b'-'))
+            {
+                segments.push(&t[start..i]);
+                i += 2;
+                start = i;
+                continue;
+            }
+            if t[i..].starts_with("<-")
+                && (i == 0 || bytes[i - 1] != b'<')
+                && bytes.get(i + 2).is_none_or(|b| !matches!(*b, b'<' | b'-'))
+            {
+                segments.push(&t[start..i]);
+                i += 2;
+                start = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if segments.is_empty() || quoted {
+        return false;
+    }
+    segments.push(&t[start..]);
+    if segments.len() < 2 {
+        return false;
+    }
+    let last = segments.len() - 1;
+    segments.iter().enumerate().all(|(index, segment)| {
+        let mut text = segment.trim();
+        if index == last {
+            text = text.split([':', '{']).next().unwrap_or("").trim();
+        }
+        d2_identifier(text)
+    })
+}
+
+/// Whether a line starts with a D2-only key (`shape:`, `direction:`, `style.`) or a dotted form
+/// like `users.shape:` / `a.style.fill:`.
+fn d2_key_line(line: &str) -> bool {
+    let t = d2_without_comment(line).trim();
+    if t.is_empty() {
+        return false;
+    }
+    if [
+        "shape:",
+        "direction:",
+        "style.",
+        "style:",
+        "classes:",
+        "vars:",
+        "layers:",
+    ]
+    .iter()
+    .any(|key| t.starts_with(key))
+    {
+        return true;
+    }
+    let first = t.split_whitespace().next().unwrap_or("");
+    [".shape:", ".style.", ".style:", ".direction:"]
+        .iter()
+        .any(|key| first.contains(key))
+}
+
+/// Whether text looks like D2: an edge between bare identifiers or D2-only keys.
+pub(crate) fn looks_like_d2(text: &str) -> bool {
+    let mut key = false;
+    for line in text.lines().take(400) {
+        if d2_edge_line(line) {
+            return true;
+        }
+        if d2_key_line(line) {
+            key = true;
+        }
+    }
+    key
+}
+
 pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     let full_trimmed = text.trim();
     let html = html.map(|h| sample(h, 128_000));
@@ -501,6 +637,15 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
         add(Format::Mermaid, &note(kind.name()), 0.99);
     } else if fence.is_some_and(|f| f.eq_ignore_ascii_case("mermaid")) {
         add(Format::Mermaid, &note("Mermaid"), 0.97);
+    }
+    if fence.is_some_and(|f| f.eq_ignore_ascii_case("d2")) {
+        add(Format::DiagramBlock(DiagramLang::D2), &note("D2"), 0.97);
+    } else if looks_like_d2(s) {
+        add(
+            Format::DiagramBlock(DiagramLang::D2),
+            &note("D2 diagram"),
+            0.90,
+        );
     }
     let words: Vec<_> = lower.split_whitespace().collect();
     let create = words.windows(2).any(|w| w == ["create", "table"])
@@ -688,6 +833,36 @@ mod tests {
         ] {
             assert_eq!(detect(input, None)[0].format, Format::Text, "{input}");
         }
+    }
+
+    #[test]
+    fn d2_sources_and_fences_detect_as_diagram_blocks() {
+        for source in [
+            "a -> b",
+            "client -> server: request",
+            "a <-> b",
+            "a -> b -> c",
+            "direction: right\na -> b",
+            "users.shape: sql_table\nid: int",
+            "a: {\n  style.fill: red\n}\na -> b",
+        ] {
+            let top = &detect(source, None)[0];
+            assert_eq!(
+                top.format,
+                Format::DiagramBlock(DiagramLang::D2),
+                "{source}: {top:?}"
+            );
+            assert!((top.confidence - 0.90).abs() < 0.001, "{source}: {top:?}");
+        }
+        let fenced = "```d2\nclient -> server: request\n```";
+        let top = &detect(fenced, None)[0];
+        assert_eq!(top.format, Format::DiagramBlock(DiagramLang::D2));
+        assert!((top.confidence - 0.97).abs() < 0.001, "{top:?}");
+        // Prose arrows with words on either side are not D2.
+        assert_ne!(
+            detect("Send the request -> get the answer back", None)[0].format,
+            Format::DiagramBlock(DiagramLang::D2)
+        );
     }
 
     #[test]
