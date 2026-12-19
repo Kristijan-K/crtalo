@@ -1525,6 +1525,50 @@ fn headless_routes_picture_to_the_picture_it_names() {
 }
 
 #[test]
+fn headless_script_pixelates_the_picture_it_names() {
+    let f = JobFixture::new();
+    script::force_enabled(Some(true));
+    let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+    doc.embed_assets = false;
+    let bytes = b"a screenshot by content hash";
+    let name = crate::assets::name_for(bytes, "png");
+    let mut shot = crate::scene::Element::new("image", 10.0, 10.0);
+    shot.id = "shot1".into();
+    (shot.x, shot.y, shot.w, shot.h) = (400.0, 150.0, 200.0, 100.0);
+    shot.image = Some(crate::scene::ImageData {
+        asset: name.clone(),
+        natural: [200.0, 100.0],
+        ..Default::default()
+    });
+    doc.elements.push(shot);
+    fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let folder = asset_dir(f.path.parent().unwrap());
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join(&name), bytes).unwrap();
+    assert_eq!(f.accept(0).unwrap()["revision"], 1);
+
+    let out = f
+        .call(
+            "script",
+            json!({
+                "revision": 1,
+                "code": "const p = canvas.picture({picture:'shot1', action:'pixelate', rect:[420,180,40,30], strength:'strong'}); return [p.picture.obscured, p.picture.changed]"
+            }),
+        )
+        .unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["value"], json!([1, true]), "{out}");
+    assert_eq!(out["revision"], 2, "{out}");
+    let (saved, _) = crate::persistence::load(&f.path).unwrap();
+    let shot = saved.elements.iter().find(|e| e.id == "shot1").unwrap();
+    let data = shot.image.as_ref().unwrap();
+    assert_eq!(data.obscure.len(), 1);
+    assert_eq!(data.obscure[0].kind, crate::scene::ObscureKind::Pixelate);
+    assert_eq!(data.obscure[0].strength, 0.03);
+    script::force_enabled(None);
+}
+
+#[test]
 fn reopening_with_a_paper_sets_it_and_one_export_side_is_enough() {
     let f = JobFixture::new();
     let opened = f

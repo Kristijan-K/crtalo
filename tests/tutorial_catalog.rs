@@ -207,6 +207,7 @@ fn catalog_covers_every_skill_the_tutorials_promise() {
         "import-images",
         "image-crop-spotlight",
         "image-redact",
+        "image-blur-pixelate",
         "pins",
         "callouts",
         "ai-panel",

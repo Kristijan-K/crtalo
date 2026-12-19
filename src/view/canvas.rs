@@ -279,7 +279,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = super::merge::overlays(overlays, s, p, w, h, &overlay_viewport);
     overlays = lease_frames(overlays, s, p, w, h, &overlay_viewport);
     overlays = remote_presence(overlays, s, doc, p, w, h, &overlay_viewport);
-    overlays = image_drag(overlays, s, p, &overlay_viewport);
+    overlays = image_drag(overlays, s, p, w, h, &overlay_viewport);
     overlays = snap_guides(overlays, s, p, w, h, &overlay_viewport);
     overlays = laser(overlays, s, p, w, h, &overlay_viewport);
     drawing.child(overlays)
@@ -576,20 +576,100 @@ fn connector_preview(
     root
 }
 
-/// The rectangle an image tool is drawing: a crop, redaction, spotlight or callout box.
-fn image_drag(mut root: El, s: &AppState, p: &Palette, viewport: &Viewport) -> El {
+/// The rectangle an image tool is drawing: a crop, redaction, blur, pixelate, spotlight or
+/// callout box. Also outlines the selected picture's obscured regions while Blur or Pixelate is
+/// on, so people can see what is hidden; exports never draw these outlines.
+fn image_drag(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Viewport) -> El {
+    use crate::app::annotate::Mode;
+    let mode = s.image_mode();
+    if matches!(mode, Mode::Blur | Mode::Pixelate)
+        && let Some(picture) = s.selected_picture()
+        && let Some(data) = picture.image.as_ref()
+        && !data.obscure.is_empty()
+    {
+        let [cx, cy, cw, ch] = data.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        let (cw, ch) = (cw.max(0.001), ch.max(0.001));
+        let [pl, pt] = to_screen(viewport, picture.x, picture.y);
+        let [pr, pb] = to_screen(viewport, picture.x + picture.w, picture.y + picture.h);
+        let mut shape = Shape::new();
+        for region in &data.obscure {
+            let [rx, ry, rw, rh] = region.rect;
+            let [x0, y0] = to_screen(
+                viewport,
+                picture.x + (rx - cx) / cw * picture.w,
+                picture.y + (ry - cy) / ch * picture.h,
+            );
+            let [x1, y1] = to_screen(
+                viewport,
+                picture.x + (rx + rw - cx) / cw * picture.w,
+                picture.y + (ry + rh - cy) / ch * picture.h,
+            );
+            let (x0, y0) = (x0.clamp(pl, pr), y0.clamp(pt, pb));
+            let (x1, y1) = (x1.clamp(pl, pr), y1.clamp(pt, pb));
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+            for pair in corners.windows(2) {
+                let (from, to) = (pair[0], pair[1]);
+                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+                let length = dx.hypot(dy).max(1.0);
+                let (ux, uy) = (dx / length, dy / length);
+                let mut at = 0.0;
+                while at < length {
+                    let end = (at + 4.0).min(length);
+                    shape = shape.line(
+                        [from[0] + ux * at, from[1] + uy * at],
+                        [from[0] + ux * end, from[1] + uy * end],
+                        1.0,
+                        LineCap::Butt,
+                        p.accent,
+                    );
+                    at += 7.0;
+                }
+            }
+        }
+        root = root.child(
+            canvas(shape)
+                .key("image-obscure-outlines")
+                .size(w, h)
+                .absolute(0.0, 0.0),
+        );
+    }
     let Some([left, top, right, bottom]) = s.image_drag_rect().or(s.crop_draft()) else {
         return root;
     };
     let [x, y] = to_screen(viewport, left, top);
     let [x2, y2] = to_screen(viewport, right, bottom);
+    let (width, height) = ((x2 - x).max(0.0), (y2 - y).max(0.0));
     let mut outline = el()
         .key("image-drag")
         .absolute(x, y)
-        .size((x2 - x).max(0.0), (y2 - y).max(0.0))
+        .size(width, height)
         .border(1.0, p.accent);
-    if s.image_mode() == crate::app::annotate::Mode::Redact {
+    if mode == Mode::Redact {
         outline = outline.fill(p.ink.alpha(0.55));
+    } else if matches!(mode, Mode::Blur | Mode::Pixelate) {
+        // A light diagonal hatch distinguishes blur and pixelate drags from redaction.
+        let mut hatch = Shape::new();
+        let step = 8.0;
+        let mut c = step;
+        while c < width + height {
+            let x0 = (c - height).max(0.0);
+            let y0 = c - x0;
+            let x1 = c.min(width);
+            let y1 = c - x1;
+            if x1 > x0 {
+                hatch = hatch.line([x0, y0], [x1, y1], 1.0, LineCap::Butt, p.ink.alpha(0.35));
+            }
+            c += step;
+        }
+        outline = outline.child(
+            canvas(hatch)
+                .key("image-drag-hatch")
+                .absolute(0.0, 0.0)
+                .size(width, height),
+        );
     }
     root = root.child(outline);
     root

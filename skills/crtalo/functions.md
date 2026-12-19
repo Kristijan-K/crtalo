@@ -204,14 +204,14 @@ canvas.scenes({ set: [{ id: 'overview', at: [0, 0], box: [600, 400], label: 'Ove
 
 ### `canvas.picture`
 
-Picture tool actions on one picture, in draw mode only.
+Picture edits, draw only.
 
-- Arguments: `action` (string, required), `on` (boolean), `picture` (string, required), `rect` (array)
+- Arguments: `action` (string, required), `on` (boolean), `picture` (string, required), `rect` (array), `strength` (string or number)
 - Works in: headless drawing runs; editor agent runs; live window runs (draw)
 - Effect: edit
 
 ```js
-const p = canvas.place({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', at: [40, 200], box: [120, 120] }); canvas.picture({ picture: p.ids[0], action: 'spotlight', rect: [40, 200, 60, 60] }); return canvas.ids()
+const p = canvas.place({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', at: [40, 200], box: [120, 120] }); canvas.picture({ picture: p.ids[0], action: 'spotlight', rect: [40, 200, 60, 60] }); canvas.picture({ picture: p.ids[0], action: 'pixelate', rect: [40, 200, 30, 30], strength: 'strong' }); return canvas.ids()
 ```
 
 ### `canvas.callouts`
