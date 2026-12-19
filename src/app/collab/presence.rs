@@ -545,7 +545,11 @@ mod tests {
         let commits = rt.stats.commits;
         rt.wheel_event(WheelEvent::new(-12.0, -8.0).at(600.0, 400.0));
         rt.frame(1.0 / 120.0);
-        assert!(rt.stats.commits > commits, "the pan was checked");
+        assert_eq!(
+            rt.stats.commits > commits,
+            cfg!(debug_assertions),
+            "only debug builds commit for Rune’s live-only self-check"
+        );
         assert!(
             rt.live_only_warnings().is_empty(),
             "{:?}",
@@ -564,7 +568,11 @@ mod tests {
         let commits = rt.stats.commits;
         rt.wheel_event(WheelEvent::new(0.0, -20.0).at(600.0, 400.0).mods(mods));
         rt.frame(1.0 / 120.0);
-        assert!(rt.stats.commits > commits, "the zoom was checked");
+        assert_eq!(
+            rt.stats.commits > commits,
+            cfg!(debug_assertions),
+            "only debug builds commit for Rune’s live-only self-check"
+        );
         assert!(
             rt.live_only_warnings().is_empty(),
             "{:?}",
@@ -586,7 +594,11 @@ mod tests {
         let commits = rt.stats.commits;
         rt.pointer_move(423.0, 350.0);
         rt.frame(1.0 / 120.0);
-        assert!(rt.stats.commits > commits, "the rigid move was checked");
+        assert_eq!(
+            rt.stats.commits > commits,
+            cfg!(debug_assertions),
+            "only debug builds commit for Rune’s live-only self-check"
+        );
         assert!(
             rt.live_only_warnings().is_empty(),
             "{:?}",

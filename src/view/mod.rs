@@ -917,7 +917,7 @@ fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
                 .label(*label)
                 .focusable(true)
                 .child(text(*label).font(p.font_body()).color(p.ink).truncate())
-                .on_press_tx(move |s: &mut AppState, tx| {
+                .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                     s.context_menu = None;
                     s.run(command.clone(), tx);
                 }),

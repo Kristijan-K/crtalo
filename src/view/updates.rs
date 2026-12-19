@@ -643,7 +643,7 @@ fn done_page(
                 .on_press(|s: &mut AppState| s.dismiss_updates()),
             button(p, "Restart now", true)
                 .key("updates-restart")
-                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.restart_for_update(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.restart_for_update(tx)),
         ]),
     )
 }

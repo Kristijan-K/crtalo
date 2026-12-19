@@ -262,7 +262,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             button(p, "Export", true)
                 .key("export-start")
                 .label("Choose a file and export")
-                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.start_export(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.start_export(tx)),
         );
     let card = panel(p)
         .key("export-dialog")

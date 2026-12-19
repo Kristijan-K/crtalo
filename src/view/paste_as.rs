@@ -91,7 +91,7 @@ fn option_row(p: &Palette, option: PasteAsOption) -> El {
                 .color(p.muted)
                 .truncate(),
             )
-            .on_press_tx(move |s: &mut AppState, tx| {
+            .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.paste_as_menu = None;
                 s.request_paste_as(tx, target);

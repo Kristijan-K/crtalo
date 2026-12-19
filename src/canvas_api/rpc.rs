@@ -278,6 +278,18 @@ mod place_parity_tests {
                 ),
                 ("template", json!({"template": "Retro"})),
                 ("mermaid", json!({"mermaid": "flowchart LR\nA-->B"})),
+                (
+                    "diagram",
+                    json!({"diagram": {"lang": "mermaid", "text": "flowchart LR\nA-->B"}}),
+                ),
+                (
+                    "diagram",
+                    json!({"diagram": {"lang": "d2", "text": "a -> b: uses"}}),
+                ),
+                (
+                    "keep",
+                    json!({"mermaid": "flowchart LR\nA-->B", "keep": true}),
+                ),
                 ("svg", json!({"svg": svg})),
                 ("sql", json!({"sql": "CREATE TABLE users (id INT);"})),
                 ("sql", json!({"ddl": "CREATE TABLE users (id INT);"})),

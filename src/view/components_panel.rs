@@ -1484,12 +1484,14 @@ fn library_section(s: &AppState, p: &Palette) -> El {
             .child(
                 button(p, "Import library…", false)
                     .key("library-import")
-                    .on_press_tx(|s: &mut AppState, tx| s.choose_component_library_import(tx)),
+                    .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
+                        s.choose_component_library_import(tx)
+                    }),
             )
             .child(
                 button(p, "Export whole library…", false)
                     .key("library-export-all")
-                    .on_press_tx(|s: &mut AppState, tx| {
+                    .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                         s.export_component_library(tx, true, Vec::new())
                     }),
             ),
@@ -1502,7 +1504,7 @@ fn library_section(s: &AppState, p: &Palette) -> El {
             row().key("library-export-selected").gap(6.0).child(
                 button(p, format!("Export {}…", master.name), false)
                     .key("library-export-selected-button")
-                    .on_press_tx(move |s: &mut AppState, tx| {
+                    .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                         s.export_component_library(tx, false, vec![export_id.clone()])
                     }),
             ),

@@ -15,11 +15,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use super::bridge::PdfMode;
 use super::bridge::{
     Additions, Cancel, ContentChoice, ConvertOptions, Fault as BridgeFault, ImageChoice,
-    ImportBackend, Issue, LayoutChoice, Mode, PdfMode, Probe, RedrawOptions, RenderedReference,
-    Severity, SourceFormat, SourceToken, StagedAsset, StyleChoice, UNAVAILABLE_REASON, UnitInfo,
-    UnitKind,
+    ImportBackend, Issue, LayoutChoice, Mode, Probe, RedrawOptions, RenderedReference, Severity,
+    SourceFormat, SourceToken, StagedAsset, StyleChoice, UNAVAILABLE_REASON, UnitInfo, UnitKind,
 };
 use crate::agents::Agent;
 use crate::ai;
