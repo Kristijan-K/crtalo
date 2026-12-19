@@ -1041,6 +1041,7 @@ mod tests {
             natural: [2.0, 2.0],
             crop: None,
             redact: Vec::new(),
+            obscure: Vec::new(),
             alt: None,
             source: None,
             spotlight: None,

@@ -302,6 +302,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
             natural,
             crop,
             redact,
+            obscure,
             alt,
             source: _,
             spotlight,
@@ -333,6 +334,14 @@ fn hash_element(f: &mut Fp, e: &Element) {
             for v in rect {
                 f.f32(*v);
             }
+        }
+        f.word(obscure.len() as u64);
+        for region in obscure {
+            f.string(region.kind.name());
+            for v in region.rect {
+                f.f32(v);
+            }
+            f.f32(region.strength);
         }
         match spotlight {
             Some(spotlight) => {

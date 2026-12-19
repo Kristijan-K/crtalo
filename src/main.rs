@@ -45,6 +45,7 @@ mod objects;
 mod packs;
 mod paths;
 mod persistence;
+mod picture_fx;
 mod process;
 // The recipe library's public API awaits its editor picker (docs/features/recipes.md);
 // the recipes subcommand below already uses run_cli, so nothing here is dead yet.
