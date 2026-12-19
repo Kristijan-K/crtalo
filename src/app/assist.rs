@@ -695,7 +695,9 @@ impl AppState {
                     session_id,
                     message,
                 } => {
-                    if let Some(index) = self.running_index(&session_id) {
+                    if session_id == super::export::EXPORT_PROGRESS_SESSION {
+                        self.status = message;
+                    } else if let Some(index) = self.running_index(&session_id) {
                         self.jobs[index].progress = message;
                     }
                 }

@@ -299,6 +299,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "crtalo.export",
         "const d = crtalo.open({ title: 'Export', size: [800, 600] }); return crtalo.export({ id: d.id, format: 'png', width: 400 })",
     ),
+    ("crtalo.voices", "return crtalo.voices()"),
+    (
+        "crtalo.narration_plan",
+        "return crtalo.narration_plan({ id: '<drawing>' })",
+    ),
     (
         "crtalo.open_in_editor",
         "const d = crtalo.open({ title: 'Editor' }); return crtalo.open_in_editor({ id: d.id })",

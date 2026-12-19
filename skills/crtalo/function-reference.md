@@ -4,7 +4,7 @@ This is the detailed reference for the functions called inside the single `scrip
 
 Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. See `scripting.md` for how a program is written, and `functions.md` for every function's signature and a runnable example.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.voices`, `crtalo.narration_plan`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
 
 
 ## Rules for every call
@@ -766,8 +766,23 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
 | `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |
+| `narration` | `mp4` and `gif`: speak scene narration. Default on when the drawing has scene narration and Settings > Voice has an engine; `false` leaves it silent. |
+| `subtitles` | `mp4` and `gif` narration: any of `burned` (caption burned into frames; default when narration is on), `track` (mov_text subtitle stream) and `files` (`.srt` and `.vtt` beside the video). |
+| `voice` | A voice id for this export, overriding the drawing's voice; understood by the configured engine. |
 
-Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). For a project drawing it also gives `relative_path`, such as `.crtalo/drawings/export/fox-drawing-001.png`, counted from `folder`. Answer for `mp4` and `gif`: `status` `running`, `stage` `exporting` and `flow`. In videos, flowing connectors animate during their scene's cue in scene replays/slideshows (or after each connector is drawn in a document replay) and keep moving through the finished hold; `flow: false` keeps them still, and still formats never draw particles.
+Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). For a project drawing it also gives `relative_path`, such as `.crtalo/drawings/export/fox-drawing-001.png`, counted from `folder`. Answer for `mp4` and `gif`: `status` `running`, `stage` `exporting` and `flow`. In videos, flowing connectors animate during their scene's cue in scene replays/slideshows (or after each connector is drawn in a document replay) and keep moving through the finished hold; `flow: false` keeps them still, and still formats never draw particles. A narrated video's job answer adds `narration` (`scenes`, `seconds`, `engine`, `leaves_machine`) and, with `files`, `srt_path` and `vtt_path`; while speaking, `progress` reads `"speaking 2/5"`.
+
+### `crtalo.voices`
+
+Service-level run: `crtalo.voices()` (no arguments; read-only).
+
+Answers the configured narration voice engine: `engine` (`none`, `command` or `http`), `voices` (the engine's voice ids, possibly empty) and `leaves_machine` (the remote host narration text would be sent to, or `null` for local programs and loopback servers). An unallowed remote host refuses before any voice-list request; allow it in Settings > Voice first.
+
+### `crtalo.narration_plan`
+
+Service-level run: `crtalo.narration_plan({id})` (read-only); `id` is the drawing.
+
+Checks narration timing without rendering. Answers per narrated scene `{id, order, label, chars, seconds, cached, start}` in scene order, plus `count`, `chars`, `seconds` (total spoken seconds), `cached`, `duration` (natural Draw plan length), `starts` (scene id to start seconds), `engine` and `leaves_machine`. `seconds` is the cached clip length when the clip is cached and an estimate at 15 characters per second otherwise.
 
 ### `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`
 
@@ -787,7 +802,7 @@ Waits for a job (an export, or a `crtalo.create_drawing` plan) and returns it.
 | `seconds` | How long to wait, up to 60 (default 20). Returns earlier when the job is no longer running; a long render can still be `running` when it returns, so call `crtalo.wait` again. |
 | `preview` | `true` (default) includes the preview picture when there is one. |
 
-Answer: the job: `id`, `status`, `stage`, `error`, `document_path`, `png_path`, `mp4_path`, `gif_path`, and `progress` (the latest `crtalo.progress` step: `step`, `note`, `at`, `revision`, `look`). A background job that paused at `crtalo.ask` (or `on_error: "pause"`) answers `status: "waiting"`, `kind`, `run`, `question`, `options`, `findings`, `error`, `failed_call` and its crop/error pictures as image content items; continue it with `script {resume: run, answer}`. A job with a `look: true` progress snapshot carries that picture as an image content item too.
+Answer: the job: `id`, `status`, `stage`, `error`, `document_path`, `png_path`, `mp4_path`, `gif_path`, and `progress` (the latest `crtalo.progress` step: `step`, `note`, `at`, `revision`, `look`; a narrated export reads `"speaking 2/5"` while it synthesizes). A narrated video also carries `narration` (`scenes`, `seconds`, `engine`, `leaves_machine`) and, when files were asked for, `srt_path` and `vtt_path`. A background job that paused at `crtalo.ask` (or `on_error: "pause"`) answers `status: "waiting"`, `kind`, `run`, `question`, `options`, `findings`, `error`, `failed_call` and its crop/error pictures as image content items; continue it with `script {resume: run, answer}`. A job with a `look: true` progress snapshot carries that picture as an image content item too.
 
 ### `crtalo.list`
 
