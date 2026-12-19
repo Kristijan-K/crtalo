@@ -438,15 +438,18 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             let panned = s.continue_space_pan_tx(p.window_x, p.window_y, p.pressing, tx);
             let ended_pan = was_panning && !s.is_moving_or_panning();
             // Cursor position affects the next command, but is not rendered.
+            let hint_was_shown = s.segment_hint_shown();
             s.track_canvas_cursor(p.window_x, p.window_y);
             // A waiting connector's line follows the pointer, a chart's tooltip moves with it,
-            // and a laser trail is drawn from the pointer, so those views are redrawn.
-            // Everything else is live-only (except ending a Space pan, which commits to settle
-            // crisp tiles).
+            // a smart elbow segment hint appears or clears there, and a laser trail is drawn
+            // from the pointer, so those views are redrawn. Everything else is live-only
+            // (except ending a Space pan, which commits to settle crisp tiles).
             if !panned
                 && !ended_pan
                 && !s.connector_pending()
                 && !s.chart_tooltip_shown()
+                && !hint_was_shown
+                && !s.segment_hint_shown()
                 && s.laser_trail.is_empty()
             {
                 tx.live_only();
@@ -458,8 +461,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             if inside {
                 tx.live_only();
             } else {
+                let hint_was_shown = s.segment_hint_shown();
                 s.clear_canvas_cursor();
-                tx.live_only();
+                // A clean leave stays live-only; leaving a segment handle rebuilds so its hint clears.
+                if !hint_was_shown {
+                    tx.live_only();
+                }
                 tx.request_poll();
             }
         })
@@ -861,6 +868,7 @@ const MENU: &[(&str, Command)] = &[
     ("Detach component", Command::DetachComponent),
     ("Components", Command::ComponentLibrary),
     ("Stop tracing", Command::StopTracing),
+    ("Release pinned segment", Command::UnpinSegment),
     ("Renumber pins", Command::RenumberPins),
     ("Edit pin note", Command::EditPinNote),
     (

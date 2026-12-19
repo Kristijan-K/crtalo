@@ -54,6 +54,7 @@ pub(crate) mod scene_cache_tests;
 mod scene_edit;
 mod selection;
 mod setup;
+pub mod smart_grid;
 mod snapping;
 pub mod style;
 pub mod style_ui;

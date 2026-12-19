@@ -445,6 +445,14 @@ pub fn builtin_actions() -> Vec<Action> {
             C(Command::RerouteConnectors),
         ),
         Action::plain(
+            "layout.unpin-segment",
+            "Release pinned segment",
+            "Layout",
+            "unpin release free segment connector smart grid elbow route double click",
+            None,
+            C(Command::UnpinSegment),
+        ),
+        Action::plain(
             "automation.panel",
             "Automation panel",
             "Automation",
@@ -1977,6 +1985,15 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
                 "No bound connectors to reroute".into()
             }
         }),
+        Command::UnpinSegment => {
+            if selected.is_empty() {
+                Some("Nothing selected".into())
+            } else if selected.iter().any(|e| e.locked) {
+                Some("Selected elements are locked".into())
+            } else {
+                (!s.can_unpin_segment()).then(|| "Select a connector with a pinned segment".into())
+            }
+        }
         Command::ToggleAutomation | Command::OpenAutomationRecipes => s
             .presenting()
             .then(|| "Close the presentation first".into()),

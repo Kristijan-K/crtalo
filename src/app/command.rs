@@ -448,6 +448,8 @@ pub enum Command {
     ToggleAutoLayout,
     /// Reroute bound connectors around boxes without moving any box. Alt+Shift+R.
     RerouteConnectors,
+    /// Release the selected smart elbow connector's pinned segment so it can route freely again.
+    UnpinSegment,
     /// Show or hide the Automation panel (scripts and recipes). See automation.rs.
     ToggleAutomation,
     /// Open the Automation panel on its Recipes page.
@@ -539,6 +541,7 @@ impl AppState {
                 !busy && !self.presenting() && self.versions.preview.is_none()
             }
             Command::RerouteConnectors => self.can_reroute_connectors(),
+            Command::UnpinSegment => !busy && self.can_unpin_segment(),
             Command::ToggleAutomation | Command::OpenAutomationRecipes => {
                 !busy && !self.presenting()
             }
@@ -627,6 +630,9 @@ impl AppState {
             Command::InspectPrev => self.inspect_prev(),
             Command::ToggleAutoLayout => self.toggle_auto_layout(),
             Command::RerouteConnectors => self.reroute_connectors_only(),
+            Command::UnpinSegment => {
+                self.unpin_selected_segment();
+            }
             Command::ToggleAutomation => self.toggle_automation_panel(),
             Command::OpenAutomationRecipes => self.open_automation_recipes(),
         }
