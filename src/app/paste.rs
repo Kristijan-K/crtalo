@@ -81,6 +81,9 @@ impl PasteChoice {
         if let Some(lang) = self.block {
             rows.push(("Diagram block", Format::DiagramBlock(lang)));
         }
+        if let Some((label, format)) = native_uml_reading(&self.text) {
+            rows.push((label, format));
+        }
         if let Some(shapes) = self.shapes {
             rows.push((self.shapes_label(), shapes));
         }
@@ -116,6 +119,8 @@ impl PasteChoice {
     pub fn row_of(format: Format) -> &'static str {
         match format {
             Format::DiagramBlock(_) => "Diagram block",
+            Format::UmlClasses => "UML classes",
+            Format::UmlSequence => "UML sequence",
             Format::Picture => "Picture",
             Format::Timeline => "Timeline",
             Format::Markdown => "Markdown",
@@ -149,6 +154,16 @@ impl PasteChoice {
     }
 }
 
+/// The explicit native UML reading for a Mermaid class or sequence paste, beside the editable
+/// diagram block (default) and the loose Shapes reading.
+fn native_uml_reading(text: &str) -> Option<(&'static str, Format)> {
+    match import::mermaid_kind(text) {
+        Some("class diagram") => Some(("UML classes", Format::UmlClasses)),
+        Some("sequence diagram") => Some(("UML sequence", Format::UmlSequence)),
+        _ => None,
+    }
+}
+
 /// The chooser's label for a chart type.
 fn chart_row(kind: Kind) -> &'static str {
     match kind {
@@ -176,6 +191,9 @@ fn diagram_choices(format: Format) -> (Option<DiagramLang>, Option<Format>) {
             }),
         ),
         Format::DiagramShapes(lang) => (Some(lang), Some(Format::DiagramShapes(lang))),
+        Format::UmlClasses | Format::UmlSequence => {
+            (Some(DiagramLang::Mermaid), Some(Format::Mermaid))
+        }
         Format::Mermaid => (None, Some(Format::Mermaid)),
         other if is_diagram(other) => (None, Some(other)),
         _ => (None, None),
@@ -188,6 +206,8 @@ pub fn is_diagram(format: Format) -> bool {
         format,
         Format::DiagramBlock(_)
             | Format::DiagramShapes(_)
+            | Format::UmlClasses
+            | Format::UmlSequence
             | Format::Mermaid
             | Format::Sql
             | Format::Table
@@ -534,7 +554,8 @@ impl AppState {
         if let Some(ext_fmt) = ext::sniff(full) {
             match ext_fmt {
                 ext::Format::Drawio => {
-                    if let Ok(units) = ext::read_text(ext::Format::Drawio, full, &Default::default())
+                    if let Ok(units) =
+                        ext::read_text(ext::Format::Drawio, full, &Default::default())
                     {
                         if units.len() == 1 && !units[0].elements.is_empty() {
                             let unit = units.into_iter().next().unwrap();
@@ -656,13 +677,7 @@ impl AppState {
                     .map(|w| w.detail)
                     .filter(|d| !d.is_empty())
                     .collect();
-                found = Some((
-                    Format::Excalidraw,
-                    Imported {
-                        elements,
-                        warnings,
-                    },
-                ));
+                found = Some((Format::Excalidraw, Imported { elements, warnings }));
                 break;
             }
             // Supported Mermaid pastes default to an editable diagram block; the loose-shapes
@@ -1363,10 +1378,7 @@ mod paste_routing_tests {
         assert!(choice.offers_picture());
 
         rt.state.choose_paste(Format::Svg);
-        assert_eq!(
-            rt.state.live_paste_choice().unwrap().chosen,
-            Format::Svg
-        );
+        assert_eq!(rt.state.live_paste_choice().unwrap().chosen, Format::Svg);
         assert!(
             rt.state
                 .store

@@ -1527,4 +1527,84 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn mermaid_class_and_sequence_paste_offer_explicit_native_and_loose_readings() {
+        let class_text = "classDiagram\n  class Animal {\n    +String name\n  }\n  class Duck\n  Animal <|-- Duck\n";
+        let mut rt = rt_for(state());
+        rt.pointer_move(720.0, 440.0);
+        rt.frame(0.0);
+        rt.paste(class_text);
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "diagram");
+        let choice = rt.state.live_paste_choice().expect("chooser opens");
+        assert_eq!(choice.chosen, Format::DiagramBlock(DiagramLang::Mermaid));
+        let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+        assert_eq!(
+            rows,
+            ["Diagram block", "UML classes", "Shapes", "Code", "Text"]
+        );
+        rt.state.choose_paste(Format::UmlClasses);
+        rt.frame(0.04);
+        let elements = &rt.state.store.document.elements;
+        assert!(
+            elements.iter().any(|e| e.kind == "uml_class"
+                && e.uml_class.as_ref().is_some_and(|d| d.name == "Animal")),
+            "the explicit native reading makes UML classes"
+        );
+        assert!(elements.iter().all(|e| e.kind != "diagram"));
+        assert!(rt.state.store.undo());
+        assert!(rt.state.store.document.elements.is_empty());
+
+        let mut rt = rt_for(state());
+        rt.pointer_move(720.0, 440.0);
+        rt.frame(0.0);
+        rt.paste(class_text);
+        rt.frame(0.02);
+        rt.state.choose_paste(Format::Mermaid);
+        rt.frame(0.04);
+        let elements = &rt.state.store.document.elements;
+        assert!(
+            elements.iter().all(|e| e.kind != "uml_class"),
+            "the explicit loose reading keeps plain shapes"
+        );
+        assert!(elements.iter().any(|e| e.kind == "table"));
+
+        let sequence_text = "sequenceDiagram\n  participant U as User\n  participant A as API\n  U->>A: GET /x\n  A-->>U: 200\n";
+        let mut rt = rt_for(state());
+        rt.pointer_move(720.0, 440.0);
+        rt.frame(0.0);
+        rt.paste(sequence_text);
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "diagram");
+        let choice = rt.state.live_paste_choice().expect("chooser opens");
+        let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+        assert_eq!(
+            rows,
+            ["Diagram block", "UML sequence", "Shapes", "Code", "Text"]
+        );
+        rt.state.choose_paste(Format::UmlSequence);
+        rt.frame(0.04);
+        let elements = &rt.state.store.document.elements;
+        assert_eq!(elements.len(), 1);
+        assert_eq!(elements[0].kind, "uml_sequence");
+        assert_eq!(
+            elements[0].uml_sequence.as_ref().unwrap().text,
+            sequence_text.trim()
+        );
+        assert!(rt.state.store.undo());
+        assert!(rt.state.store.document.elements.is_empty());
+
+        let mut rt = rt_for(state());
+        rt.pointer_move(720.0, 440.0);
+        rt.frame(0.0);
+        rt.paste(sequence_text);
+        rt.frame(0.02);
+        rt.state.choose_paste(Format::Mermaid);
+        rt.frame(0.04);
+        let elements = &rt.state.store.document.elements;
+        assert!(elements.iter().all(|e| e.kind != "uml_sequence"));
+        assert!(elements.iter().any(|e| e.kind == "arrow"));
+    }
 }
