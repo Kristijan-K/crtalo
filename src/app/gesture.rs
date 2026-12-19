@@ -1464,6 +1464,47 @@ impl AppState {
                     self.open_table_cell(&id, row, column);
                     return;
                 }
+                if let Some(target) = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id && geometry::is_connector(e))
+                {
+                    let index = geometry::Index::new(&self.store.document);
+                    let path = geometry::arrow_points(&self.store.document, target);
+                    let slack = 3.0_f32.max(4.0 / self.store.document.viewport.zoom);
+                    for (end, _, placed) in
+                        geometry::connector_end_labels(target, Some(&index), &path)
+                    {
+                        if point[0] >= placed.at[0] - slack
+                            && point[0] <= placed.at[0] + placed.width + slack
+                            && point[1] >= placed.at[1] - slack
+                            && point[1] <= placed.at[1] + placed.height() + slack
+                        {
+                            let text = if end == 0 {
+                                target
+                                    .connector
+                                    .as_ref()
+                                    .and_then(|x| x.start_label.clone())
+                                    .unwrap_or_default()
+                            } else {
+                                target
+                                    .connector
+                                    .as_ref()
+                                    .and_then(|x| x.end_label.clone())
+                                    .unwrap_or_default()
+                            };
+                            let label_end = if end == 0 {
+                                super::ConnectorLabelEnd::Start
+                            } else {
+                                super::ConnectorLabelEnd::End
+                            };
+                            self.begin_connector_label_edit(id, label_end, text);
+                            return;
+                        }
+                    }
+                }
                 let value = self
                     .store
                     .document
@@ -3606,6 +3647,24 @@ impl AppState {
         e.style.line_jump = self.defaults.line_jump;
         e.style.arrow_start = self.defaults.arrow_start;
         e.style.arrow_end = self.defaults.arrow_end;
+        if self.defaults.relation.is_some() {
+            e.connector = Some(crate::scene::ConnectorExtras {
+                relation: self.defaults.relation,
+                start_label: None,
+                end_label: None,
+            });
+            if let Some(relation) = self.defaults.relation {
+                let replace = e.label.as_deref().is_none_or(|text| {
+                    text.is_empty()
+                        || crate::scene::Relation::ALL
+                            .iter()
+                            .any(|r| crate::uml::relation::preset_label(*r) == Some(text))
+                });
+                if replace && let Some(label) = crate::uml::relation::preset_label(relation) {
+                    e.label = Some(label.to_owned());
+                }
+            }
+        }
         e
     }
 

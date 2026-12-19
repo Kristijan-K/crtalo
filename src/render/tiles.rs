@@ -112,6 +112,8 @@ struct Prepared {
     link_error: Option<String>,
     /// The same value the full renderer memoizes this element's drawing under.
     fingerprint: u64,
+    /// Element boxes at a connector's ends, so end labels avoid their target like exports.
+    end_boxes: [Option<[f32; 4]>; 2],
 }
 
 /// One distinct picture a snapshot draws: its asset, colour swaps, raster size and obscure
@@ -1459,6 +1461,11 @@ pub fn active_layer(
             document.version,
             context.mine,
         );
+        let end_boxes = if geometry::is_connector(&element) {
+            geometry::connector_end_boxes(&index, &element)
+        } else {
+            [None, None]
+        };
         children.push(render_element_into_tile_pictures(
             &element,
             &strokes,
@@ -1472,6 +1479,7 @@ pub fn active_layer(
             link_error,
             fingerprint,
             "active",
+            end_boxes,
         ));
     }
     el().key("active-layer")
@@ -1498,6 +1506,7 @@ struct ActiveItem<'a> {
     scroll: Option<f32>,
     link_error: Option<String>,
     fingerprint: u64,
+    end_boxes: [Option<[f32; 4]>; 2],
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1510,7 +1519,7 @@ fn prepare_active_item<'a>(
     theme: &Theme,
     zoom: f32,
 ) -> ActiveItem<'a> {
-    let (element, link_error, strokes) = if needs_index(stored) {
+    let (element, link_error, strokes, end_boxes) = if needs_index(stored) {
         let idx = index.get_or_insert_with(|| Index::new(document));
         let (element, link_error) = resolve(idx, stored);
         let strokes = if geometry::is_path(&element) {
@@ -1518,14 +1527,19 @@ fn prepare_active_item<'a>(
         } else {
             Vec::new()
         };
-        (Cow::Owned(element), link_error, strokes)
+        let end_boxes = if geometry::is_connector(&element) {
+            geometry::connector_end_boxes(idx, &element)
+        } else {
+            [None, None]
+        };
+        (Cow::Owned(element), link_error, strokes, end_boxes)
     } else {
         let strokes = if geometry::is_path(stored) {
             geometry::draw_paths(empty_index, stored)
         } else {
             Vec::new()
         };
-        (Cow::Borrowed(stored), None, strokes)
+        (Cow::Borrowed(stored), None, strokes, [None, None])
     };
     let scroll = context
         .scroll
@@ -1548,6 +1562,7 @@ fn prepare_active_item<'a>(
         scroll,
         link_error,
         fingerprint,
+        end_boxes,
     }
 }
 
@@ -1668,6 +1683,7 @@ pub fn active_rigid_layer(
                 item.link_error,
                 item.fingerprint,
                 "active-rigid",
+                item.end_boxes,
             ));
         }
         let cached = el()
@@ -1699,6 +1715,7 @@ pub fn active_rigid_layer(
             item.link_error,
             item.fingerprint,
             "active-rigid",
+            item.end_boxes,
         ));
     }
     el().key("active-rigid-layer")
@@ -1757,6 +1774,7 @@ pub fn active_dependents_layer(
             item.link_error,
             item.fingerprint,
             "active-dep",
+            item.end_boxes,
         ));
     }
     el().key("active-dependents-layer")
@@ -2337,6 +2355,11 @@ fn prepare_element(snapshot: &Snapshot, index: &Index, i: usize) -> Prepared {
         snapshot.document.version,
         snapshot.mine.as_ref(),
     );
+    let end_boxes = if geometry::is_connector(&element) {
+        geometry::connector_end_boxes(index, &element)
+    } else {
+        [None, None]
+    };
     Prepared {
         element,
         strokes,
@@ -2344,6 +2367,7 @@ fn prepare_element(snapshot: &Snapshot, index: &Index, i: usize) -> Prepared {
         scroll,
         link_error,
         fingerprint,
+        end_boxes,
     }
 }
 
@@ -2424,6 +2448,7 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
             prepared.fingerprint,
             &format!("{scope_prefix}-{}-{}", entry.tx, entry.ty),
             Some(tile_world),
+            prepared.end_boxes,
         ));
     }
     if !batch.is_empty() {
@@ -2703,7 +2728,11 @@ mod scene_cache_tests {
 
         let state = source.state.borrow();
         let keys = &state.by_tile[&(0, 0)];
-        assert_eq!(keys.len(), 3, "expected [vec, 3x img coalesced, vec]: {keys:?}");
+        assert_eq!(
+            keys.len(),
+            3,
+            "expected [vec, 3x img coalesced, vec]: {keys:?}"
+        );
         assert!(state.tiles[&keys[0]].cached);
         assert_eq!(state.tiles[&keys[0]].elements.len(), 1);
         assert_eq!(state.tiles[&keys[0]].elements[0].element.id, "v1");

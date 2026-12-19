@@ -232,7 +232,14 @@ pub const ELBOW_CORNER_PRESETS: &[(&str, f32)] = &[
     ("Soft", 8.0),
     ("Round", DEFAULT_ELBOW_CORNER_RADIUS),
 ];
-names!(Arrowhead { Arrow = "arrow", None = "none", Triangle = "triangle", Dot = "dot", Bar = "bar", Diamond = "diamond", One = "one", Many = "many", ZeroOrOne = "0..1", ExactlyOne = "1", ZeroOrMany = "0..*", OneOrMany = "1..*" });
+names!(Arrowhead { Arrow = "arrow", None = "none", Triangle = "triangle", TriangleOpen = "triangle_open", Dot = "dot", Bar = "bar", Diamond = "diamond", DiamondOpen = "diamond_open", One = "one", Many = "many", ZeroOrOne = "0..1", ExactlyOne = "1", ZeroOrMany = "0..*", OneOrMany = "1..*" });
+// The semantic meaning of a UML relationship on a connector. The meaning stays when the person
+// later changes the dash or heads by hand.
+names!(Relation {
+    Association = "association", Directed = "directed", Generalization = "generalization",
+    Realization = "realization", Dependency = "dependency", Aggregation = "aggregation",
+    Composition = "composition", Include = "include", Extend = "extend", Transition = "transition",
+});
 names!(Font { Sans = "sans", Hand = "hand", Mono = "mono", Serif = "serif" });
 names!(Align { Center = "center", Left = "left", Right = "right" });
 names!(Author { User = "user", Ai = "ai", Import = "import" });
@@ -574,6 +581,9 @@ pub struct Element {
     pub points: Vec<[f32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bindings: Option<Bindings>,
+    /// End labels and semantic relationship of a connector. Absent on ordinary connectors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connector: Option<ConnectorExtras>,
 
     /// Clockwise rotation in degrees around the centre of the bounds.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -1114,6 +1124,24 @@ pub struct Bindings {
     pub end_port: Option<String>,
 }
 
+/// Text at a connector's ends and its semantic relationship. Absent on ordinary connectors.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Hash)]
+pub struct ConnectorExtras {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<Relation>,
+    /// Multiplicity / role near the start and end, e.g. "1", "0..*", "+items".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_label: Option<String>,
+}
+
+impl ConnectorExtras {
+    pub fn is_empty(&self) -> bool {
+        self.relation.is_none() && self.start_label.is_none() && self.end_label.is_none()
+    }
+}
+
 /// Where on its target a connector attaches. Without one it meets the nearest edge.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -1416,6 +1444,10 @@ impl Document {
                 .is_some_and(|flow| !valid_flow(element, flow))
             || !element.rotation.is_finite()
             || !valid_stroke(element)
+            || element
+                .connector
+                .as_ref()
+                .is_some_and(|connector| !valid_connector(element, connector))
             || !valid_content(element)
             || !valid_scene_narration(element)
         {
@@ -1453,6 +1485,18 @@ impl Document {
     pub fn bindable_near(&self, x: f32, y: f32, radius: f32) -> Option<String> {
         geometry::bindable_near(self, x, y, radius)
     }
+}
+
+/// A connector's extras belong only on a line or arrow, and its end labels are short.
+fn valid_connector(e: &Element, connector: &ConnectorExtras) -> bool {
+    matches!(e.kind.as_str(), "line" | "arrow")
+        && [
+            connector.start_label.as_deref(),
+            connector.end_label.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|label| label.chars().count() <= 200)
 }
 
 fn valid_stroke(e: &Element) -> bool {
@@ -3401,5 +3445,60 @@ mod timeline_serde_tests {
         };
         assert_eq!(custom.effective_grid_step(16.0), 8.0);
         assert_eq!(custom.elbow_corner_radius(), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod connector_extras_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn connector_extras_round_trip_and_validate() {
+        let mut e = Element::new("arrow", 0.0, 0.0);
+        e.id = "rel".into();
+        e.connector = Some(ConnectorExtras {
+            relation: Some(Relation::Generalization),
+            start_label: Some("1".into()),
+            end_label: Some("0..*".into()),
+        });
+        let mut doc = Document::default();
+        doc.elements.push(e.clone());
+        assert!(doc.validate().is_ok());
+        let value = serde_json::to_value(&e).unwrap();
+        assert_eq!(value["connector"]["relation"], "generalization");
+        assert_eq!(value["connector"]["start_label"], "1");
+        assert_eq!(value["connector"]["end_label"], "0..*");
+        let loaded: Element = serde_json::from_value(value).unwrap();
+        assert_eq!(loaded.connector, e.connector);
+
+        let mut bad = e.clone();
+        bad.kind = "rect".into();
+        doc.elements = vec![bad];
+        assert!(doc.validate().is_err(), "extras only belong on connectors");
+
+        let mut long = e;
+        long.connector = Some(ConnectorExtras {
+            relation: Some(Relation::Include),
+            start_label: Some("x".repeat(201)),
+            end_label: None,
+        });
+        doc.elements = vec![long];
+        assert!(
+            doc.validate().is_err(),
+            "end labels are at most 200 characters"
+        );
+    }
+
+    #[test]
+    fn new_arrowhead_names_parse_and_serialize() {
+        for (name, kind) in [
+            ("triangle_open", Arrowhead::TriangleOpen),
+            ("diamond_open", Arrowhead::DiamondOpen),
+        ] {
+            assert_eq!(Arrowhead::parse(name), Some(kind));
+            assert_eq!(kind.name(), name);
+            assert_eq!(serde_json::to_value(kind).unwrap(), json!(name));
+        }
     }
 }

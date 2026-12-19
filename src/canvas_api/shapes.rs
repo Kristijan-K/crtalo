@@ -4,8 +4,8 @@ use super::draw::{Look, fields, parent, receipt, text_width};
 use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, marks, review};
 use crate::render::text::{fit_text_box, height_needed};
 use crate::scene::{
-    Author, Bindings, Document, Element, FillStyle, Flow, FlowDirection, FlowLook, Font, LineJump,
-    Route,
+    Arrowhead, Author, Bindings, ConnectorExtras, Document, Element, FillStyle, Flow,
+    FlowDirection, FlowLook, Font, LineJump, Relation, Route,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -59,10 +59,111 @@ const ARROW: &[Field] = &[
     ("corner_radius", &["radius"]),
     ("head", &["arrow_end", "end_head"]),
     ("tail", &["arrow_start", "start_head"]),
+    ("relation", &[]),
+    ("start_label", &["start_text"]),
+    ("end_label", &["end_text"]),
     ("via", &["points", "waypoints"]),
     ("flow", &[]),
     ("style", &[]),
 ];
+
+/// Read a UML relationship name. Present as "none" (or empty) clears the relationship; present
+/// as one of the ten names sets it with its preset; absent leaves it alone.
+pub(super) fn read_relation(object: &Object, problems: &mut Problems) -> Option<Option<Relation>> {
+    let value = object.get("relation")?;
+    let path = object.path("relation");
+    let Value::String(text) = value else {
+        problems.add(
+            path,
+            format!("expected a relation name or none, got {value}"),
+        );
+        return None;
+    };
+    let wanted = text.trim().to_lowercase();
+    if wanted.is_empty() || wanted == "none" {
+        return Some(None);
+    }
+    if let Some(relation) = Relation::parse(&wanted) {
+        return Some(Some(relation));
+    }
+    let hint = args::closest(&wanted, Relation::NAMES.iter().copied())
+        .map_or(String::new(), |name| format!("; did you mean `{name}`?"));
+    problems.add(
+        path,
+        format!(
+            "{text:?} is not one of {}, or none{hint}",
+            Relation::NAMES.join(", ")
+        ),
+    );
+    None
+}
+
+/// Read a connector end label: absent leaves it alone (for revise), an empty string clears it, and
+/// a label over 200 characters is refused.
+pub(super) fn read_connector_label(
+    object: &Object,
+    name: &str,
+    problems: &mut Problems,
+) -> Option<Option<String>> {
+    let value = object.get(name)?;
+    let path = object.path(name);
+    let Value::String(text) = value else {
+        problems.add(path, format!("expected text, got {value}"));
+        return None;
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(None);
+    }
+    if text.chars().count() > 200 {
+        problems.add(path, "must be at most 200 characters");
+        return None;
+    }
+    Some(Some(text.to_owned()))
+}
+
+/// Apply a relation preset to an element's style and connector meaning, letting explicit style
+/// fields override the preset. `explicit_dash`/`head`/`tail` are the call's own values.
+pub(super) fn apply_relation(
+    e: &mut Element,
+    relation: Option<Relation>,
+    explicit_dash: bool,
+    head: Option<Arrowhead>,
+    tail: Option<Arrowhead>,
+) {
+    match relation {
+        Some(relation) => {
+            let (dash, preset_tail, preset_head, label) = crate::uml::relation::preset(relation);
+            if !explicit_dash {
+                e.style.dash = dash;
+            }
+            e.style.arrow_start = Some(tail.or(preset_tail).unwrap_or(Arrowhead::None));
+            e.style.arrow_end = Some(head.or(preset_head).unwrap_or(Arrowhead::None));
+            let extras = e.connector.get_or_insert_with(ConnectorExtras::default);
+            extras.relation = Some(relation);
+            if let Some(label) = label {
+                let is_preset = Relation::ALL
+                    .iter()
+                    .any(|r| crate::uml::relation::preset_label(*r) == e.label.as_deref());
+                if e.label.as_deref().is_none_or(|text| text.is_empty()) || is_preset {
+                    e.label = Some(label.to_owned());
+                }
+            }
+        }
+        None => {
+            if let Some(extras) = e.connector.as_mut() {
+                extras.relation = None;
+            }
+            tidy_connector_extras(e);
+        }
+    }
+}
+
+pub(super) fn tidy_connector_extras(e: &mut Element) {
+    if e.connector.as_ref().is_some_and(ConnectorExtras::is_empty) {
+        e.connector = None;
+    }
+}
 
 const FLOW_FIELDS: &[Field] = &[
     ("look", &[]),
@@ -676,6 +777,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let flow = read_flow(&object, &mut problems);
         let head = object.arrowhead("head", &mut problems);
         let tail = object.arrowhead("tail", &mut problems);
+        let relation_edit = read_relation(&object, &mut problems);
+        let start_label = read_connector_label(&object, "start_label", &mut problems);
+        let end_label = read_connector_label(&object, "end_label", &mut problems);
         let via = if object.has("via") {
             args::points(
                 object.get("via").unwrap_or(&Value::Null),
@@ -737,6 +841,24 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         e.style.arrow_end = head;
         e.style.arrow_start = tail;
+        if let Some(relation) = relation_edit.unwrap_or(None) {
+            apply_relation(&mut e, Some(relation), look.dash.is_some(), head, tail);
+        }
+        if let Some(label) = start_label
+            && (label.is_some() || e.connector.is_some())
+        {
+            e.connector
+                .get_or_insert_with(ConnectorExtras::default)
+                .start_label = label;
+        }
+        if let Some(label) = end_label
+            && (label.is_some() || e.connector.is_some())
+        {
+            e.connector
+                .get_or_insert_with(ConnectorExtras::default)
+                .end_label = label;
+        }
+        tidy_connector_extras(&mut e);
         smart.apply(&mut e.style);
         if let Some(flow) = flow {
             e.style.flow = flow;
@@ -1754,5 +1876,106 @@ mod mark_tests {
             .find(|w| w["code"] == "shapes_overlap")
             .expect("edge hangs halfway out of big");
         assert_eq!(overlap["pairs"], json!([["big", "edge"]]));
+    }
+}
+
+#[cfg(test)]
+mod connector_extras_api_tests {
+    use super::super::testing::{fails, run};
+    use super::super::{Draft, Mode, Profile};
+    use crate::scene::{Arrowhead, Dash, Document, Relation};
+    use serde_json::json;
+
+    fn diagram() -> Draft {
+        Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram)
+    }
+
+    #[test]
+    fn shapes_relation_sets_preset_heads_and_end_labels() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [
+                    {"id": "parent", "kind": "rect", "at": [40, 40], "box": [160, 80]},
+                    {"id": "child", "kind": "rect", "at": [40, 260], "box": [160, 80]}
+                ],
+                "arrows": [{
+                    "id": "inherits", "from": "child", "to": "parent",
+                    "relation": "generalization", "start_label": "1", "end_label": "0..*"
+                }]
+            }),
+        );
+        let arrow = d.element("inherits").unwrap();
+        assert_eq!(arrow.style.dash, Dash::Solid);
+        assert_eq!(arrow.style.arrow_start, Some(Arrowhead::None));
+        assert_eq!(arrow.style.arrow_end, Some(Arrowhead::TriangleOpen));
+        let extras = arrow.connector.as_ref().expect("connector extras");
+        assert_eq!(extras.relation, Some(Relation::Generalization));
+        assert_eq!(extras.start_label.as_deref(), Some("1"));
+        assert_eq!(extras.end_label.as_deref(), Some("0..*"));
+
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "arrows": [
+                    {"id": "real", "from": "child", "to": "parent", "relation": "realization",
+                     "start_label": "1", "end_label": "0..*"},
+                    {"id": "agg", "from": "child", "to": "parent", "relation": "aggregation"}
+                ]
+            }),
+        );
+        let real = d.element("real").unwrap();
+        assert_eq!(real.style.dash, Dash::Dashed);
+        assert_eq!(real.style.arrow_end, Some(Arrowhead::TriangleOpen));
+        let agg = d.element("agg").unwrap();
+        assert_eq!(agg.style.arrow_start, Some(Arrowhead::DiamondOpen));
+        assert_eq!(agg.style.arrow_end, Some(Arrowhead::None));
+
+        run(
+            &mut d,
+            "revise",
+            json!({"style": [{"ids": ["inherits"], "head": "arrow"}]}),
+        );
+        let arrow = d.element("inherits").unwrap();
+        assert_eq!(arrow.style.arrow_end, Some(Arrowhead::Arrow));
+        assert_eq!(
+            arrow.connector.as_ref().unwrap().relation,
+            Some(Relation::Generalization),
+            "hand edits keep the relation meaning"
+        );
+        run(
+            &mut d,
+            "revise",
+            json!({"style": [{"ids": ["inherits"], "relation": "none", "start_label": "", "end_label": ""}]}),
+        );
+        let arrow = d.element("inherits").unwrap();
+        assert_eq!(arrow.style.arrow_end, Some(Arrowhead::Arrow));
+        assert!(arrow.connector.is_none(), "empty extras are dropped");
+
+        let refused = fails(
+            &mut d,
+            "revise",
+            json!({"style": [{"ids": ["inherits"], "relation": "not-a-relation"}]}),
+        );
+        assert!(refused.contains("not one of"), "{refused}");
+    }
+
+    #[test]
+    fn relation_end_labels_reject_overlong_text() {
+        let mut d = diagram();
+        let long = "x".repeat(201);
+        let refused = fails(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [{"id": "a", "kind": "rect", "at": [0, 0], "box": [80, 40]},
+                           {"id": "b", "kind": "rect", "at": [200, 0], "box": [80, 40]}],
+                "arrows": [{"from": "a", "to": "b", "start_label": long}]
+            }),
+        );
+        assert!(refused.contains("200 characters"), "{refused}");
     }
 }

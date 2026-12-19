@@ -155,6 +155,49 @@ fn text_lines(e: &Element, source: usize, theme: &Theme) -> Vec<Part> {
     out
 }
 
+/// The writing parts of a placed end label, using the connector's opacity and colour theme.
+/// Each line becomes a text-only element at the placed box's exact line position, so the pen
+/// writes the label after the shaft and the finished connector still replaces it at the end.
+fn placed_label_parts(
+    e: &Element,
+    placed: &crate::render::text::Placed,
+    source: usize,
+    theme: &Theme,
+) -> Vec<Part> {
+    let colour = theme.label(e).hex();
+    let colour = colour.as_str();
+    let line_height = placed.look.size * crate::render::text::LINE;
+    let mut out = Vec::new();
+    for (number, line) in placed.lines.iter().enumerate() {
+        let used = crate::render::text::advance(line, placed.look);
+        if used <= 0.0 || line.is_empty() {
+            continue;
+        }
+        let left = placed.at[0]
+            + match placed.align {
+                Align::Left => 0.0,
+                Align::Center => (placed.width - used) / 2.0,
+                Align::Right => placed.width - used,
+            };
+        let top = placed.at[1] + number as f32 * line_height;
+        let mut template = Element::new("text", 0.0, 0.0);
+        template.x = left;
+        template.y = top;
+        (template.w, template.h) = (used + 1.0, line_height * 1.02);
+        template.label = Some(line.clone());
+        template.style.font = Some(placed.look.font);
+        template.style.font_size = Some(placed.look.size);
+        template.style.align = Some(Align::Left);
+        template.style.stroke = colour.to_owned();
+        template.style.text_color = None;
+        template.style.fill = "transparent".into();
+        template.style.fill_style = FillStyle::None;
+        template.style.opacity = e.style.opacity;
+        out.extend(text_lines(&template, source, theme));
+    }
+    out
+}
+
 /// Whether an element's label is drawn by the text layout that `text_lines` knows. Frames and
 /// lanes put their title in their own band, lines and arrows centre it on the path, and code,
 /// Markdown and table cards draw their own text: those keep their finished form for now.
@@ -912,6 +955,11 @@ fn element_parts_of(
                     }
                 }
             }
+            drop(add);
+            for (_, _, placed) in geometry::connector_end_labels(e, Some(index), &path) {
+                parts.extend(placed_label_parts(e, &placed, i, theme));
+            }
+            return parts;
         }
     } else if !geometry::is_path(e) && visible_outline && e.kind != "text" {
         let shape = match e.kind.as_str() {

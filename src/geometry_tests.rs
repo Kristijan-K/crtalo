@@ -1583,3 +1583,92 @@ fn a_giant_frame_stays_in_the_fallback_list_and_is_still_found() {
         "a corner of the giant frame missed it"
     );
 }
+
+#[test]
+fn hollow_heads_are_outlined_and_hide_the_shaft() {
+    let path = [[0.0, 0.0], [100.0, 0.0]];
+    for (open, filled) in [
+        (Arrowhead::TriangleOpen, Arrowhead::Triangle),
+        (Arrowhead::DiamondOpen, Arrowhead::Diamond),
+    ] {
+        let h = head(open, &path, 2.0);
+        let f = head(filled, &path, 2.0);
+        assert!(h.fills.is_empty(), "{open:?} must not be a filled head");
+        assert_eq!(h.paper_fills.len(), 1, "{open:?} paper fill");
+        assert_eq!(h.strokes.len(), 1, "{open:?} outline");
+        let outline = &h.strokes[0];
+        assert!(outline.len() >= 3);
+        assert!(close(outline[0], *outline.last().unwrap()));
+        assert_eq!(
+            &outline[..outline.len() - 1],
+            h.paper_fills[0].as_slice(),
+            "{open:?} outlines its paper fill"
+        );
+        assert!(
+            (h.trim - f.trim).abs() < 0.001,
+            "{open:?} trims like {filled:?}"
+        );
+        assert!(h.trim > 0.0);
+        let shaft = connector_shaft(&path, [Arrowhead::None, open], [0.0, h.trim]);
+        assert!(shaft.len() >= 2);
+        assert!(
+            shaft.last().unwrap()[0] <= 100.0 - h.trim + 0.01,
+            "{open:?} shaft stops under the head"
+        );
+    }
+}
+
+#[test]
+fn end_labels_sit_beside_each_end_and_avoid_the_target() {
+    let path = [[0.0, 0.0], [200.0, 0.0]];
+    let [(start, start_align), (end, end_align)] = end_label_points(&path, [0.0, 0.0]);
+    assert!(close(start, [14.0, -10.0]), "start label point {start:?}");
+    assert!(close(end, [186.0, -10.0]), "end label point {end:?}");
+    assert_eq!(start_align, Align::Left);
+    assert_eq!(end_align, Align::Right);
+
+    // The anchor is measured from the trimmed shaft, after each head.
+    let [(trimmed_start, _), (trimmed_end, _)] = end_label_points(&path, [8.0, 12.0]);
+    assert!(close(trimmed_start, [22.0, -10.0]), "{trimmed_start:?}");
+    assert!(close(trimmed_end, [174.0, -10.0]), "{trimmed_end:?}");
+
+    // A side that lands inside the target box flips to the other side of the shaft.
+    let boxes = [None, Some([170.0, -20.0, 220.0, 20.0])];
+    let [(_, _), (avoided, _)] = end_label_points_avoiding(&path, [0.0, 0.0], boxes);
+    assert!(
+        close(avoided, [186.0, 10.0]),
+        "avoided label point {avoided:?}"
+    );
+
+    // A connector's end labels are clickable beside the shaft.
+    let mut e = shape("a", "arrow", 0.0, 0.0, 200.0, 0.0);
+    e.points = vec![[0.0, 0.0], [200.0, 0.0]];
+    e.style.arrow_start = Some(Arrowhead::None);
+    e.style.arrow_end = Some(Arrowhead::None);
+    e.connector = Some(crate::scene::ConnectorExtras {
+        relation: None,
+        start_label: Some("1".into()),
+        end_label: Some("0..*".into()),
+    });
+    let doc = document([e]);
+    let id = geometry_hit_near(&doc, 16.0, -10.0);
+    assert_eq!(
+        id.as_deref(),
+        Some("a"),
+        "the start end label selects the connector"
+    );
+    let id = geometry_hit_near(&doc, 182.0, -10.0);
+    assert_eq!(
+        id.as_deref(),
+        Some("a"),
+        "the end end label selects the connector"
+    );
+}
+
+fn geometry_hit_near(doc: &Document, x: f32, y: f32) -> Option<String> {
+    let index = Index::new(doc);
+    doc.elements
+        .iter()
+        .find(|e| touches(&index, e, [x, y], 2.0))
+        .map(|e| e.id.clone())
+}

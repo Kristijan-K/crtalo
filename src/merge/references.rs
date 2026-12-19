@@ -181,6 +181,9 @@ mod tests {
         "style.flow.direction",
         "style.flow.color",
         "style.flow.scenes[]",
+        "connector.start_label",
+        "connector.end_label",
+        "connector.relation",
         "bindings.start_anchor.mark",
         "bindings.end_anchor.mark",
         "bindings.start_port",
@@ -231,12 +234,14 @@ mod tests {
 
     #[test]
     fn every_id_bearing_string_field_of_an_element_is_covered() {
-        let populated: Value = serde_json::from_str(r##"{
+        let populated: Value = serde_json::from_str(
+            r##"{
             "id": "e1", "kind": "arrow", "x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0,
             "label": "text", "points": [[0.0, 0.0], [1.0, 1.0]],
             "bindings": {"start_id": "P-start", "end_id": "P-end",
                 "start_anchor": {"at": [0.5, 0.5]}, "end_anchor": {"mark": "m1"},
                 "start_port": "north", "end_port": "south"},
+            "connector": {"relation": "generalization", "start_label": "1", "end_label": "0..*"},
             "rotation": 1.0, "group": "P-group", "parent": "P-parent", "pin": true,
             "locked": true, "hidden": true, "author": "ai", "stage": "colour",
             "scene": {"order": 1, "hold": 1.0, "speed": 1.0, "transition": "cut",
@@ -270,7 +275,9 @@ mod tests {
                     "scenes": ["s1"], "delay": 0.5}},
             "style_ref": "P-style",
             "palette": {"stamp": "s", "fill": "f", "stroke": "k", "text": "t"}
-}"##).expect("the fixture is JSON");
+}"##,
+        )
+        .expect("the fixture is JSON");
         let element: Element =
             serde_json::from_value(populated.clone()).expect("the fixture parses");
         let mut leaves = Vec::new();

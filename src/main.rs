@@ -70,10 +70,10 @@ mod stamps;
 // the style board window (section 5) call the rest, so it is unused by the binary until they land.
 #[allow(dead_code)]
 mod styles;
-#[allow(dead_code)]
-mod templates;
 mod svg_colors;
 mod tablet;
+#[allow(dead_code)]
+mod templates;
 #[cfg(test)]
 mod test_folders;
 mod themes;
@@ -81,6 +81,7 @@ mod timeline;
 mod timeline_source;
 mod tutorial_demo;
 pub mod tutorials;
+mod uml;
 mod version;
 mod view;
 // Voice engines, normalization, cache and cues (NV2) are complete here; NV3–NV5 mount them in the UI,

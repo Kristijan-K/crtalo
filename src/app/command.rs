@@ -4,8 +4,8 @@
 use super::{AppState, Modal};
 use crate::boolean_ops::BooleanOp;
 use crate::scene::{
-    Align, Arrowhead, Brush, Dash, DEFAULT_CLEARANCE, DEFAULT_ELBOW_CORNER_RADIUS,
-    DEFAULT_GRID_STEP, DEFAULT_LINE_SPACING, Element, FillStyle, Font, Hand, LineJump, Route, Style,
+    Align, Arrowhead, Brush, DEFAULT_CLEARANCE, DEFAULT_ELBOW_CORNER_RADIUS, DEFAULT_GRID_STEP,
+    DEFAULT_LINE_SPACING, Dash, Element, FillStyle, Font, Hand, LineJump, Route, Style,
 };
 
 /// The active tool: what a canvas gesture does. Replaces the old three-way `Mode`.
@@ -104,6 +104,8 @@ pub struct Defaults {
     pub line_jump: LineJump,
     pub arrow_start: Option<Arrowhead>,
     pub arrow_end: Option<Arrowhead>,
+    /// The UML relationship chosen for the next connector, if any.
+    pub relation: Option<crate::scene::Relation>,
     /// Rectangles, ellipses and diamonds.
     pub shape: ShapeDefaults,
     /// Lines and arrows.
@@ -131,6 +133,15 @@ pub struct ConnectorDefaults {
 pub struct HighlightDefaults {
     pub stroke: String,
     pub width: f32,
+}
+
+fn is_preset_label(label: Option<&str>) -> bool {
+    label.is_none_or(|text| {
+        text.is_empty()
+            || crate::scene::Relation::ALL
+                .iter()
+                .any(|relation| crate::uml::relation::preset_label(*relation) == Some(text))
+    })
 }
 
 impl Default for Defaults {
@@ -163,6 +174,7 @@ impl Default for Defaults {
             line_jump: s.line_jump,
             arrow_start: s.arrow_start,
             arrow_end: s.arrow_end,
+            relation: None,
             // Boxes and connectors start a little thinner than the pen, which is for writing, and
             // boxes start Clean: a shape is exact geometry unless a hand is picked for it.
             shape: ShapeDefaults {
@@ -223,6 +235,20 @@ impl Defaults {
             e.style.line_jump = self.line_jump;
             e.style.arrow_start = self.arrow_start;
             e.style.arrow_end = self.arrow_end;
+            if self.relation.is_some() {
+                e.connector = Some(crate::scene::ConnectorExtras {
+                    relation: self.relation,
+                    start_label: None,
+                    end_label: None,
+                });
+                if let Some(label) = self
+                    .relation
+                    .filter(|_| is_preset_label(e.label.as_deref()))
+                    .and_then(crate::uml::relation::preset_label)
+                {
+                    e.label = Some(label.to_owned());
+                }
+            }
         }
         if kind == "text" {
             e.style.font = Some(self.font);

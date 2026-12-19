@@ -650,6 +650,7 @@ fn connector_into(
     local: &Local,
     e: &Element,
     color: Color,
+    paper: Color,
     strokes: &[Vec<Point>],
     label: Option<&text::Placed>,
 ) -> Shape {
@@ -703,6 +704,11 @@ fn connector_into(
         );
     }
     for head in &heads {
+        if paper.a > 0.0 {
+            for f in &head.paper_fills {
+                shape = fill_polygon(shape, local.all(f), paper);
+            }
+        }
         for s in &head.strokes {
             shape = shape.stroke(local.all(s), lw, color);
         }
@@ -719,7 +725,13 @@ fn connector_into(
     shape
 }
 
-pub fn connector(local: &Local, e: &Element, theme: &Theme, strokes: &[Vec<Point>]) -> Vec<El> {
+pub fn connector(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    strokes: &[Vec<Point>],
+    end_boxes: [Option<[f32; 4]>; 2],
+) -> Vec<El> {
     let Some(base) = strokes
         .first()
         .map(|p| p.as_slice())
@@ -732,7 +744,15 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, strokes: &[Vec<Point
     let mut out = Vec::new();
     if line_width(e, local.zoom).is_some() {
         out.extend(layer(local, theme.color(&e.style.stroke), |color| {
-            connector_into(Shape::new(), local, e, color, strokes, label.as_ref())
+            connector_into(
+                Shape::new(),
+                local,
+                e,
+                color,
+                theme.paper,
+                strokes,
+                label.as_ref(),
+            )
         }));
     }
     if let Some(label) = label {
@@ -741,6 +761,21 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, strokes: &[Vec<Point
             theme.label(e),
             [-local.origin[0], -local.origin[1]],
         ));
+    }
+    let origin = [-local.origin[0], -local.origin[1]];
+    for (_, _, placed) in geometry::connector_end_labels_with_boxes(e, end_boxes, base) {
+        let [x, y] = [placed.at[0] + origin[0], placed.at[1] + origin[1]];
+        out.push(
+            text::lines(
+                &placed.lines,
+                placed.look,
+                theme.label(e),
+                placed.align,
+                placed.width,
+                local.zoom,
+            )
+            .absolute(x * local.zoom, y * local.zoom),
+        );
     }
     out
 }
@@ -764,7 +799,7 @@ pub(super) fn append_connector(
     if ink.a <= 0.0 {
         return shape;
     }
-    connector_into(shape, local, e, ink.alpha(1.0), strokes, None)
+    connector_into(shape, local, e, ink.alpha(1.0), theme.paper, strokes, None)
 }
 
 /// The parts of a polyline outside a rectangle `[left, top, right, bottom]`.
