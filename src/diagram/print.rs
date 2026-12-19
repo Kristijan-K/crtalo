@@ -382,6 +382,15 @@ pub(crate) fn source_for(
         return Err("no elements given".into());
     }
     if elements.len() == 1
+        && let Some(data) = elements[0].uml_sequence.as_ref()
+    {
+        let target = lang.unwrap_or(DiagramLang::Mermaid);
+        return match target {
+            DiagramLang::Mermaid => Ok((data.text.clone(), Vec::new())),
+            DiagramLang::D2 => Ok((crate::import::to_d2::convert(elements), Vec::new())),
+        };
+    }
+    if elements.len() == 1
         && let Some((data, own_lang, text)) = single_block(&elements[0])
     {
         let target = lang.unwrap_or(own_lang);
@@ -425,7 +434,8 @@ pub(crate) fn can_copy_as(s: &crate::app::AppState) -> Result<(), String> {
     if elements.iter().any(|e| e.locked) {
         return Err("Unlock the selection first".into());
     }
-    if elements.len() == 1 && elements[0].diagram.is_some() {
+    if elements.len() == 1 && (elements[0].diagram.is_some() || elements[0].uml_sequence.is_some())
+    {
         return Ok(());
     }
     if elements.iter().any(|e| e.diagram.is_some()) {
@@ -461,12 +471,15 @@ pub(crate) fn can_make_block(s: &crate::app::AppState) -> Result<(), String> {
     let mut shapes = 0;
     for e in &elements {
         match e.kind.as_str() {
-            "rect" | "ellipse" | "diamond" | "sticky" | "table" => {
+            "rect" | "ellipse" | "diamond" | "sticky" | "table" | "uml_class" => {
                 let labelled = e.label.as_deref().is_some_and(|l| !l.is_empty())
                     || e.table
                         .as_ref()
                         .and_then(|t| t.rows.first()?.first())
-                        .is_some_and(|l| !l.is_empty());
+                        .is_some_and(|l| !l.is_empty())
+                    || e.uml_class
+                        .as_ref()
+                        .is_some_and(|data| !data.name.trim().is_empty());
                 if !labelled {
                     return Err(format!("Shape {} needs a label to be a diagram node", e.id));
                 }

@@ -1,6 +1,6 @@
 //! The neutral diagram every graph-like format parses into before layout.
 use super::colour::{self, Swatch};
-use crate::scene::{Arrowhead, Dash};
+use crate::scene::{Arrowhead, Dash, Relation, UmlClassData};
 use serde::{Deserialize, Serialize};
 
 /// The most nodes, edges and clusters one import draws. Anything past it is left out with a warning.
@@ -279,6 +279,10 @@ pub struct Node {
     pub rows: Vec<Vec<String>>,
     /// An entity relationship table: its rows get the stable field IDs that new ERD tables use.
     pub erd: bool,
+    /// Native UML class data, when this node is a class diagram class.
+    pub uml: Option<UmlClassData>,
+    /// A bundled shape-pack shape to draw instead of the generic outline: (pack id, shape id).
+    pub stencil: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -304,6 +308,11 @@ pub struct Edge {
     pub span: usize,
     /// Takes part in layout but is not drawn.
     pub hidden: bool,
+    /// Native UML relationship meaning on a connector, when the source names one.
+    pub relation: Option<Relation>,
+    /// The relation's semantic source and target are the reverse of `from` and `to`
+    /// (for a class relationship written from target to source, such as `Parent <|-- Child`).
+    pub reversed: bool,
 }
 
 #[derive(Clone, Debug, Default)]

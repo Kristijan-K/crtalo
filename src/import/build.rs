@@ -5,8 +5,11 @@ use super::layout::{self, Group, Input, Item, Link};
 use super::route::{self, Outline};
 use super::text;
 use crate::scene::{
-    Align, Anchor, Arrowhead, Bindings, Brush, Dash, Element, Font, Hand, Route, Style, TableData,
+    Align, Anchor, Arrowhead, Bindings, Brush, ConnectorExtras, Dash, Element, FillStyle, Font,
+    Hand, Route, StencilRef, Style, TableData,
 };
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// Table geometry the renderer is expected to share: equal rows, columns sized to their content.
 pub const ROW: f32 = 28.0;
@@ -16,6 +19,46 @@ const CELL_MAX: f32 = 280.0;
 
 pub fn fresh() -> String {
     format!("el_{}", uuid::Uuid::new_v4().simple())
+}
+
+/// One bundled pack shape by (pack id, shape id), with its pack version. Parsed once.
+fn bundled_pack_shape(pack: &str, id: &str) -> Option<(String, crate::packs::format::PackShape)> {
+    static SHAPES: OnceLock<HashMap<(String, String), (String, crate::packs::format::PackShape)>> =
+        OnceLock::new();
+    let shapes = SHAPES.get_or_init(|| {
+        let mut map = HashMap::new();
+        for (expected, text) in crate::packs::BUNDLED {
+            let Ok(pack) = crate::packs::format::parse(text.as_bytes()) else {
+                continue;
+            };
+            if &pack.id != expected {
+                continue;
+            }
+            for shape in &pack.shapes {
+                map.insert(
+                    (pack.id.clone(), shape.id.clone()),
+                    (pack.version.clone(), shape.clone()),
+                );
+            }
+        }
+        map
+    });
+    shapes.get(&(pack.to_owned(), id.to_owned())).cloned()
+}
+
+fn stencil_node_size(node: &Node, scale: f32, across: bool) -> Option<[f32; 2]> {
+    let (pack, id) = node.stencil.as_ref()?;
+    let (_, shape) = bundled_pack_shape(pack, id)?;
+    let mut w = shape.size[0] * scale;
+    let mut h = shape.size[1] * scale;
+    if id == "fork-join" && across {
+        std::mem::swap(&mut w, &mut h);
+    }
+    if id == "state" && !node.label.trim().is_empty() {
+        let label_w = text::width(&node.label, text::BODY * scale) + 32.0;
+        w = w.max(label_w);
+    }
+    Some([w.max(1.0), h.max(1.0)])
 }
 
 /// Elements being made, in drawing order.
@@ -279,6 +322,9 @@ fn node_size(node: &Node, scale: f32, across: bool) -> [f32; 2] {
     let size = text::BODY * scale;
     let [tw, th] = text::block(&node.label, size, label_wrap(&node.label, scale));
     let at_least = |w: f32, h: f32, min: [f32; 2]| [w.max(min[0]).ceil(), h.max(min[1]).ceil()];
+    if let Some(size) = stencil_node_size(node, scale, across) {
+        return size;
+    }
     match node.shape {
         Shape::Rect | Shape::Round => at_least(tw + 36.0, th + 26.0, [88.0, 48.0]),
         Shape::Stadium => at_least(tw + 48.0, th + 22.0, [88.0, 44.0]),
@@ -315,7 +361,13 @@ fn node_size(node: &Node, scale: f32, across: bool) -> [f32; 2] {
                 [76.0, 8.0]
             }
         }
-        Shape::Table => table_size(&node.rows, scale),
+        Shape::Table => {
+            if let Some(data) = &node.uml {
+                crate::import::mermaid::class::measure(data, scale)
+            } else {
+                table_size(&node.rows, scale)
+            }
+        }
         Shape::Bare => at_least(tw + 12.0, th + 8.0, [20.0, 20.0]),
         Shape::Square => {
             let side = (tw + 36.0).max(th + 26.0).max(88.0).ceil();
@@ -590,6 +642,13 @@ fn draw_edge(
     a: Target,
     b: Target,
 ) {
+    let reversed_points: Vec<[f32; 2]>;
+    let (points, a, b) = if edge.reversed {
+        reversed_points = points.iter().rev().copied().collect();
+        (reversed_points.as_slice(), b, a)
+    } else {
+        (points, a, b)
+    };
     let e = connect(
         canvas,
         points,
@@ -610,6 +669,36 @@ fn draw_edge(
         e.style.stroke_width = 3.5;
     }
     heads(&mut e.style, edge.start, edge.end);
+    if let Some(relation) = edge.relation {
+        let (dash, tail, head, preset_label) = crate::uml::relation::preset(relation);
+        e.style.dash = dash;
+        e.style.arrow_start = Some(tail.unwrap_or(Arrowhead::None));
+        e.style.arrow_end = Some(head.unwrap_or(Arrowhead::None));
+        if e.label.as_deref().is_none_or(|text| text.is_empty())
+            && let Some(preset) = preset_label
+        {
+            e.label = Some(preset.to_owned());
+        }
+        let (start_text, end_text) = if edge.reversed {
+            (&edge.to_text, &edge.from_text)
+        } else {
+            (&edge.from_text, &edge.to_text)
+        };
+        let clean = |text: &Option<String>| {
+            text.as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+        };
+        let extras = ConnectorExtras {
+            relation: Some(relation),
+            start_label: clean(start_text),
+            end_label: clean(end_text),
+        };
+        if !extras.is_empty() {
+            e.connector = Some(extras);
+        }
+    }
     let paint = &edge.paint;
     if let Some(c) = &paint.stroke {
         e.style.stroke = c.clone();
@@ -624,7 +713,11 @@ fn draw_edge(
     if let Some(bold) = paint.bold {
         e.style.bold = bold;
     }
-    // Multiplicities sit beside the line, just off the node.
+    // Multiplicities sit beside the line, just off the node. Native UML connectors carry them
+    // as end labels on the connector instead.
+    if edge.relation.is_some() {
+        return;
+    }
     let ends = [(&edge.from_text, false), (&edge.to_text, true)];
     for (content, last) in ends {
         let Some(content) = content.as_deref().filter(|t| !t.is_empty()) else {
@@ -899,9 +992,62 @@ pub fn extent(elements: &[Element]) -> [f32; 4] {
 
 /// Draws one node and returns the ID arrows bind to.
 fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<String>) -> String {
-    let mut paint = swatch(node);
     let [x, y, w, h] = r;
     let first = canvas.elements.len();
+    // A native UML class box draws through the class source element.
+    if let Some(data) = &node.uml {
+        let mut e = Element::new("uml_class", 0.0, 0.0);
+        e.id = fresh();
+        e.x = x;
+        e.y = y;
+        e.w = w;
+        e.h = h;
+        e.uml_class = Some(data.clone());
+        e.label = None;
+        e.style.stroke = "auto".into();
+        e.style.fill = "auto".into();
+        e.style.stroke_width = 1.2;
+        e.style.corner_radius = 6.0;
+        e.style.text_color = None;
+        e.hand = Some(canvas.hand);
+        apply(&mut e.style, &node.paint, false);
+        crate::uml::class::sync_height(&mut e);
+        e.parent = parent;
+        let id = e.id.clone();
+        canvas.elements.push(e);
+        return id;
+    }
+    // A bundled pack shape (UML states) draws as a shape element with its stencil and ports.
+    if let Some((pack, shape_id)) = &node.stencil
+        && let Some((version, shape)) = bundled_pack_shape(pack, shape_id)
+    {
+        let hand = canvas.hand;
+        let e = canvas.add("shape", r);
+        e.shape = Some(crate::shape::from_pack_shape(pack, &version, &shape));
+        e.stencil = Some(StencilRef {
+            pack: pack.clone(),
+            id: shape_id.clone(),
+            version,
+        });
+        e.ports = crate::icons::ports_from_shape(&shape);
+        e.label = (!node.label.trim().is_empty()).then(|| node.label.clone());
+        e.style.stroke = "auto".into();
+        e.style.fill = "transparent".into();
+        e.style.fill_style = FillStyle::None;
+        e.style.stroke_width = shape.style.as_ref().map_or(2.0, |style| style.stroke_width);
+        e.style.corner_radius = 0.0;
+        e.style.font_size = Some(text::SMALL);
+        e.style.align = Some(Align::Center);
+        e.hand = Some(hand);
+        apply(&mut e.style, &node.paint, false);
+        if e.style.fill != "transparent" {
+            e.style.fill_style = FillStyle::Solid;
+        }
+        let id = e.id.clone();
+        e.parent = parent;
+        return id;
+    }
+    let mut paint = swatch(node);
     let neutral = "#6b7280";
     if matches!(node.shape, Shape::Start | Shape::End | Shape::Bar) {
         paint = Swatch {

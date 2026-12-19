@@ -4,15 +4,22 @@ use super::super::graph::{
 };
 use super::super::text::{plain, unquote};
 use super::{Quiet, Sheet, Source, statements};
-use crate::scene::{Arrowhead, Dash};
-use std::collections::HashMap;
+use crate::scene::{Arrowhead, ClassKind, Dash, Member, Relation, UmlClassData};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Default)]
+struct MemberDraft {
+    text: String,
+    is_static: bool,
+    is_abstract: bool,
+}
 
 #[derive(Default)]
 struct Class {
     label: String,
     stereotype: Option<String>,
-    attributes: Vec<String>,
-    methods: Vec<String>,
+    attributes: Vec<MemberDraft>,
+    methods: Vec<MemberDraft>,
 }
 
 struct Parser {
@@ -47,6 +54,19 @@ pub fn parse(source: &Source) -> Graph {
         p.line(line);
     }
     p.finish()
+}
+
+/// Parses a class diagram for the loose shapes reading: no native UML metadata is attached.
+pub fn parse_loose(source: &Source) -> Graph {
+    let mut g = parse(source);
+    for node in &mut g.nodes {
+        node.uml = None;
+    }
+    for edge in &mut g.edges {
+        edge.relation = None;
+        edge.reversed = false;
+    }
+    g
 }
 
 impl Parser {
@@ -222,7 +242,25 @@ impl Parser {
     }
 
     fn member(&mut self, v: usize, text: &str) {
-        let text = text.trim().trim_end_matches(['$', '*']).trim();
+        let raw = text.trim();
+        // Mermaid classifiers: trailing `$` is static, trailing `*` is abstract.
+        let mut body = raw;
+        let mut is_static = false;
+        let mut is_abstract = false;
+        while let Some(last) = body.chars().last() {
+            match last {
+                '$' => {
+                    is_static = true;
+                    body = body[..body.len() - 1].trim_end();
+                }
+                '*' => {
+                    is_abstract = true;
+                    body = body[..body.len() - 1].trim_end();
+                }
+                _ => break,
+            }
+        }
+        let text = body.trim();
         if text.is_empty() {
             return;
         }
@@ -232,12 +270,16 @@ impl Parser {
             return;
         }
         let text = generic(&plain(text));
-        let list = if text.contains('(') {
-            &mut class.methods
-        } else {
-            &mut class.attributes
+        let draft = MemberDraft {
+            text,
+            is_static,
+            is_abstract,
         };
-        list.push(text);
+        if draft.text.contains('(') {
+            class.methods.push(draft);
+        } else {
+            class.attributes.push(draft);
+        }
     }
 
     fn relation(&mut self, s: &str) -> Option<()> {
@@ -246,31 +288,35 @@ impl Parser {
         let at = find_line(head)?;
         let dashed = head[at..].starts_with("..");
         let (left, right) = (head[..at].trim_end(), head[at + 2..].trim_start());
-        let heads: [(&str, &str, Arrowhead); 5] = [
-            ("<|", "|>", Arrowhead::Triangle),
-            ("*", "*", Arrowhead::Diamond),
-            ("o", "o", Arrowhead::Diamond),
-            ("<", ">", Arrowhead::Arrow),
-            ("()", "()", Arrowhead::Dot),
+        // The head pattern index: 0 triangle, 1 filled diamond, 2 open diamond, 3 arrow, 4 dot.
+        let heads: [(&str, &str, Arrowhead, u8); 5] = [
+            ("<|", "|>", Arrowhead::Triangle, 0),
+            ("*", "*", Arrowhead::Diamond, 1),
+            ("o", "o", Arrowhead::Diamond, 2),
+            ("<", ">", Arrowhead::Arrow, 3),
+            ("()", "()", Arrowhead::Dot, 4),
         ];
         let (mut start, mut end) = (None, None);
+        let (mut start_kind, mut end_kind) = (None, None);
         let (mut left, mut right) = (left, right);
-        for (l, _, h) in heads {
+        for (l, _, h, k) in heads {
             if let Some(r) = left.strip_suffix(l) {
                 // An `o` is a head only when it stands apart from a name.
                 if l == "o" && !r.ends_with([' ', '"', '\t']) {
                     continue;
                 }
                 (left, start) = (r, Some(h));
+                start_kind = Some(k);
                 break;
             }
         }
-        for (_, r, h) in heads {
+        for (_, r, h, k) in heads {
             if let Some(l) = right.strip_prefix(r) {
                 if r == "o" && !l.starts_with([' ', '"', '\t']) {
                     continue;
                 }
                 (right, end) = (l, Some(h));
+                end_kind = Some(k);
                 break;
             }
         }
@@ -281,6 +327,47 @@ impl Parser {
         }
         let from = self.class(left)?;
         let to = self.class(right)?;
+        // The relation's preset has its tail at the semantic source and head at the semantic
+        // target. `reversed` records when the written line runs from target to source.
+        let (relation, reversed) = match (start_kind, end_kind) {
+            (Some(0), _) => (
+                if dashed {
+                    Relation::Realization
+                } else {
+                    Relation::Generalization
+                },
+                true,
+            ),
+            (_, Some(0)) => (
+                if dashed {
+                    Relation::Realization
+                } else {
+                    Relation::Generalization
+                },
+                false,
+            ),
+            (Some(1), _) => (Relation::Composition, false),
+            (_, Some(1)) => (Relation::Composition, true),
+            (Some(2), _) => (Relation::Aggregation, false),
+            (_, Some(2)) => (Relation::Aggregation, true),
+            (Some(_), _) => (
+                if dashed {
+                    Relation::Dependency
+                } else {
+                    Relation::Directed
+                },
+                true,
+            ),
+            (_, Some(_)) => (
+                if dashed {
+                    Relation::Dependency
+                } else {
+                    Relation::Directed
+                },
+                false,
+            ),
+            _ => (Relation::Association, false),
+        };
         self.g.edge(Edge {
             from,
             to,
@@ -291,6 +378,8 @@ impl Parser {
             end,
             dash: if dashed { Dash::Dashed } else { Dash::Solid },
             span: 1,
+            relation: Some(relation),
+            reversed,
             ..Edge::default()
         });
         Some(())
@@ -301,6 +390,37 @@ impl Parser {
             self.g.nodes[v].paint = self.sheet.get(id);
         }
         for (v, class) in self.classes {
+            let (kind, stereotypes) = class_kind_and_stereotypes(class.stereotype.as_deref());
+            let mut data = UmlClassData {
+                name: class.label.clone(),
+                kind,
+                stereotypes,
+                ..UmlClassData::default()
+            };
+            let mut taken = HashSet::new();
+            for (i, member) in class.attributes.iter().enumerate() {
+                let id = member_id(&self.g.nodes[v].id, "a", i, &member.text, &mut taken);
+                let made = Member {
+                    id,
+                    text: member.text.clone(),
+                    is_static: member.is_static,
+                    is_abstract: member.is_abstract,
+                };
+                if kind == ClassKind::Enum {
+                    data.literals.push(made);
+                } else {
+                    data.attributes.push(made);
+                }
+            }
+            for (i, member) in class.methods.iter().enumerate() {
+                let id = member_id(&self.g.nodes[v].id, "o", i, &member.text, &mut taken);
+                data.operations.push(Member {
+                    id,
+                    text: member.text.clone(),
+                    is_static: member.is_static,
+                    is_abstract: member.is_abstract,
+                });
+            }
             let node = &mut self.g.nodes[v];
             let title = match &class.stereotype {
                 Some(s) => format!("«{s}» {}", class.label),
@@ -320,15 +440,21 @@ impl Parser {
                 },
             );
             let mut rows = vec![vec![title]];
-            let members: Vec<&String> = class.attributes.iter().chain(&class.methods).collect();
+            let members: Vec<&str> = class
+                .attributes
+                .iter()
+                .chain(&class.methods)
+                .map(|m| m.text.as_str())
+                .collect();
             for m in members.iter().take(MAX_ROWS) {
-                rows.push(vec![(*m).clone()]);
+                rows.push(vec![(*m).to_owned()]);
             }
             if members.len() > MAX_ROWS {
                 rows.push(vec![format!("… {} more", members.len() - MAX_ROWS)]);
             }
             node.label = class.label;
             node.rows = rows;
+            node.uml = Some(data);
         }
         if self.skipped > 0 {
             let s = if self.skipped == 1 { "" } else { "s" };
@@ -337,6 +463,186 @@ impl Parser {
         }
         self.g
     }
+}
+
+fn class_kind_and_stereotypes(stereotype: Option<&str>) -> (ClassKind, Vec<String>) {
+    let Some(word) = stereotype.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (ClassKind::Class, Vec::new());
+    };
+    let lower = word.to_ascii_lowercase();
+    let kind = match lower.as_str() {
+        "interface" | "protocol" | "trait" => ClassKind::Interface,
+        "abstract" => ClassKind::Abstract,
+        "enumeration" | "enum" => ClassKind::Enum,
+        "record" => ClassKind::Record,
+        _ => ClassKind::Class,
+    };
+    if kind == ClassKind::Class {
+        (kind, vec![word.to_owned()])
+    } else {
+        (kind, Vec::new())
+    }
+}
+
+fn stable_hash(text: &str) -> u32 {
+    let mut hash = 2_166_136_261u32;
+    for byte in text.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    hash
+}
+
+/// A deterministic stable member id for an imported class, unique within `taken`.
+fn member_id(
+    class_id: &str,
+    compartment: &str,
+    index: usize,
+    text: &str,
+    taken: &mut HashSet<String>,
+) -> String {
+    let base = format!(
+        "m_{:08x}",
+        stable_hash(&format!("{class_id}|{compartment}|{index}|{text}"))
+    );
+    let mut id = base.clone();
+    let mut n = 2;
+    while !taken.insert(id.clone()) {
+        id = format!("{base}{n}");
+        n += 1;
+    }
+    id
+}
+
+/// Splits a displayed class header such as `«interface» Shape` into stereotype words and name.
+fn split_header(header: &str) -> (Vec<String>, String) {
+    let mut rest = header.trim();
+    let mut stereotypes = Vec::new();
+    loop {
+        if let Some(after) = rest.strip_prefix('«')
+            && let Some(end) = after.find('»')
+        {
+            stereotypes.push(after[..end].trim().to_owned());
+            rest = after[end + '»'.len_utf8()..].trim_start();
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("<<")
+            && let Some(end) = after.find(">>")
+        {
+            stereotypes.push(after[..end].trim().to_owned());
+            rest = after[end + 2..].trim_start();
+            continue;
+        }
+        break;
+    }
+    (stereotypes, rest.trim().to_owned())
+}
+
+fn parse_member_flags(raw: &str) -> (String, bool, bool) {
+    let mut body = raw.trim();
+    let mut is_static = false;
+    let mut is_abstract = false;
+    while let Some(last) = body.chars().last() {
+        match last {
+            '$' => {
+                is_static = true;
+                body = body[..body.len() - 1].trim_end();
+            }
+            '*' => {
+                is_abstract = true;
+                body = body[..body.len() - 1].trim_end();
+            }
+            _ => break,
+        }
+    }
+    (body.trim().to_owned(), is_static, is_abstract)
+}
+
+/// Builds native class data from table rows (used for D2 `shape: class` nodes).
+pub fn from_rows(class_id: &str, fallback_label: &str, rows: &[Vec<String>]) -> UmlClassData {
+    let header = rows
+        .first()
+        .and_then(|row| row.first())
+        .map(String::as_str)
+        .unwrap_or(fallback_label);
+    let (mut words, mut name) = split_header(header);
+    if name.is_empty() {
+        name = fallback_label.trim().to_owned();
+    }
+    let mut kind = ClassKind::Class;
+    let mut stereotypes = Vec::new();
+    for word in words.drain(..) {
+        let lower = word.to_ascii_lowercase();
+        match lower.as_str() {
+            "interface" | "protocol" | "trait" => kind = ClassKind::Interface,
+            "abstract" => kind = ClassKind::Abstract,
+            "enumeration" | "enum" => kind = ClassKind::Enum,
+            "record" => kind = ClassKind::Record,
+            _ => stereotypes.push(word),
+        }
+    }
+    let mut data = UmlClassData {
+        name,
+        kind,
+        stereotypes,
+        ..UmlClassData::default()
+    };
+    let mut taken = HashSet::new();
+    for (index, row) in rows.iter().skip(1).enumerate() {
+        let raw = row.first().map(String::as_str).unwrap_or("");
+        if raw.trim().is_empty() || raw.trim_start().starts_with('…') {
+            continue;
+        }
+        let (text, is_static, is_abstract) = parse_member_flags(raw);
+        if text.is_empty() {
+            continue;
+        }
+        let operation = text.contains('(');
+        let compartment = if operation {
+            "o"
+        } else if kind == ClassKind::Enum {
+            "l"
+        } else {
+            "a"
+        };
+        let id = member_id(class_id, compartment, index, &text, &mut taken);
+        let member = Member {
+            id,
+            text,
+            is_static,
+            is_abstract,
+        };
+        if operation {
+            data.operations.push(member);
+        } else if kind == ClassKind::Enum {
+            data.literals.push(member);
+        } else {
+            data.attributes.push(member);
+        }
+    }
+    data
+}
+
+/// Attaches native class data to every plain table node that is not an ERD and has none yet
+/// (D2 `shape: class` nodes). Mermaid class diagrams already carry richer data.
+pub fn normalize_graph(graph: &mut Graph) {
+    for node in &mut graph.nodes {
+        if node.shape == Shape::Table && !node.erd && node.uml.is_none() {
+            let data = from_rows(&node.id, &node.label, &node.rows);
+            node.label = data.name.clone();
+            node.uml = Some(data);
+        }
+    }
+}
+
+/// The natural box size of a class at text scale `scale`, used by the graph layout.
+pub fn measure(data: &UmlClassData, scale: f32) -> [f32; 2] {
+    let mut probe = crate::scene::Element::new("uml_class", 0.0, 0.0);
+    probe.uml_class = Some(data.clone());
+    probe.style.font = None;
+    let width = (crate::uml::class::needed_width(&probe) * scale.max(1.0)).max(60.0);
+    let height = crate::uml::class::natural_height(data, width).max(32.0);
+    [width, height]
 }
 
 /// A class name without backticks or its generic parameter.
@@ -443,6 +749,25 @@ mod tests {
         assert_eq!(g.nodes[0].rows.len(), 4);
         assert_eq!(g.nodes[1].rows, [["Box<T>"], ["-List<int> items"]]);
         assert_eq!(g.nodes[2].rows[0], ["A duck"]);
+        let shape = g.nodes[0].uml.as_ref().expect("native class data");
+        assert_eq!(shape.name, "Shape");
+        assert_eq!(shape.kind, ClassKind::Interface);
+        assert_eq!(
+            shape
+                .attributes
+                .iter()
+                .map(|m| m.text.as_str())
+                .collect::<Vec<_>>(),
+            ["+String name"]
+        );
+        assert_eq!(
+            shape
+                .operations
+                .iter()
+                .map(|m| m.text.as_str())
+                .collect::<Vec<_>>(),
+            ["+area() double", "+draw()"]
+        );
     }
 
     #[test]
@@ -468,10 +793,36 @@ mod tests {
         assert_eq!(e[5].end, Some(Arrowhead::Triangle));
         assert_eq!((e[6].start, e[6].end), (None, None));
         assert_eq!(e[7].end, Some(Arrowhead::Diamond));
+        assert_eq!(e[0].relation, Some(Relation::Generalization));
+        assert!(e[0].reversed, "Animal <|-- Duck points from Duck to Animal");
+        assert_eq!(e[1].relation, Some(Relation::Directed));
+        assert_eq!(e[2].relation, Some(Relation::Composition));
+        assert!(!e[2].reversed);
+        assert_eq!(e[3].relation, Some(Relation::Aggregation));
+        assert_eq!(e[4].relation, Some(Relation::Dependency));
+        assert_eq!(e[5].relation, Some(Relation::Realization));
+        assert_eq!(e[6].relation, Some(Relation::Association));
+        assert_eq!(e[7].relation, Some(Relation::Aggregation));
+        assert!(e[7].reversed, "Info --o Photo points from Photo to Info");
         assert!(
             g.nodes.iter().any(|n| n.label == "Info"),
             "a name ending in o keeps it"
         );
+    }
+
+    #[test]
+    fn member_classifiers_become_static_and_abstract_flags() {
+        let g = read(
+            "classDiagram\nclass Order {\n +id: OrderId\n +next(): OrderId$\n -template(): void*\n}",
+        );
+        let data = g.nodes[0].uml.as_ref().expect("class data");
+        assert_eq!(data.attributes.len(), 1);
+        assert_eq!(data.operations.len(), 2);
+        assert!(data.operations[0].is_static);
+        assert!(!data.operations[0].is_abstract);
+        assert_eq!(data.operations[0].text, "+next(): OrderId");
+        assert!(data.operations[1].is_abstract);
+        assert_eq!(data.operations[1].text, "-template(): void");
     }
 
     #[test]
@@ -483,5 +834,12 @@ mod tests {
         assert_eq!(g.nodes[1].cluster, Some(0));
         assert_eq!(g.nodes[2].shape, Shape::Note);
         assert_eq!(g.edges.len(), 2);
+    }
+
+    #[test]
+    fn loose_parse_has_no_native_uml_metadata() {
+        let g = parse_loose(&open("classDiagram\nclass A\nclass B\nA <|-- B\n").unwrap());
+        assert!(g.nodes.iter().all(|n| n.uml.is_none()));
+        assert!(g.edges.iter().all(|e| e.relation.is_none()));
     }
 }

@@ -224,7 +224,9 @@ pub fn import(text: &str, hand: Hand) -> Result<Canvas, String> {
             }
         }
         Kind::Class => {
-            let graph = class::parse(&source);
+            // The loose shapes reading keeps plain tables; the diagram block and the native UML
+            // reading carry the class metadata.
+            let graph = class::parse_loose(&source);
             if graph.nodes.is_empty() {
                 Err(empty())
             } else {

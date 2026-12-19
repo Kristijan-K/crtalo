@@ -2,7 +2,7 @@
 use super::super::graph::{Cluster, Direction, Edge, Graph, MAX_DEPTH, Node, Shape};
 use super::super::text::{plain, unquote};
 use super::{Cursor, Quiet, Sheet, Source, statements};
-use crate::scene::{Arrowhead, Dash};
+use crate::scene::{Arrowhead, Dash, Relation};
 use std::collections::HashMap;
 
 struct Parser {
@@ -262,6 +262,7 @@ impl Parser {
             label: Some(label).filter(|l| !l.is_empty()),
             end: Some(Arrowhead::Arrow),
             span: 1,
+            relation: Some(Relation::Transition),
             ..Edge::default()
         });
         Some(())
@@ -443,6 +444,19 @@ impl Parser {
             (e.from, e.to) = (kept[e.from], kept[e.to]);
             e.from != usize::MAX && e.to != usize::MAX
         });
+        // State notation comes from the bundled UML shape pack: initial/final states, states,
+        // choices and fork/join bars.
+        for node in &mut self.g.nodes {
+            let id = match node.shape {
+                Shape::Start => Some("initial"),
+                Shape::End => Some("final"),
+                Shape::Round => Some("state"),
+                Shape::Diamond => Some("choice"),
+                Shape::Bar => Some("fork-join"),
+                _ => None,
+            };
+            node.stencil = id.map(|id| ("uml".to_owned(), id.to_owned()));
+        }
         if self.skipped > 0 {
             let s = if self.skipped == 1 { "" } else { "s" };
             self.g
