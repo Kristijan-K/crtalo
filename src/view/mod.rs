@@ -40,6 +40,7 @@ mod replay_bar;
 mod scene_preview;
 mod scenes;
 mod setup_wizard;
+mod shapes_panel;
 mod share;
 mod stamps;
 mod style_bar;
@@ -353,6 +354,7 @@ const CHROME_KEYS: &[&str] = &[
     "palette-set-popover",
     "stamps",
     "components-panel",
+    "shapes-panel",
     "share-popover",
     "style-board-bar",
     "template-board-bar",
@@ -622,6 +624,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .on_press(|s: &mut AppState| {
                     s.popover = None;
                     s.uml.submenu_open = false;
+                    s.shapes_panel.query.focused = false;
+                    s.shapes_panel.manager_open = false;
+                    s.shapes_panel.replace_mode = false;
                 }),
         );
     }
@@ -646,6 +651,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(s, w, &p)),
         Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p, w, h)),
         Some(Popover::Components) => root = root.child(components_panel::popover(s, &p, w, h)),
+        Some(Popover::Shapes) => root = root.child(shapes_panel::popover(s, &p, w, h)),
         Some(Popover::MoreTools) => {
             root = root.child(toolbar::more_flyout(s, &p, w, h));
         }
@@ -888,6 +894,7 @@ const MENU: &[(&str, Command)] = &[
     ("Components", Command::ComponentLibrary),
     ("Stop tracing", Command::StopTracing),
     ("Change look", Command::ChangeIconLook),
+    ("Change shape…", Command::ChangeShape),
     ("Release pinned segment", Command::UnpinSegment),
     ("Renumber pins", Command::RenumberPins),
     ("Edit pin note", Command::EditPinNote),

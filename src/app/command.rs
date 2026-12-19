@@ -393,6 +393,8 @@ pub enum Command {
     StopTracing,
     /// Switch the selected icon between the faithful Picture look and the hand-drawn Ink look.
     ChangeIconLook,
+    /// Open the Shapes panel in replace mode to swap the selected shape for another stencil.
+    ChangeShape,
     /// Edit the note of the selected pin, adding one beside it when it has none.
     EditPinNote,
     /// Make a chart linked to the selected table, beside it.
@@ -511,6 +513,7 @@ impl AppState {
             }
             Command::StopTracing => !busy && self.selected_picture_traced(),
             Command::ChangeIconLook => !busy && self.can_change_icon_look(),
+            Command::ChangeShape => !busy && self.can_change_shape(),
             Command::EditPinNote => {
                 !busy
                     && super::annotate::selected_pin(&self.store.document, &self.selected)
@@ -632,6 +635,7 @@ impl AppState {
             Command::RenumberPins => self.renumber_pins_selected(),
             Command::StopTracing => self.stop_tracing_selected(),
             Command::ChangeIconLook => self.change_icon_look_selected(),
+            Command::ChangeShape => self.open_change_shape_panel(),
             Command::EditPinNote => self.edit_pin_note(),
             Command::InsertLane { after } => self.insert_lane_beside(after),
             Command::MoveLane { later } => self.move_lane(later),
