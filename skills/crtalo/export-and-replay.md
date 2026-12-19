@@ -45,6 +45,9 @@ return crtalo.wait({id: '<drawing>', seconds: 60})
 - `show_tip`: shows the moving pen in a replay, and widens the crop to take it in.
 - `chrome`: **off by default.** `true` draws the app window frame, with its toolbar and panels around the drawing, instead of the canvas alone. It works for `png`, `mp4` and `gif`, at 1280×800, with the drawing fitted to the free part of the window (the answer's `frame` gives the zoom and view). It always shows the whole drawing: use `crop: 'drawing'` and no `scale` or size. The frame is drawn, not captured; an `mp4` replays the drawing inside it. Without `ui_script` it is not a recording of what someone did in the app.
 - `ui_script`: with `chrome`, a list of synthetic clicks, drags and key presses replayed on a copy of the app, so the video shows how an option is chosen. The pointer ripples where it presses and keys show as keycaps. This is scripted playback for a demo, not a recording of a person using the app. The video is as long as the script (up to 60 seconds) and `seconds` is ignored. See [UI scripts](#ui-scripts).
+- `narration`: `mp4` and `gif` only. `true` speaks each narrated scene; `false` leaves the video silent. Default: on when the drawing has scene narration and Settings > Voice has an engine configured, otherwise off (and a video of a narrated drawing is silent with a note in the export answer saying why). Asking for `narration: true` on a drawing with no narration fails with "no scene has narration to speak"; with no engine, or an unallowed remote speech host, the export is refused before rendering. Stills refuse `narration: true` and any `subtitles`.
+- `subtitles`: for narrated `mp4` and `gif`: a list containing any of `burned`, `track` and `files`. `burned` draws the active caption cue into the frames (the default when narration is on); `track` adds a `mov_text` subtitle stream to the MP4; `files` writes `.srt` and `.vtt` files beside the MP4. Pass `[]` to turn subtitles off. Track and files apply to MP4 only; a GIF has no sound and shows burned captions only, with a note in the answer.
+- `voice`: a voice id for this export, overriding the drawing's voice; understood by the engine configured in Settings > Voice. Empty is the same as omitting it.
 
 ## UI scripts
 
@@ -75,6 +78,8 @@ return crtalo.export({id: '<drawing>', format: 'mp4', chrome: true, ui_script: [
 - `status`: `queued`, `running`, `succeeded` or `failed`. On `failed`, read `error`.
 - `stage`: where the job is (`exporting`, then `complete`).
 - `png_path`, `mp4_path`, `gif_path`, `document_path`: absolute paths of the files that exist.
+- `narration`: on a narrated video, `{scenes, seconds, engine, leaves_machine}` — how many scenes were spoken, the total spoken seconds, the engine (`command` or `http`) and the remote host narration text went to (`null` for a local program or loopback server). `srt_path` and `vtt_path` give the subtitle files when `files` was requested for an MP4.
+- `progress`: `"speaking 2/5"` while scene narration is being synthesized; absent otherwise (script background jobs use a progress object instead).
 
 Rendering takes time and can be longer than one wait. A 12-second replay of the 63-stroke fox took about 5 seconds on a release build on a 16-core machine, where long replays are drawn in parallel segments, and about 50 seconds on a debug build. A long replay or a slow machine can still need a second wait. Call `crtalo.wait` again while `status` is `running`, and shorten `seconds` if the render is too slow for you.
 
@@ -83,7 +88,7 @@ Rendering takes time and can be longer than one wait. A 12-second replay of the 
 A drawing made from a chat with `folder` (the chat's working directory) is saved in that project:
 
 - `<folder>/.crtalo/drawings/<name>.rune-canvas.json`: the editable drawing, with its images inside it. The person can open it in the app. There is no `<name>.assets/` folder; a legacy version 2 drawing keeps its `<name>.assets/` folder until its next save writes the images into the file.
-- `<folder>/.crtalo/drawings/export/<name>-<label>-<nnn>.<ext>`: every export, such as `fox-drawing-001.png` or `fox-intro-001.mp4`.
+- `<folder>/.crtalo/drawings/export/<name>-<label>-<nnn>.<ext>`: every export, such as `fox-drawing-001.png` or `fox-intro-001.mp4`. A narrated MP4 with `subtitles: ['files']` also writes `<name>-<label>-<nnn>.srt` and `.vtt` beside it with the same stem.
 
 `<name>` comes from the title: lowercase letters and digits, with any other run of characters as one `-`. A name already in use gets `-2`, `-3` and so on. `<label>` is the export's crop, with its scope when the scope is not `everything`. `<nnn>` counts up from `001`, so an export is never overwritten. Renaming the drawing later does not rename its files.
 
@@ -127,6 +132,35 @@ A slideshow shows the finished drawing and moves between scenes without drawing 
 
 A GIF works the same way with `format: 'gif'`. Slides need scenes or frames and an mp4 or gif that follows them; for one still picture of the whole drawing, use `png`.
 
+## Narrated video
+
+A narrated video speaks a scene's narration text over the picture. Narration is separate from speaker notes (notes are never exported); write narration as spoken language (see `presentations.md`, "Narrated video").
+
+1. Set the text per scene: `canvas.scenes({set: [{id: 's1', narration: 'First we open the valve. Then water flows to the tank.'}]})` (aliases `voiceover`, `voice_over`; `""` clears). Drawing settings are `canvas.scenes({slides: {narration: {voice, rate, lead_in, tail}}})` — voice id or the engine default, rate 0.5 to 2.0 (1.0), lead-in 0 to 5 s (0.4) and tail 0 to 5 s (0.6).
+2. Check what the machine can speak with `crtalo.voices()`: `{engine, voices, leaves_machine}` (`engine` is `none`, `command` or `http`; `leaves_machine` is the remote host or `null`). The person configures the engine in Settings > Voice on their computer; Crtalo starts with no engine, so exports are silent until one is set. A non-loopback speech server is refused until the person allows its host. Put a voice id from `voices` in the narration settings or the export's `voice`; a local program usually has no voice list, so use the id the person names or omit it for the engine default.
+3. Check timing with `crtalo.narration_plan({id})`: per narrated scene `{id, order, label, chars, seconds, cached, start}` and totals `count`, `chars`, `seconds`, `cached`, `duration` (natural Draw plan length) and `starts`. `seconds` is the cached clip length when the clip is cached and an estimate at 15 characters per second otherwise. It speaks nothing and sends nothing.
+4. Export with `crtalo.export`, then `crtalo.wait`:
+
+```js
+// Service-level run: speak the narrated scenes and burn subtitles, add a track, write .srt/.vtt.
+return crtalo.export({
+  id: '<drawing>',
+  format: 'mp4',
+  camera: 'scenes',
+  style: 'slides',
+  narration: true,
+  subtitles: ['burned', 'track', 'files'],
+})
+// Later: poll with crtalo.wait({id: '<drawing>', seconds: 60}); the answer carries narration,
+// srt_path and vtt_path. Progress reads "speaking 2/5" while clips are synthesized.
+```
+
+Narration is on by default when the drawing has narration and a voice engine is configured, off otherwise with a note; `narration: false` keeps a video silent. `subtitles` is any of `burned` (the default when narration is on), `track` (a `mov_text` subtitle stream in the MP4) and `files` (`.srt` and `.vtt` beside the MP4 with the same stem); `[]` turns subtitles off. `voice` overrides the drawing's voice for this export. Use `camera: 'scenes'` (or the default `auto` on a drawing with scenes) so the camera follows the scenes: speech is placed at each scene's arrival plus the lead-in, and the app's Export dialog refuses narration unless the camera is Scenes.
+
+Timing fits the speech: in Draw, a narrated scene's hold is extended so move, drawing and hold last at least the lead-in + clip + tail (up to 300 s); in Slides the slide lasts at least that span, and narrated slides keep their time when a total length is requested while the others are scaled. A requested `seconds` is a minimum that grows if the speech needs longer; speech is never cut. When a drawing already takes longer than the speech, the voice waits in silence or finishes early and the scene keeps its own time.
+
+Clips are normalized to 48 kHz mono WAV through `ffmpeg` and cached under `<data>/voice-cache` (keyed by engine, voice, rate and text; least-recently-used clips pruned to 1 GiB, clips older than 60 days removed), so re-exporting or editing other scenes does not speak again. The MP4 gets an AAC audio track (160 kbit/s) with clips placed sample-accurately; burned captions draw the active cue as a centred lower-third dark box and keep scene label captions clear at the top-left. A GIF has no sound: it skips track and files and shows burned captions only, and the answer notes it. The finished job adds `narration: {scenes, seconds, engine, leaves_machine}` and, with files, `srt_path` and `vtt_path`; while speaking, `progress` is `"speaking 2/5"`.
+
 ## Presentation mode
 
 The same scenes power Crtalo's full-screen Presentation mode in the desktop app (start with `F5`, View → Present, or Present in the Scenes panel).
@@ -138,7 +172,7 @@ The same scenes power Crtalo's full-screen Presentation mode in the desktop app 
 - Controls: `Right`, `Down`, `PageDown`, `Enter`, `Space` or a click to advance; `Left`, `Up`, `PageUp` or `Backspace` to go back; `Home`, `End` or `1`–`9` to jump; `r` to replay the current slide's strokes in place; `q` to toggle the laser pointer; `Esc` to exit (restoring the editor viewport exactly).
 - To build a presentation from a program, lay out each slide on the canvas, frame them in order with `canvas.scenes`, verify each scene with `canvas.look` (`crop` set to the scene id), and use `crtalo.open_in_editor({id})` if the person wants to present it right away.
 - Configure a drawing with `canvas.scenes({slides: {intro: true, intro_duration: 3, intro_speed: 2, intro_pencil: true}})`. Intro playback uses only elements assigned to the active scene; its effective duration is `intro_duration / intro_speed`, clamped to 0.35–12 seconds. The base duration defaults to 3 seconds, speed to 1×, and pencil visibility to true; intro itself defaults off. Auto-advance starts the full normal slide hold after the intro finishes; empty slides do not wait. Manual `r` replay also picks up the saved intro speed and pencil visibility. The presenter-bar setting is `slides.controls` (`full`, `pages` or `none`); `H` cycles it during a presentation.
-- All of these settings — plus the default slide time, auto-advance, loop, the starting presenter bar, the previewed slide's transition and the slides list with real slide miniatures — live in the app's **Presentation settings** panel (**File → Presentation settings…**, or **Settings** in the Scenes panel). It also holds the per-slide **Speaker notes** editor and the saved **Show notes on this screen while presenting** default (`slides.show_notes`, off by default): notes set with the `canvas.scenes` function's `notes` are private, never enter the slide picture, the panel miniatures, or any export or recording, and during a live presentation are shown only when turned on — that saved default, or **N** or the HUD's **Notes** button for that presentation only (unsaved). Shown on the presenting screen, they are visible to everyone who can see that screen, audience included. See `presentations.md`.
+- All of these settings — plus the default slide time, auto-advance, loop, the starting presenter bar, the previewed slide's transition and the slides list with real slide miniatures — live in the app's **Presentation settings** panel (**File → Presentation settings…**, or **Settings** in the Scenes panel). It also holds the per-slide **Speaker notes** editor, the **Narration** section (voice, rate, preview and the previewed slide's narration text, which is exported and spoken in narrated videos), and the saved **Show notes on this screen while presenting** default (`slides.show_notes`, off by default): notes set with the `canvas.scenes` function's `notes` are private, never enter the slide picture, the panel miniatures, or any export or recording, and during a live presentation are shown only when turned on — that saved default, or **N** or the HUD's **Notes** button for that presentation only (unsaved). Shown on the presenting screen, they are visible to everyone who can see that screen, audience included. See `presentations.md`.
 
 ## Slide deck PDF
 
@@ -154,3 +188,4 @@ Rules: PDF only; the drawing needs scenes or frames; the scope must stay `everyt
 
 - `canvas.look` at the drawing, or open the exported picture with your client's image viewer, before you say it is finished.
 - Check the size and crop against the request: a page export shows the whole canvas, including empty space; a drawing export shows only the ink.
+- For a narrated video, check `crtalo.narration_plan` first, then report the `narration` summary and the `srt_path`/`vtt_path` when files were written; do not claim audio is present in a GIF.

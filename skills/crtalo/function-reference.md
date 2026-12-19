@@ -41,7 +41,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `chart_edit` `ops` | 1 to 100 steps |
 | `components` `parameters` | 1 to 64 parameter definitions on `create` |
 | `components` `library` | at most 16 MiB of JSON on `import_library` |
-| `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10; `show_for` 0.5 to 120 s |
+| `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10; `show_for` 0.5 to 120 s; `notes` and `narration` up to 4000 characters |
 | `place` `box` | 4 to 20,000 |
 | Redactions on one picture | 1,000 |
 | `edit_content` edits | 1 to 200 per call |
@@ -78,6 +78,10 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `No stamp called x. The saved stamps are: …` | The name given to `place` `stamp` is not a saved stamp | Use a name from `stamps` |
 | `A Mermaid Gantt chart cannot become shapes` | A Mermaid kind other than flowchart, sequence, state, class, ER, pie or xychart | Draw it with shapes, or send it as `code` |
 | `Choose either seconds or speed, not both` | `export` received both `seconds` and `speed` | Pass either `seconds` or `speed` |
+| `Voice is off. Choose a local program or speech server` | `export` with narration on has no engine in Settings > Voice | Set up an engine in Settings > Voice, or pass `narration: false` |
+| `Narration text would be sent to HOST, which is not allowed` | Speech server on a non-loopback host has not been allowed | Allow that host in Settings > Voice, or use a loopback server |
+| `no scene has narration to speak` | `export` passed `narration: true` but no scene has narration text | Add narration with `canvas.scenes` `set[].narration`, or omit `narration` |
+| `narration applies to mp4 and gif videos, not stills` | `export` passed `narration: true` or `subtitles` with a still format | Use `mp4` or `gif`, or remove the narration options |
 | `Scene hold needs an MP4 or GIF replay that follows scenes` | `scene_hold` passed without scenes or on a still format | Add scenes and export `mp4`/`gif` with `camera: "scenes"` (or `auto`) |
 | `No CREATE TABLE definitions found` | The `sql` source has no CREATE TABLE statement | Send the CREATE TABLE statements |
 
@@ -766,9 +770,9 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
 | `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |
-| `narration` | `mp4` and `gif`: speak scene narration. Default on when the drawing has scene narration and Settings > Voice has an engine; `false` leaves it silent. |
-| `subtitles` | `mp4` and `gif` narration: any of `burned` (caption burned into frames; default when narration is on), `track` (mov_text subtitle stream) and `files` (`.srt` and `.vtt` beside the video). |
-| `voice` | A voice id for this export, overriding the drawing's voice; understood by the configured engine. |
+| `narration` | `mp4` and `gif`: speak scene narration. Default on when the drawing has scene narration and Settings > Voice has an engine, otherwise off; `false` leaves the video silent. `true` with no narrated scene is an error; with no engine or an unallowed remote speech host the export is refused before rendering. Only applies when the camera follows scenes. |
+| `subtitles` | `mp4` and `gif` narration: a list containing any of `burned` (caption cue burned into frames; the default when narration is on), `track` (`mov_text` subtitle stream in the MP4) and `files` (`.srt` and `.vtt` beside an MP4). Pass `[]` for none. Track and files apply to MP4 only; a GIF has no sound and can burn captions only. Refused on stills. |
+| `voice` | A voice id for this export, overriding the drawing's voice; understood by the configured engine in Settings > Voice. Empty is treated as absent. |
 
 Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). For a project drawing it also gives `relative_path`, such as `.crtalo/drawings/export/fox-drawing-001.png`, counted from `folder`. Answer for `mp4` and `gif`: `status` `running`, `stage` `exporting` and `flow`. In videos, flowing connectors animate during their scene's cue in scene replays/slideshows (or after each connector is drawn in a document replay) and keep moving through the finished hold; `flow: false` keeps them still, and still formats never draw particles. A narrated video's job answer adds `narration` (`scenes`, `seconds`, `engine`, `leaves_machine`) and, with `files`, `srt_path` and `vtt_path`; while speaking, `progress` reads `"speaking 2/5"`.
 
@@ -776,13 +780,13 @@ Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file
 
 Service-level run: `crtalo.voices()` (no arguments; read-only).
 
-Answers the configured narration voice engine: `engine` (`none`, `command` or `http`), `voices` (the engine's voice ids, possibly empty) and `leaves_machine` (the remote host narration text would be sent to, or `null` for local programs and loopback servers). An unallowed remote host refuses before any voice-list request; allow it in Settings > Voice first.
+Answers the configured narration voice engine: `engine` (`none`, `command` or `http`), `voices` (the engine's voice ids, possibly empty; the command engine has none) and `leaves_machine` (the remote host narration text would be sent to, or `null` for local programs and loopback servers). With engine `none` it answers `{engine: "none", voices: [], leaves_machine: null}`. A missing program, unset key or unallowed remote host is an error that says what to fix; an unallowed remote host refuses before any voice-list request, so allow it in Settings > Voice first. Voices come from the engine's optional voice-list program for a local program, or `GET {base_url}/audio/voices` for a speech server.
 
 ### `crtalo.narration_plan`
 
 Service-level run: `crtalo.narration_plan({id})` (read-only); `id` is the drawing.
 
-Checks narration timing without rendering. Answers per narrated scene `{id, order, label, chars, seconds, cached, start}` in scene order, plus `count`, `chars`, `seconds` (total spoken seconds), `cached`, `duration` (natural Draw plan length), `starts` (scene id to start seconds), `engine` and `leaves_machine`. `seconds` is the cached clip length when the clip is cached and an estimate at 15 characters per second otherwise.
+Checks narration timing without rendering. Answers per narrated scene `{id, order, label, chars, seconds, cached, start}` in scene order, plus `count`, `chars`, `seconds` (total spoken seconds), `cached`, `duration` (natural Draw plan length), `starts` (scene id to start seconds), `engine` and `leaves_machine`. `seconds` is the cached clip length when the clip is cached and an estimate at 15 characters per second otherwise; `cached` is true only when every narrated scene's clip is cached, so an empty drawing reads false. `start`/`starts` are from the natural Draw plan at speed 1 with the overview rest, where each clip starts when the camera has arrived plus the drawing's `lead_in`. If the voice settings are invalid, the answer also carries `engine_error`; nothing is spoken or sent.
 
 ### `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`
 
