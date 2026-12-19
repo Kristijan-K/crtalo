@@ -21,10 +21,42 @@ use std::path::{Path, PathBuf};
 
 /// The bundled packs compiled into the binary, as `(id, JSON text)`. Add a pack here when
 /// its `assets/packs/<id>.crtalo-pack.json` file is added. Parsed on first use, not at startup.
-pub const BUNDLED: &[(&str, &str)] = &[(
-    "test",
-    include_str!("../../assets/packs/test.crtalo-pack.json"),
-)];
+pub const BUNDLED: &[(&str, &str)] = &[
+    (
+        "test",
+        include_str!("../../assets/packs/test.crtalo-pack.json"),
+    ),
+    (
+        "uml",
+        include_str!("../../assets/packs/uml.crtalo-pack.json"),
+    ),
+];
+
+/// The default UML relationship declared by a bundled shape, used when a connector is started
+/// on a placed shape (`docs/next/uml.md` §5). Built once from the bundled packs on first use.
+pub fn default_relation(pack: &str, id: &str) -> Option<crate::scene::Relation> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static RELATIONS: OnceLock<HashMap<(String, String), crate::scene::Relation>> = OnceLock::new();
+    let map = RELATIONS.get_or_init(|| {
+        let mut map = HashMap::new();
+        for (_, text) in BUNDLED {
+            let Ok(pack) = format::parse(text.as_bytes()) else {
+                continue;
+            };
+            for shape in pack.shapes {
+                let Some(raw) = shape.default_relation.as_deref() else {
+                    continue;
+                };
+                if let Some(relation) = crate::scene::Relation::parse(&raw.trim().to_lowercase()) {
+                    map.insert((pack.id.clone(), shape.id.clone()), relation);
+                }
+            }
+        }
+        map
+    });
+    map.get(&(pack.to_owned(), id.to_owned())).copied()
+}
 
 /// Metadata kept alongside a loaded pack's shapes.
 #[derive(Clone, Debug, PartialEq)]
