@@ -670,7 +670,7 @@ pub(crate) fn flow_element(
     if !geometry::is_connector(e) {
         return None;
     }
-    let seconds = crate::flow::flow_time(flow, &frame.clock, frame.seconds)?;
+    let seconds = crate::flow::flow_time_for(&e.id, flow, &frame.clock, frame.seconds)?;
     let path = connector_flow_path(index, e);
     if path.length <= 0.0 || !path.length.is_finite() {
         return None;

@@ -261,6 +261,7 @@ pub fn export(
             request.motion,
             out,
             directory,
+            request.flow,
         ),
         ExportFormat::Gif => gif(
             shot,
@@ -270,6 +271,7 @@ pub fn export(
             request.motion,
             out,
             directory,
+            request.flow,
         ),
     }
 }
@@ -294,6 +296,7 @@ fn export_window(
             request.speed,
             request.show_tip,
             request.motion,
+            request.flow,
             &request.script,
             out,
             directory,
@@ -308,6 +311,7 @@ fn export_window(
                 request.speed,
                 request.show_tip,
                 request.motion,
+                request.flow,
                 &request.script,
                 &video,
                 directory,
@@ -343,6 +347,7 @@ pub fn picture(shot: &Shot, directory: &Path) -> Result<Vec<u8>, String> {
 /// An H.264 replay. With `speed`, the drawing is paced by that multiplier and `seconds` is the
 /// exact length the caller computed for it; otherwise `seconds` is a total length and its last
 /// half second holds the finished drawing.
+#[allow(clippy::too_many_arguments)]
 pub fn video(
     shot: &Shot,
     seconds: f64,
@@ -351,6 +356,7 @@ pub fn video(
     motion: Motion,
     out: &Path,
     directory: &Path,
+    flow: bool,
 ) -> Result<(), String> {
     let _slot = Slot::take(VIDEO_TIMEOUT)?;
     let scene = Scene::write(shot, directory)?;
@@ -383,6 +389,9 @@ pub fn video(
     if show_tip {
         command.arg("--replay-tip");
     }
+    if !flow {
+        command.args(["--replay-flow", "off"]);
+    }
     // Long replays are drawn as segments by several processes; the join writes `part`.
     let jobs = super::segments::default_jobs();
     if jobs > 1 {
@@ -395,6 +404,7 @@ pub fn video(
 }
 
 /// A replay as GIF, made from the video.
+#[allow(clippy::too_many_arguments)]
 pub fn gif(
     shot: &Shot,
     seconds: f64,
@@ -403,6 +413,7 @@ pub fn gif(
     motion: Motion,
     out: &Path,
     directory: &Path,
+    flow: bool,
 ) -> Result<(), String> {
     let name = Uuid::new_v4().simple().to_string();
     let video_path = directory.join(format!("render-{name}.mp4"));
@@ -415,6 +426,7 @@ pub fn gif(
         motion,
         &video_path,
         directory,
+        flow,
     )
     .and_then(|()| mp4_to_gif(&video_path, &part, out));
     let _ = fs::remove_file(&video_path);
