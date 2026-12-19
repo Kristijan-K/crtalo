@@ -665,11 +665,7 @@ fn endpoint_options(
     } else {
         drawn[drawn.len() - 2]
     };
-    let out_vec = if start {
-        [neighbor[0] - drawn_at[0], neighbor[1] - drawn_at[1]]
-    } else {
-        [neighbor[0] - drawn_at[0], neighbor[1] - drawn_at[1]]
-    };
+    let out_vec = [neighbor[0] - drawn_at[0], neighbor[1] - drawn_at[1]];
     let out_dir = axis_from_vec64([out_vec[0] as f64, out_vec[1] as f64]);
     vec![PortOption {
         point: p64(drawn_at),
@@ -1244,14 +1240,11 @@ fn segment_penalty_one(a: P, b: P, seg: &Seg, cfg: &Config) -> f64 {
         {
             cost += cfg.cross_pen;
         }
-    } else if !ex_h && !ex_v && cfg.avoid_crossings {
-        if proper_intersection(a, b, c, d) {
-            cost += cfg.cross_pen;
-        }
-    } else if (cand_h || cand_v) && cfg.avoid_crossings {
-        if proper_intersection(a, b, c, d) {
-            cost += cfg.cross_pen;
-        }
+    } else if ((!ex_h && !ex_v) || cand_h || cand_v)
+        && cfg.avoid_crossings
+        && proper_intersection(a, b, c, d)
+    {
+        cost += cfg.cross_pen;
     }
     cost
 }
@@ -1980,20 +1973,8 @@ fn search_once(
         end_max_iy = end_max_iy.max(conn.iy);
     }
     let heuristic = |ix: usize, iy: usize| -> f64 {
-        let dx = if ix < end_min_ix {
-            end_min_ix - ix
-        } else if ix > end_max_ix {
-            ix - end_max_ix
-        } else {
-            0
-        };
-        let dy = if iy < end_min_iy {
-            end_min_iy - iy
-        } else if iy > end_max_iy {
-            iy - end_max_iy
-        } else {
-            0
-        };
+        let dx = end_min_ix.saturating_sub(ix) + ix.saturating_sub(end_max_ix);
+        let dy = end_min_iy.saturating_sub(iy) + iy.saturating_sub(end_max_iy);
         (dx + dy) as f64 * grid.step
     };
     let state_idx =
