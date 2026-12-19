@@ -41,6 +41,14 @@ fn list(items: Value) -> Value {
     json!({"type":"array","items":items})
 }
 
+/// An arrow's animated flow: true for the defaults, false to remove it, or an object of settings.
+fn flow() -> Value {
+    json!({
+        "description":"true|false|{look,speed,spacing,direction,color,size,scenes,delay}",
+        "type":["boolean","object"],
+    })
+}
+
 /// Look fields shared by strokes and whole calls.
 fn look() -> serde_json::Map<String, Value> {
     let Value::Object(map) = json!({
@@ -200,7 +208,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts without resending the rest. ids: element ids or group names. recolor sets stamp palette colours by name. In style, font, font_size, align and text_color set text, corner_radius rounds corners, route, head and tail change a connector without detaching it, and smart_grid:true implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment and line_jump set smart-grid routing. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size; boolean combines closed shapes (op union|intersect|subtract|xor, ids in order, first is the subject) and answers boolean [{op,results,removed,area}]. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
+        description: r##"Change parts in place. ids: element ids or group names. recolor sets stamp palette colours by name. In style, font, font_size, align and text_color set text, corner_radius rounds corners, route, head and tail change a connector without detaching it, and smart_grid:true implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment and line_jump set smart-grid routing. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size; boolean combines closed shapes (op union|intersect|subtract|xor, ids in order, first is the subject) and answers boolean [{op,results,removed,area}]. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
         schema: object(
             &[],
             json!({
@@ -227,6 +235,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
                     "line_jump":choice(super::shapes::LINE_JUMP_NAMES),
                     "dash":choice(Dash::NAMES),
                     "fill_angle":{"type":"number","description":"Hatch direction in degrees"},
+                    "flow":flow(),
                     "head":choice(Arrowhead::NAMES),
                     "tail":choice(Arrowhead::NAMES)
                 }), &[]), &["ids"]),
@@ -419,7 +428,7 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
         title: "Draw shapes and arrows",
         read_only: false,
         destructive: false,
-        description: r##"Editable shapes and bound arrows. at is top left, box is [width,height]. Use lane with orientation horizontal/vertical; parent a shape to its lane. Use database for a cylinder, erd_table with label and fields [{id,name,type,key}], and {id,field} arrow ends. ERD head/tail cardinalities: 0..1, 1, 0..*, 1..* (one/many remain legacy marks). Smart-grid arrows: smart_grid implies elbow; grid_step 0=document grid; line_spacing, clearance, avoid_crossings, pinned_segment, line_jump and corner_radius style elbows. Rearrange fields with diagram. Example: {"shapes":[{"id":"db","kind":"database","at":[100,100],"label":"Database"},{"id":"users","kind":"erd_table","at":[400,100],"label":"Users","fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"db","to":{"id":"users","field":"pk"},"head":"1..*","tail":"1"}]}"##,
+        description: r##"Editable shapes and bound arrows. at is top left, box is [width,height]. Use lane with orientation horizontal/vertical; parent a shape to its lane. Use database for a cylinder, erd_table with label and fields [{id,name,type,key}], and {id,field} arrow ends. ERD head/tail cardinalities: 0..1, 1, 0..*, 1..* (one/many remain legacy marks). Smart-grid arrows: smart_grid implies elbow; grid_step 0=document grid; line_spacing, clearance, avoid_crossings, pinned_segment, line_jump and corner_radius style elbows. Arrow flow animates particles. Rearrange fields with diagram. Example: {"shapes":[{"id":"db","kind":"database","at":[100,100],"label":"Database"},{"id":"users","kind":"erd_table","at":[400,100],"label":"Users","fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"db","to":{"id":"users","field":"pk"},"head":"1..*","tail":"1"}]}"##,
         schema: object(
             &[],
             json!({
@@ -465,6 +474,7 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
                     "color": {"type":"string"},
                     "dash": choice(crate::scene::Dash::NAMES),
                     "via": points(),
+                    "flow": flow(),
                 }))),
             }),
         ),
@@ -801,14 +811,14 @@ pub(crate) fn get_state_tool(_profile: Profile) -> Tool {
         title: "Read the canvas",
         read_only: true,
         destructive: false,
-        description: r##"Read the frozen canvas: what you may change, what the person sees, selection, pointer, groups, slide preferences and elements. Summary by default; ids, region, detail full or a query give one page of elements (page.next_offset walks the rest; a page is at most limit elements and 120000 serialized bytes, and one oversized element comes whole on its own page), with world lines when ids are given or a full query asks. A query filters by kind/type, group, scene (id, number or none), parent, style (stroke, fill, ...), text, label_prefix, hidden/locked/visible, region/bounds, inside, bound, bound_to and related_to, with projection ids, brief or full. Example: {} or {"ids":["head"]} or {"query":{"kind":"rect","label_prefix":"Pending"},"offset":250,"limit":250} or {"query":{"kind":"rect","projection":"ids"},"limit":1000}"##,
+        description: r##"Read the frozen canvas: elements, selection, pointer, groups, slide preferences and revision. Summary by default; ids, region, detail full or a query give one page of elements (at most limit and 120000 bytes; oversized elements come whole; next_offset pages), with world lines for ids or a full query. A query filters by kind/type, group, scene (id, number or none), parent, style (stroke, fill, ...), text, label_prefix, hidden/locked/visible, region/bounds, inside, bound, bound_to, related_to and has_flow, with projection ids, brief or full. Example: {} or {"ids":["head"]} or {"query":{"kind":"rect","label_prefix":"Pending"},"offset":250,"limit":250} or {"query":{"kind":"rect","projection":"ids"},"limit":1000}"##,
         schema: object(
             &[],
             json!({
                 "detail": choice(&["summary", "full"]),
                 "ids": ids(),
                 "region": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},
-                "query": {"type":"object","description":"Filters, all optional and combined with AND: kind/type (string or list), group, scene (id, 1-based number, or none), parent, style {stroke,fill,text_color,stroke_width,corner_radius,opacity,font_size,fill_style,dash,route,font,align}, text (label and card text, case-insensitive), label_prefix, hidden, locked, visible, region/bounds [x,y,w,h], inside, bound, bound_to, related_to; plus offset, limit, projection (ids, brief, full). Null group/parent/scene means none."},
+                "query": {"type":"object","description":"Filters (AND): kind/type, group, scene (id/number/none), parent, style, text, label_prefix, hidden/locked/visible, region/bounds, inside, bound, bound_to, related_to, has_flow; offset, limit, projection (ids/brief/full); null group/parent/scene = none."},
                 "offset": {"type":"integer","minimum":0,"description":"Page offset into the matched elements, in document order"},
                 "limit": {"type":"integer","minimum":1,"maximum":1000,"description":"Most elements in this page; the page may stop sooner at the byte budget, with next_offset set"},
                 "projection": choice(&["ids", "brief", "full"]),
@@ -926,7 +936,7 @@ pub(crate) fn export_tool(_profile: Profile) -> Tool {
         title: "Export a drawing",
         read_only: false,
         destructive: false,
-        description: r##"Export png, svg, pdf, mp4 or gif. scope picks the content: everything (default), scenes, outside, or a scene id. Content crops include ink; "page" uses the page. mp4/gif replay the drawing (not screen capture); call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
+        description: r##"Export png, svg, pdf, mp4 or gif. scope picks the content: everything (default), scenes, outside, or a scene id. mp4/gif replay the drawing (not screen capture) with connector flow (flow: false turns it off); call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
         schema: object(
             &["id", "format"],
             json!({
@@ -947,6 +957,7 @@ pub(crate) fn export_tool(_profile: Profile) -> Tool {
                 "captions": {"type":"boolean","description":"With scenes: name each scene on screen. Off by default"},
                 "rest": {"type":"string","enum":["overview","first","skip"],"description":"With scenes: elements in no scene go to the closing overview (default), first, or skip"},
                 "pages": {"type":"string","enum":["one","scenes"],"description":"pdf: one page, or a page per scene"},
+                "flow": {"type":"boolean","description":"mp4/gif: animate connector flow (default true)"},
                 "show_tip": {"type":"boolean","description":"Widen the video crop for the pen"},
                 "chrome": {"type":"boolean","description":"Off by default: draw the app window frame around the replay (png, mp4, gif). Drawn, not a screen recording"},
                 "ui_script": {"type":"array","maxItems":300,"description":"With chrome: synthetic clicks, drags and keys played on a copy, not recorded. See the skill","items":{"type":"object"}},
@@ -1707,6 +1718,7 @@ mod tests {
             "line_jump",
             "dash",
             "fill_angle",
+            "flow",
         ] {
             assert!(properties.get(field).is_some(), "style has no {field}");
         }
@@ -1724,6 +1736,7 @@ mod tests {
             .unwrap();
         let properties = &shapes["inputSchema"]["properties"]["arrows"]["items"]["properties"];
         for field in [
+            "flow",
             "corner_radius",
             "smart_grid",
             "grid_step",

@@ -734,3 +734,170 @@ fn a_script_finish_applies_the_saved_checklist_gate_on_both_engines() {
     });
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn connector_flow_runs_through_shapes_revise_and_query_on_both_engines() {
+    let root = scratch("flow-api");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(
+            &s,
+            "return crtalo.open({title: 'Flow API', mode: 'diagram'})",
+        );
+        let id = opened["id"].as_str().expect("an id").to_owned();
+        let revision = opened["revision"].clone();
+        let code = r#"
+            canvas.shapes({
+              shapes: [
+                { id: 'a', kind: 'rect', at: [40, 40], box: [120, 60], label: 'A' },
+                { id: 'b', kind: 'rect', at: [240, 40], box: [120, 60], label: 'B' },
+                { id: 'c', kind: 'rect', at: [440, 40], box: [120, 60], label: 'C' }
+              ],
+              arrows: [
+                { id: 'f1', from: 'a', to: 'b', flow: true },
+                { id: 'f2', from: 'b', to: 'c', flow: { look: 'comet', speed: 120, spacing: 40, direction: 'both', color: '$accent', size: 3, scenes: ['s2'], delay: 0.5 } },
+                { id: 'plain', from: 'a', to: 'c', flow: false }
+              ]
+            });
+            canvas.scenes({ set: [{ id: 's2', at: [0, 0], box: [700, 300], label: 'Part 2' }] });
+            return canvas.query({ kind: 'arrow', projection: 'brief' });
+        "#;
+        let (answer, error) = script(
+            &s,
+            json!({"id": id, "revision": revision, "code": code, "on_error": "rollback"}),
+        );
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        let arrows = answer["value"].as_array().expect("arrow list");
+        let find = |id: &str| {
+            arrows
+                .iter()
+                .find(|e| e["id"].as_str() == Some(id))
+                .unwrap_or_else(|| panic!("{engine}: no {id} in {answer}"))
+        };
+        let f1 = &find("f1")["flow"];
+        assert_eq!(
+            (
+                f1["look"].as_str().unwrap_or("dots"),
+                f1["speed"].as_f64().unwrap(),
+                f1["spacing"].as_f64().unwrap(),
+                f1["direction"].as_str().unwrap_or("forward"),
+                f1.get("delay"),
+            ),
+            ("dots", 90.0, 36.0, "forward", None),
+            "{engine}: {answer}"
+        );
+        assert!(
+            (f1["size"].as_f64().unwrap() - 2.2).abs() < 1e-4,
+            "{engine}: {answer}"
+        );
+        let f2 = &find("f2")["flow"];
+        assert_eq!(f2["look"], "comet", "{engine}: {f2}");
+        assert_eq!(f2["speed"], 120.0, "{engine}: {f2}");
+        assert_eq!(f2["spacing"], 40.0, "{engine}: {f2}");
+        assert_eq!(f2["direction"], "both", "{engine}: {f2}");
+        assert_eq!(f2["color"], "$accent", "{engine}: {f2}");
+        assert_eq!(f2["size"], 3.0, "{engine}: {f2}");
+        assert_eq!(f2["scenes"], json!(["s2"]), "{engine}: {f2}");
+        assert_eq!(f2["delay"], 0.5, "{engine}: {f2}");
+        assert!(find("plain").get("flow").is_none(), "{engine}: {answer}");
+        let edited = answer["revision"].clone();
+
+        // Revise sets, changes and clears flow; query has_flow filters and brief reports it.
+        let revise = r#"
+            const before = canvas.query({ has_flow: true, projection: 'ids' });
+            const without = canvas.query({ kind: 'arrow', has_flow: false, projection: 'ids' });
+            canvas.revise({ style: [{ ids: ['f1'], flow: { look: 'dashes', direction: 'reverse', speed: 40, spacing: 20, size: 2, color: '#ff0000', delay: 1 } }] });
+            const after = canvas.query({ has_flow: true, projection: 'ids' });
+            const f1 = canvas.query({ kind: 'arrow', has_flow: true, projection: 'brief' })[0];
+            canvas.revise({ style: [{ ids: ['f1'], flow: false }] });
+            const cleared = canvas.query({ has_flow: true, projection: 'ids' });
+            const full = canvas.get_state({ detail: 'full', ids: ['f2'] });
+            const page = canvas.get_state({ query: { has_flow: true }, projection: 'brief' });
+            return { before, without, after, f1, cleared, full, page };
+        "#;
+        let (answer, error) = script(
+            &s,
+            json!({"id": id, "revision": edited, "code": revise, "on_error": "rollback"}),
+        );
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        let v = &answer["value"];
+        assert_eq!(v["before"], json!(["f1", "f2"]), "{engine}: {answer}");
+        assert_eq!(v["without"], json!(["plain"]), "{engine}: {answer}");
+        assert_eq!(v["after"], json!(["f1", "f2"]), "{engine}: {answer}");
+        assert_eq!(v["cleared"], json!(["f2"]), "{engine}: {answer}");
+        assert_eq!(v["f1"]["flow"]["look"], "dashes", "{engine}: {answer}");
+        assert_eq!(
+            v["f1"]["flow"]["direction"], "reverse",
+            "{engine}: {answer}"
+        );
+        assert_eq!(v["f1"]["flow"]["speed"], 40.0, "{engine}: {answer}");
+        assert_eq!(v["f1"]["flow"]["color"], "#ff0000", "{engine}: {answer}");
+        let full = v["full"]["full_elements"][0]["style"]["flow"].clone();
+        assert_eq!(full["look"], "comet", "{engine}: {answer}");
+        assert_eq!(full["scenes"], json!(["s2"]), "{engine}: {answer}");
+        let page_ids: Vec<&str> = v["page"]["full_elements"]
+            .as_array()
+            .expect("page elements")
+            .iter()
+            .filter_map(|e| e["id"].as_str())
+            .collect();
+        assert_eq!(page_ids, ["f2"], "{engine}: {answer}");
+        assert_eq!(
+            v["page"]["full_elements"][0]["flow"]["look"], "comet",
+            "{engine}: {answer}"
+        );
+
+        // Flow is refused on shapes that are not connectors, and bad flow fields are named.
+        let refused = r#"
+            let message = '';
+            try { canvas.revise({ style: [{ ids: ['a'], flow: true }] }); } catch (e) { message = String(e.message ?? e); }
+            let unknown = '';
+            try { canvas.shapes({ arrows: [{ from: 'a', to: 'b', flow: { look: 'dots', wat: 1 } }] }); } catch (e) { unknown = String(e.message ?? e); }
+            let bad = '';
+            try { canvas.shapes({ arrows: [{ from: 'a', to: 'b', flow: { speed: 1 } }] }); } catch (e) { bad = String(e.message ?? e); }
+            return { message, unknown, bad };
+        "#;
+        let (answer, error) = script(
+            &s,
+            json!({"id": id, "revision": answer["revision"], "code": refused}),
+        );
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        let text = answer["value"].to_string();
+        assert!(text.contains("not a connector"), "{engine}: {text}");
+        assert!(
+            text.contains("wat") && text.contains("known fields"),
+            "{engine}: {text}"
+        );
+        assert!(
+            text.contains("5") && text.contains("1000"),
+            "{engine}: {text}"
+        );
+
+        // crtalo.export accepts flow only for videos and says so on stills.
+        let export_flow = format!(
+            r#"
+            let png = '';
+            try {{ crtalo.export({{ id: '{id}', format: 'png', flow: true }}); }} catch (e) {{ png = String(e.message ?? e); }}
+            let svg = '';
+            try {{ crtalo.export({{ id: '{id}', format: 'svg', flow: false }}); }} catch (e) {{ svg = String(e.message ?? e); }}
+            let pdf = '';
+            try {{ crtalo.export({{ id: '{id}', format: 'pdf', flow: true }}); }} catch (e) {{ pdf = String(e.message ?? e); }}
+            const off = crtalo.export({{ id: '{id}', format: 'mp4', flow: false, seconds: 2 }});
+            return {{ png, svg, pdf, off: off.flow, status: off.status }};
+            "#
+        );
+        let (answer, error) = script(&s, json!({"code": export_flow}));
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        for key in ["png", "svg", "pdf"] {
+            assert!(
+                answer["value"][key]
+                    .as_str()
+                    .is_some_and(|m| m.contains("flow only moves in videos")),
+                "{engine}: {key}: {answer}"
+            );
+        }
+        assert_eq!(answer["value"]["off"], false, "{engine}: {answer}");
+        assert_eq!(answer["value"]["status"], "running", "{engine}: {answer}");
+    });
+    let _ = fs::remove_dir_all(&root);
+}

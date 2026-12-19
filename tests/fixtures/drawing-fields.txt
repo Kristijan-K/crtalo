@@ -39,6 +39,10 @@ elements[].image.alt baseline
 elements[].image.asset baseline
 elements[].image.crop baseline
 elements[].image.natural baseline
+elements[].image.obscure baseline
+elements[].image.obscure[].kind baseline
+elements[].image.obscure[].rect baseline
+elements[].image.obscure[].strength baseline
 elements[].image.redact baseline
 elements[].image.source baseline
 elements[].image.source.format baseline

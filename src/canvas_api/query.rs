@@ -130,6 +130,8 @@ pub struct Filters {
     bound_to: Option<String>,
     bound: Option<bool>,
     related_to: Option<String>,
+    /// Whether the element's connector has an animated flow.
+    has_flow: Option<bool>,
 }
 
 /// One parsed query: its filters and its paging, each paging field only when the caller gave it.
@@ -158,6 +160,7 @@ const QUERY_FIELDS: &[super::args::Field] = &[
     ("bound_to", &["boundTo", "attached_to"]),
     ("bound", &[]),
     ("related_to", &["relatedTo", "related"]),
+    ("has_flow", &["flow"]),
     ("offset", &[]),
     ("limit", &["count", "page_size"]),
     ("projection", &["format"]),
@@ -284,6 +287,7 @@ pub fn parse(value: &Value, path: &str, problems: &mut Problems) -> QuerySpec {
     filters.bound_to = call.id("bound_to", problems);
     filters.bound = call.flag("bound", problems);
     filters.related_to = call.id("related_to", problems);
+    filters.has_flow = call.flag("has_flow", problems);
     let offset = call
         .integer("offset", 0..=u64::MAX, problems)
         .map(|n| n as usize);
@@ -508,6 +512,11 @@ fn matches(ctx: &Context, index: usize, e: &Element, f: &Filters) -> bool {
     {
         return false;
     }
+    if let Some(want) = f.has_flow
+        && e.style.flow.is_some() != want
+    {
+        return false;
+    }
     if let Some(id) = &f.related_to {
         let parent_of_target = ctx
             .by_id
@@ -606,6 +615,9 @@ pub fn brief(ctx: &Context, index: usize, e: &Element) -> Value {
     }
     if let Some(bindings) = &e.bindings {
         value["bindings"] = json!(bindings);
+    }
+    if let Some(flow) = &e.style.flow {
+        value["flow"] = serde_json::to_value(flow).unwrap_or(Value::Null);
     }
     if e.locked {
         value["locked"] = json!(true);

@@ -58,7 +58,7 @@ Each row is one registry operation and the function or functions that call it. A
 
 ### `canvas.get_state`
 
-Read the frozen canvas: what you may change, what the person sees, selection, pointer, groups, slide preferences and elements.
+Read the frozen canvas: elements, selection, pointer, groups, slide preferences and revision.
 
 - Arguments: `detail` (string), `ids` (array), `limit` (integer), `offset` (integer), `pictures` (boolean), `projection` (string), `query` (object), `region` (array)
 - Works in: headless drawing runs; editor agent runs; live window runs (every mode)
@@ -113,7 +113,7 @@ Editable shapes and bound arrows.
 - Effect: edit
 
 ```js
-canvas.shapes({ shapes: [{ id: 'box', kind: 'rect', at: [60, 260], box: [160, 80], label: 'Box' }], arrows: [{ id: 'go', from: 'left', to: 'box' }] }); return canvas.ids()
+canvas.shapes({ shapes: [{ id: 'web', kind: 'rect', at: [40, 200], box: [120, 60], label: 'Web' }, { id: 'api', kind: 'rect', at: [220, 200], box: [120, 60], label: 'API' }, { id: 'db', kind: 'rect', at: [400, 200], box: [120, 60], label: 'DB' }], arrows: [{ id: 'web-api', from: 'web', to: 'api', flow: { look: 'comet' } }, { id: 'api-db', from: 'api', to: 'db', flow: { look: 'comet', scenes: ['s2'] } }] }); canvas.scenes({ set: [{ id: 's2', at: [0, 0], box: [600, 400], label: 'Part 2' }] }); return canvas.ids()
 ```
 
 ### `canvas.diagram`
@@ -144,7 +144,7 @@ _Run on a drawing draft by the test suite: Its picture is rendered by the render
 
 ### `canvas.revise`
 
-Change parts without resending the rest.
+Change parts in place.
 
 - Arguments: `back` (array), `backward` (array), `boolean` (array), `delete` (array), `duplicate` (array), `flip` (array), `forward` (array), `front` (array), `group` (array), `hide` (array), `lock` (array), `match` (array), `move` (array), `recolor` (array), `replace` (array), `rotate` (array), `scale` (array), `show` (array), `style` (array), `ungroup` (array), `unlock` (array)
 - Works in: headless drawing runs; editor agent runs; live window runs (every mode)
@@ -776,7 +776,7 @@ const d = crtalo.open({ title: 'Wait' }); return crtalo.wait({ id: d.id, seconds
 
 Export png, svg, pdf, mp4 or gif.
 
-- Arguments: `camera` (string), `captions` (boolean), `chrome` (boolean), `crop` (string), `format` (string, required), `height` (integer), `id` (string, required), `pages` (string), `paper` (string), `rest` (string), `scale` (number), `scene_hold` (number), `scope` (string), `seconds` (number), `show_tip` (boolean), `speed` (number), `style` (string), `theme` (string), `ui_script` (array), `width` (integer)
+- Arguments: `camera` (string), `captions` (boolean), `chrome` (boolean), `crop` (string), `flow` (boolean), `format` (string, required), `height` (integer), `id` (string, required), `pages` (string), `paper` (string), `rest` (string), `scale` (number), `scene_hold` (number), `scope` (string), `seconds` (number), `show_tip` (boolean), `speed` (number), `style` (string), `theme` (string), `ui_script` (array), `width` (integer)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 

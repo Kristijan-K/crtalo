@@ -572,7 +572,14 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
         }
     };
     for part in &body {
-        stroke_path(out, part, false, color, width);
+        stroke_path_dashed(
+            out,
+            part,
+            false,
+            color,
+            width,
+            dash_array(e.style.dash, width),
+        );
     }
     for head in &ends {
         for s in &head.strokes {
@@ -636,9 +643,9 @@ const SVG_PICTURE_MAX_SIDE: f32 = 8_000.0;
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// The picture of an image element as a file to embed: MIME type and bytes. A vector picture is
-/// kept as it is unless a crop or redaction has to be applied to its pixels; those, and every other
-/// picture, become PNG with the crop and redactions applied. `None` when the file is missing or
-/// cannot be read or decoded.
+/// kept as it is unless a crop, blur/pixelate or redaction has to be applied to its pixels; those,
+/// and every other picture, become PNG with the effects, redactions and crop applied. `None` when
+/// the file is missing or cannot be read or decoded.
 pub(super) fn picture_file(e: &Element, assets: &[PathBuf]) -> Option<(&'static str, Vec<u8>)> {
     let data = e.image.as_ref()?;
     let path = asset_path(e, assets)?;
@@ -654,6 +661,7 @@ pub(super) fn picture_file(e: &Element, assets: &[PathBuf]) -> Option<(&'static 
     } else {
         image::load_from_memory(&bytes).ok()?.to_rgba8()
     };
+    crate::picture_fx::apply(&mut picture, data.natural, &data.obscure);
     black_out(&mut picture, &data.redact);
     let picture = crop_picture(&picture, crop);
     let mut png = std::io::Cursor::new(Vec::new());
@@ -664,7 +672,9 @@ pub(super) fn picture_file(e: &Element, assets: &[PathBuf]) -> Option<(&'static 
 /// Whether a vector picture must be rasterized: a crop or a redaction changes its pixels, and an
 /// SVG has no pixels until it is drawn.
 fn edited(data: &ImageData) -> bool {
-    !data.redact.is_empty() || data.crop.is_some_and(|crop| crop != WHOLE)
+    !data.redact.is_empty()
+        || !data.obscure.is_empty()
+        || data.crop.is_some_and(|crop| crop != WHOLE)
 }
 
 /// The side, in pixels, an SVG picture is rasterized to: at least twice its size on the page, with
@@ -692,29 +702,11 @@ fn rasterize_svg(bytes: &[u8], page: [f32; 2], crop: [f32; 4]) -> Option<image::
     image::RgbaImage::from_raw(w, h, rgba)
 }
 
-/// The pixels a redaction covers, as `[x0, y0, x1, y1)` on a picture of `width` by `height`
-/// pixels. The start is floored and the end ceiled, so every pixel the region touches is covered,
-/// and the rectangle stays inside the picture.
-fn redaction_pixels(rect: [f32; 4], width: u32, height: u32) -> [u32; 4] {
-    let [x, y, w, h] = rect;
-    let (x0, x1) = pixel_span(x, w, width);
-    let (y0, y1) = pixel_span(y, h, height);
-    [x0, y0, x1, y1]
-}
-
-/// A span of `length` starting at `start`, both fractions of `side` pixels, as whole pixels
-/// `from..to` inside `0..=side`. Written with `max` and `min` so that a NaN becomes an edge.
-fn pixel_span(start: f32, length: f32, side: u32) -> (u32, u32) {
-    let side = side as f32;
-    let from = (start * side).floor().max(0.0).min(side);
-    let to = ((start + length) * side).ceil().max(from).min(side);
-    (from as u32, to as u32)
-}
-
 /// Paints each redaction black on the picture's own pixels, before the crop.
 fn black_out(picture: &mut image::RgbaImage, redact: &[[f32; 4]]) {
     for rect in redact {
-        let [x0, y0, x1, y1] = redaction_pixels(*rect, picture.width(), picture.height());
+        let [x0, y0, x1, y1] =
+            crate::picture_fx::region_pixels(*rect, picture.width(), picture.height());
         for y in y0..y1 {
             for x in x0..x1 {
                 picture.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
@@ -1879,5 +1871,75 @@ mod chart_export_tests {
             assert!(svg.contains(word), "{word} missing from {svg}");
         }
         assert!(svg.contains("<rect"), "the bars are rectangles: {svg}");
+    }
+}
+
+#[cfg(test)]
+mod connector_flow_export_tests {
+    use super::*;
+    use crate::scene::{Dash, Document, Flow, FlowDirection, FlowLook, Viewport};
+
+    fn arrow_doc(dash: Dash, flow: Option<Flow>) -> Document {
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "rel".into();
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (20.0, 20.0, 160.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [160.0, 0.0]];
+        arrow.style.stroke = "#112233".into();
+        arrow.style.stroke_width = 2.0;
+        arrow.style.dash = dash;
+        arrow.style.flow = flow;
+        let mut doc = Document::default();
+        doc.elements.push(arrow);
+        doc
+    }
+
+    fn arrow_svg(doc: &Document) -> String {
+        let viewport = Viewport::default();
+        svg(
+            doc,
+            &Options {
+                viewport: &viewport,
+                size: [240.0, 120.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_dashed_connector_exports_dashed_in_svg() {
+        let solid = arrow_svg(&arrow_doc(Dash::Solid, None));
+        assert!(!solid.contains("stroke-dasharray"), "{solid}");
+        let dashed = arrow_svg(&arrow_doc(Dash::Dashed, None));
+        assert!(
+            dashed.contains("stroke-dasharray='8.00 7.20'"),
+            "dashed connector exported solid: {dashed}"
+        );
+        let dotted = arrow_svg(&arrow_doc(Dash::Dotted, None));
+        assert!(
+            dotted.contains("stroke-dasharray='0.01 4.80'"),
+            "dotted connector exported solid: {dotted}"
+        );
+    }
+
+    #[test]
+    fn still_svg_exports_never_draw_flow_particles() {
+        let flow = Flow {
+            look: FlowLook::Comet,
+            speed: 140.0,
+            spacing: 30.0,
+            direction: FlowDirection::Both,
+            color: Some("#ff0000".into()),
+            size: 3.0,
+            scenes: Vec::new(),
+            delay: 0.5,
+        };
+        let plain = arrow_svg(&arrow_doc(Dash::Solid, None));
+        let flowing = arrow_svg(&arrow_doc(Dash::Solid, Some(flow)));
+        assert_eq!(plain, flowing, "SVG drew flow particles");
+        assert!(!flowing.contains("#ff0000"), "{flowing}");
     }
 }
