@@ -862,6 +862,7 @@ impl ExportJob {
             pages: self.pages,
             page_size: self.size,
             page_scale: None,
+            flow: true,
         }
     }
 

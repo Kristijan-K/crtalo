@@ -861,6 +861,7 @@ mod tests {
             pages: Default::default(),
             page_size: None,
             page_scale: None,
+            flow: true,
         };
         let root = scratch("chrome-svg");
         let error = export(&shot, &request, &root.join("out.svg"), &root).unwrap_err();
