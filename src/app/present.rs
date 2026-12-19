@@ -1197,6 +1197,8 @@ impl AppState {
     }
 
     /// The flow clock for the current presentation, or `None` outside one or behind a dialog.
+    /// With "Animate connector flow" off the clock is frozen on the current slide's running
+    /// flows, so particles stay drawn and still instead of moving.
     pub(super) fn presentation_flow_frame(
         &self,
         now: Instant,
@@ -1205,9 +1207,12 @@ impl AppState {
             return None;
         }
         let presenting = self.slideshow.as_ref()?;
-        let seconds = now
-            .saturating_duration_since(presenting.started)
-            .as_secs_f32();
+        let seconds = if self.settings.animate_flow {
+            now.saturating_duration_since(presenting.started)
+                .as_secs_f32()
+        } else {
+            self.presentation_frozen_flow_seconds(presenting)
+        };
         Some(crate::render::FlowFrame {
             seconds,
             clock: crate::flow::FlowClock::Scenes {
@@ -1216,10 +1221,34 @@ impl AppState {
         })
     }
 
+    /// A fixed presentation time, just past every flow delay on the current slide, used when
+    /// connector flow animation is off: scene gating and delays still apply, but nothing moves.
+    fn presentation_frozen_flow_seconds(&self, presenting: &Presenting) -> f32 {
+        let base = presenting
+            .flow_starts
+            .iter()
+            .rev()
+            .find(|(_, _, end)| end.is_infinite())
+            .map_or(0.0, |(_, start, _)| *start);
+        let mut max_delay = 0.0_f32;
+        for element in &self.store.document.elements {
+            if element.hidden || !geometry::is_connector(element) {
+                continue;
+            }
+            if let Some(flow) = element.style.flow.as_ref()
+                && flow.delay.is_finite()
+            {
+                max_delay = max_delay.max(flow.delay.clamp(0.0, 60.0));
+            }
+        }
+        base + max_delay + 0.5
+    }
+
     /// Whether the current slide has a flow running at now, and how long until a delayed flow on
-    /// this slide begins (when it has not started yet).
+    /// this slide begins (when it has not started yet). With animation off the flow is frozen, so
+    /// the presentation never wakes for it.
     fn presentation_flow_status(&self, now: Instant) -> (bool, Option<Duration>) {
-        if self.modal != Modal::None {
+        if !self.settings.animate_flow || self.modal != Modal::None {
             return (false, None);
         }
         let Some(presenting) = &self.slideshow else {
@@ -3135,6 +3164,129 @@ mod flow_tests {
         assert!(
             !s.presentation_busy(left + Duration::from_millis(800)),
             "the flow only runs in its scene"
+        );
+    }
+
+    #[test]
+    fn animate_flow_off_freezes_presentation_flows_and_stops_waking() {
+        let mut s = flowing_deck();
+        s.settings.animate_flow = false;
+        s.store.document.meta.slides = Some(SlideSettings {
+            auto_advance: false,
+            controls: PresentControls::None,
+            ..Default::default()
+        });
+        s.start_presenting_at(1, &mut Tx::default());
+        let now = s.slideshow.as_ref().unwrap().started;
+        {
+            let presenting = s.slideshow.as_mut().unwrap();
+            presenting.hud_at = None;
+            presenting.hidden_hint_at = None;
+            presenting.landed = now;
+        }
+        let early = s.tick_presentation(now + Duration::from_millis(250));
+        assert_eq!(early.wake, None, "no flow wake while animation is off");
+        assert!(!s.presentation_busy(now + Duration::from_millis(250)));
+        let frame_at = |t: Instant| {
+            let frame = s
+                .presentation_flow_frame(t)
+                .expect("a frozen presentation still draws its flows");
+            let flow = s.store.document.elements[4].style.flow.as_ref().unwrap();
+            let local = crate::flow::flow_time(flow, &frame.clock, frame.seconds);
+            (frame.seconds, local)
+        };
+        let a = frame_at(now + Duration::from_millis(600));
+        let b = frame_at(now + Duration::from_millis(1600));
+        assert_eq!(a.0, b.0, "the presentation flow clock stays frozen");
+        assert_eq!(a.1, b.1);
+        assert!(
+            a.1.is_some_and(|seconds| seconds >= 0.0),
+            "the scene's delayed flow is still drawn at a fixed phase: {a:?}"
+        );
+        let later = s.tick_presentation(now + Duration::from_millis(600));
+        assert_eq!(later.wake, None, "a frozen flow never asks for frames");
+        assert!(!s.presentation_busy(now + Duration::from_millis(600)));
+        // Turning the setting back on resumes the same presentation animation.
+        s.set_animate_flow(true);
+        assert!(s.presentation_busy(now + Duration::from_millis(600)));
+        let running = s.tick_presentation(now + Duration::from_millis(600));
+        assert_eq!(running.wake, Some(Duration::from_millis(33)));
+    }
+
+    #[test]
+    fn animate_flow_off_does_not_stop_live_replay_flow() {
+        let mut s = flowing_deck();
+        s.settings.animate_flow = false;
+        s.open_replay();
+        let viewport = s.store.document.viewport.clone();
+        let context = s.render_context(&viewport, [1200.0, 800.0], false);
+        assert!(
+            context.flow.is_some(),
+            "the live replay keeps its flow clock even when the editor and presentations are still"
+        );
+    }
+
+    #[test]
+    fn editor_flow_off_stops_waking_and_holds_a_fixed_phase() {
+        let mut s = flowing_deck();
+        s.settings.animate_flow = false;
+        s.flow.last_activity = Instant::now();
+        let mut rt = rt_for(s);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("flow-overlay")),
+            "the flowing particles stay drawn while still"
+        );
+        let base = Instant::now();
+        let first = rt.state.editor_flow_seconds(base);
+        let later = rt.state.editor_flow_seconds(base + Duration::from_secs(5));
+        assert_eq!(first, later, "the editor flow phase stays frozen");
+        let mut tx = Tx::default();
+        assert!(
+            !rt.state.tick_editor_flow(Instant::now(), &mut tx),
+            "animation off does not schedule editor flow frames"
+        );
+        rt.frame(0.02);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("flow-overlay")),
+            "the overlay is still drawn after a redraw"
+        );
+        // Turning it on again resumes from the frozen phase instead of jumping.
+        rt.state.set_animate_flow(true);
+        let now = Instant::now();
+        let resumed = rt
+            .state
+            .editor_flow_seconds(now + Duration::from_millis(100));
+        assert!(
+            (resumed - (later + 0.1)).abs() < 0.05,
+            "resumed from {later} to {resumed}"
+        );
+        let mut awake = Tx::default();
+        assert!(rt.state.tick_editor_flow(Instant::now(), &mut awake));
+    }
+
+    #[test]
+    fn editor_flow_idle_freezes_at_one_phase_and_resumes_from_it() {
+        let mut s = flowing_deck();
+        s.settings.animate_flow = true;
+        let now = Instant::now();
+        s.flow.clock_start = now - Duration::from_secs(10);
+        s.flow.last_activity = now - Duration::from_secs(65);
+        let frozen = s.editor_flow_seconds(now);
+        assert!(
+            (frozen - 5.0).abs() < 0.05,
+            "frozen where idle began, 5s into the clock: {frozen}"
+        );
+        assert_eq!(frozen, s.editor_flow_seconds(now + Duration::from_secs(5)));
+        s.flow.last_activity = Instant::now() - Duration::from_secs(65);
+        s.note_flow_activity();
+        let after = s.editor_flow_seconds(Instant::now() + Duration::from_millis(100));
+        assert!(
+            (after - (frozen + 0.1)).abs() < 0.1,
+            "input resumes from the frozen phase: {after} vs {frozen}"
         );
     }
 

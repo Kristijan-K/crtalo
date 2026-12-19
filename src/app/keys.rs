@@ -182,6 +182,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Timeline => s.close_timeline_edit(),
             Modal::Chart => s.close_chart_edit(),
             Modal::Table => s.finish_table_edit(true),
+            Modal::SceneFlows => s.close_scene_flows(),
             Modal::Tutorials if s.tutorials.selected.is_some() => s.tutorials.back(),
             Modal::Tutorials => s.close_tutorial_library(),
             // Escape first closes the expanded model picker, then the guide.

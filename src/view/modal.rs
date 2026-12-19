@@ -356,6 +356,125 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     ),
             )
         }
+        Modal::SceneFlows => {
+            let scene_id = s.scene_flows_for.clone().unwrap_or_default();
+            let scene_name = s
+                .store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == scene_id && e.kind == "scene")
+                .map(|e| {
+                    e.label
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|label| !label.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| match e.scene.as_ref().map(|sc| sc.order) {
+                            Some(order) => format!("Scene {order}"),
+                            None => "Scene".into(),
+                        })
+                })
+                .unwrap_or_else(|| "this scene".into());
+            let flows: Vec<(String, String, bool, String)> = s
+                .store
+                .document
+                .elements
+                .iter()
+                .filter(|e| {
+                    !e.hidden
+                        && crate::geometry::is_connector(e)
+                        && e.style.flow.is_some()
+                })
+                .filter_map(|e| {
+                    let flow = e.style.flow.as_ref()?;
+                    let name = e
+                        .label
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|label| !label.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| e.id.clone());
+                    let member = s.flow_runs_in_scene(&e.id, &scene_id);
+                    let look = match flow.look {
+                        crate::scene::FlowLook::Dots => "Dots",
+                        crate::scene::FlowLook::Dashes => "Dashes",
+                        crate::scene::FlowLook::Comet => "Comet",
+                        crate::scene::FlowLook::Pulse => "Pulse",
+                    };
+                    let state = if flow.scenes.is_empty() {
+                        "runs in every scene"
+                    } else if member {
+                        "runs in this scene"
+                    } else {
+                        "not in this scene"
+                    };
+                    let detail = if flow.delay > 0.0 {
+                        format!("{look} · {state} · {:.1}s delay", flow.delay)
+                    } else {
+                        format!("{look} · {state}")
+                    };
+                    Some((e.id.clone(), name, member, detail))
+                })
+                .collect();
+            let mut list = col().gap(6.0).w_full();
+            if flows.is_empty() {
+                list = list.child(super::muted_wrap(
+                    p,
+                    "No connectors have flow yet. Select a line or arrow, open More in the style panel and choose a look under FLOW.",
+                ));
+            }
+            for (i, (id, name, member, detail)) in flows.into_iter().enumerate() {
+                let toggle_id = id.clone();
+                let scene_for_toggle = scene_id.clone();
+                list = list.child(
+                    row()
+                        .key(format!("scene-flow-row-{i}"))
+                        .w_full()
+                        .gap(8.0)
+                        .items_center()
+                        .px(8.0)
+                        .py(6.0)
+                        .radius(6.0)
+                        .fill(p.wash.alpha(0.6))
+                        .child(
+                            button(p, if member { "✓" } else { "—" }, member)
+                                .key(format!("scene-flow-toggle-{id}"))
+                                .label(format!("{name} in this scene"))
+                                .help(if member {
+                                    "Exclude this connector's flow from this scene"
+                                } else {
+                                    "Run this connector's flow in this scene"
+                                })
+                                .on_press(move |s: &mut AppState| {
+                                    s.toggle_flow_in_scene(&toggle_id, &scene_for_toggle);
+                                }),
+                        )
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(1.0)
+                                .child(text(name).font(p.font_body()).color(p.ink).truncate())
+                                .child(small(p, detail)),
+                        ),
+                );
+            }
+            body.child(small(p, "CONNECTOR FLOW"))
+                .child(title(p, format!("Flows in {scene_name}")))
+                .child(super::muted_wrap(
+                    p,
+                    "Choose which flowing connectors run while this scene is on screen. A flow with no scenes chosen runs in every scene; unticking one here makes its scene list explicit.",
+                ))
+                .child(scroll_body("scene-flows-scroll", list))
+                .child(
+                    row().w_full().gap(8.0).child(el().grow(1.0)).child(
+                        button(p, "Done", true)
+                            .key("scene-flows-close")
+                            .on_press(|s: &mut AppState| s.close_scene_flows()),
+                    ),
+                )
+        }
         Modal::None => body,
     };
     shade = shade.child(centred(w, h, body));
