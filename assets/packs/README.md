@@ -5,8 +5,11 @@ Every placed shape copies its outline, ports and SVG into the drawing, so drawin
 depend on a pack being installed. Packs are local files: Crtalo never downloads a pack.
 
 The bundled packs are written for Crtalo under MIT and compiled into the binary. SP1 ships
-`test.crtalo-pack.json` as the tiny format fixture; later work packages add the bundled
-Flowchart, BPMN, C4, Network, Cloud, UML and platform packs here.
+`test.crtalo-pack.json` as the tiny format fixture; the bundled Flowchart, BPMN, C4, Network,
+Cloud, UML and Kubernetes packs live here too. The Kubernetes pack is built from
+`src/kubernetes.toml` and the shared `src/pictograms.svgpaths` glyph library with
+`python3 src/generate_platform.py`; those glyphs are original Crtalo artwork drawn from each
+service's concept, never copied or traced from vendor icons.
 
 ## Format
 
