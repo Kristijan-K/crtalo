@@ -114,6 +114,13 @@ These run without a window. They use a GPU and do not need a display.
 | `--hand-json JSON` | Use this hand profile for `Mine` strokes instead of the saved one |
 | `--replay` | Render the replay instead of the live drawing. `--replay-duration S`, `--replay-tip` tune it |
 | `--until S` | With `--replay`: one still of the replay at S seconds |
+| `--replay-speed N` | With `--replay`: drawing speed relative to natural hand pace, 0.25 to 10 |
+| `--replay-camera fixed\|scenes` | With `--replay`: `scenes` follows the drawing's scenes in order; `fixed` keeps one frame (the default) |
+| `--replay-style draw\|slides` | With `--replay` and `--replay-camera scenes`: `draw` (default) shows the pen drawing each scene; `slides` shows the finished drawing, moving between scenes and waiting for each slide time |
+| `--replay-captions` | With `--replay --replay-camera scenes`: label each scene as a lower-third while that scene is on screen |
+| `--replay-rest overview\|first\|skip` | With `--replay --replay-camera scenes`: draw elements in no scene in the closing overview (default), before the first scene, or not at all |
+| `--replay-hold S` | With `--replay`: seconds that replace every scene's own hold: 0 to 30 with `--replay-style draw`, 0.5 to 120 with `slides` (slide time) |
+| `--replay-narration FILE` | With `--replay --replay-camera scenes`: read narration timing JSON (described below), stretch each listed scene to its spoken span and burn its caption cues if `burned` is true. It speaks nothing and contacts no service |
 | `--replay-flow on\|off` | With `--replay`: animate connector flow particles (default `on`). MP4/GIF exports pass `off` when `flow: false` |
 | `--video OUT.mp4 --fps 30 --frames N` | Render a video with `ffmpeg` and `libx264` on PATH |
 | `--video-jobs N` | With `--video`: draw the video in up to 2N segments, N processes at a time, then join them with `ffmpeg` without re-encoding. The frames match one run's. A document with a picture or a semi-transparent element is drawn in one run, as before. The service and the replay export pass N = a quarter of the cores (1 to 4) |
@@ -122,3 +129,5 @@ These run without a window. They use a GPU and do not need a display.
 | `--keys`, `--pointer`, `--duration S` | With `--script` and `--video`: show key presses, show the pointer, set the length |
 
 The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come from Rune. The others are Crtalo's.
+
+`--replay-narration FILE` (with `--replay --replay-camera scenes`) expects the timing plan `crtalo.export` writes beside its render part file: `{"scenes": {"<scene id>": seconds}, "cues": [{"start": seconds, "end": seconds, "text": "..."}], "burned": true}`. `scenes` gives each narrated scene's spoken span (`lead_in + clip + tail` in seconds) and stretches that scene's hold or slide time to it; `cues` are caption lines in video time; `burned` defaults to `true` and burns the active cue into the frames. Without the flag the replay uses each scene's own timing and draws no narration captions. Synthesizing the clips, normalizing them and muxing the audio into an MP4 are done by `crtalo.export` (or the Export dialog), not by this flag.

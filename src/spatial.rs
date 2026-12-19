@@ -229,6 +229,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         arrow_size,
         font,
         bold,
+        italic,
         font_size,
         align,
         text_color,
@@ -272,6 +273,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
     f.opt_f32(*arrow_size);
     f.opt_string(font.map(|font| font.name()));
     f.bool(*bold);
+    f.bool(*italic);
     f.opt_f32(*font_size);
     f.opt_string(align.map(|align| align.name()));
     f.opt_string(text_color.as_deref());

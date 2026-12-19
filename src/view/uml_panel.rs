@@ -135,30 +135,37 @@ pub(super) fn inline_row(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         None | Some("auto") => p.ink,
         Some(colour) => rune::color::hex(colour).unwrap_or(p.ink),
     };
+    let italic = target
+        .uml_class
+        .as_ref()
+        .and_then(|data| data.members().find(|m| m.id == inline.member_id))
+        .is_some_and(|m| m.is_abstract);
+    let mut text_style = rune::tok::TextStyle::new(size, 500.0)
+        .family(font_family(target.style.font.unwrap_or(Font::Sans)));
+    if italic {
+        text_style = text_style.italic();
+    }
 
     let scrim = el()
         .key("uml-row-scrim")
         .absolute(0.0, 0.0)
         .size(w, h)
         .on_press(|s: &mut AppState| s.finish_text(false));
-    let field = text_input(
-        &inline.text,
-        rune::tok::TextStyle::new(size, 500.0).family(font_family(Font::Sans)),
-    )
-    .key("uml-row-input")
-    .label("Class member · Enter saves")
-    .single_line()
-    .align(rune::Align::Start)
-    .color(colour)
-    .caret(p.accent, p.accent.alpha(0.25))
-    .w(width - 8.0)
-    .min_h(height)
-    .fill(p.panel)
-    .border(1.0, p.accent)
-    .radius(3.0)
-    .on_edit(inline_edit)
-    .on_submit(|s: &mut AppState, _| inline_save(s))
-    .on_input_key(row_key);
+    let field = text_input(&inline.text, text_style)
+        .key("uml-row-input")
+        .label("Class member · Enter saves")
+        .single_line()
+        .align(rune::Align::Start)
+        .color(colour)
+        .caret(p.accent, p.accent.alpha(0.25))
+        .w(width - 8.0)
+        .min_h(height)
+        .fill(p.panel)
+        .border(1.0, p.accent)
+        .radius(3.0)
+        .on_edit(inline_edit)
+        .on_submit(|s: &mut AppState, _| inline_save(s))
+        .on_input_key(row_key);
 
     root.child(scrim).child(
         el().key("uml-row-editor")
@@ -311,6 +318,79 @@ mod tests {
                 .any(|e| e.kind == "uml_class")
         );
         assert_eq!(rt.state.popover, None);
+    }
+
+    #[test]
+    fn abstract_kind_and_inline_edits_keep_italic_styling_and_the_class_font() {
+        let mut s = class_state();
+        s.store.document.elements[0].style.font = Some(crate::scene::Font::Mono);
+        s.store.document.elements[0]
+            .uml_class
+            .as_mut()
+            .unwrap()
+            .operations[0]
+            .is_abstract = true;
+        let mut rt = rt_for(s);
+        rt.frame(0.02);
+        click(&mut rt, "uml-kind-abstract");
+        let children = crate::uml::class::expand(&rt.state.store.document.elements[0]).unwrap();
+        let name = children.iter().find(|c| c.id == "c1/name").unwrap();
+        let op = children
+            .iter()
+            .find(|c| c.id == "c1/member/m_22222222")
+            .unwrap();
+        let attr = children
+            .iter()
+            .find(|c| c.id == "c1/member/m_11111111")
+            .unwrap();
+        assert!(name.style.italic && name.style.font == Some(crate::scene::Font::Mono));
+        assert!(op.style.italic && op.style.font == Some(crate::scene::Font::Mono));
+        assert!(!attr.style.italic && attr.style.font == Some(crate::scene::Font::Mono));
+
+        let row = crate::uml::class::member_row(&rt.state.store.document.elements[0], "m_22222222")
+            .expect("the operation row");
+        let [sx, sy] = rt
+            .state
+            .world_to_screen(row[0] + row[2] / 2.0, row[1] + row[3] / 2.0);
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.03);
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.05);
+        assert_eq!(rt.state.modal, Modal::Text);
+        assert_eq!(
+            rt.state
+                .uml
+                .inline_member
+                .as_ref()
+                .map(|m| m.member_id.as_str()),
+            Some("m_22222222")
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("uml-row-input")),
+            "the inline row editor draws over the abstract operation"
+        );
+        rt.state.uml.inline_member.as_mut().unwrap().text =
+            rune::TextEdit::new("+ find(id: Id): T");
+        rt.state.finish_text(false);
+        let e = &rt.state.store.document.elements[0];
+        let op = &e.uml_class.as_ref().unwrap().operations[0];
+        assert_eq!(op.text, "+ find(id: Id): T");
+        assert!(op.is_abstract, "the inline row edit keeps the italic flag");
+        let children = crate::uml::class::expand(e).unwrap();
+        let op = children
+            .iter()
+            .find(|c| c.id == "c1/member/m_22222222")
+            .unwrap();
+        assert!(op.style.italic && op.style.font == Some(crate::scene::Font::Mono));
+        assert!(
+            op.label
+                .as_deref()
+                .is_some_and(|label| label.contains("find"))
+        );
     }
 
     #[test]

@@ -1030,6 +1030,7 @@ fn connector_label(ctx: &mut Ctx, i: usize, e: &Element, content: &str, centre: 
         font: crate::geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),
         weight: text::weight(e, 500.0),
+        italic: text::italic(e),
     };
     let width = 180.0_f32.max(look.size * 8.0);
     // The renderer centres a connector label on the midpoint *along the
@@ -1118,6 +1119,7 @@ fn check_tables(ctx: &mut Ctx) {
             font: crate::geometry::font(e),
             size,
             weight: 450.0,
+            italic: text::italic(e),
         };
         let mut clipped = 0_usize;
         let mut worst: Option<(usize, usize, usize, usize)> = None;

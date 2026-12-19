@@ -4,14 +4,14 @@ This is the detailed reference for the functions called inside the single `scrip
 
 Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. See `scripting.md` for how a program is written, and `functions.md` for every function's signature and a runnable example.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.stencils`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.voices`, `crtalo.narration_plan`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `crtalo.packs`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
 
 
 ## Rules for every call
 
-- `id` is the drawing's id, from `crtalo.open` (or the job id from `crtalo.create_drawing`). It is required on every function except `crtalo.open` (for a new drawing), `crtalo.create_drawing`, `crtalo.list`, `crtalo.stamps`, `crtalo.import_copy` and `crtalo.job`, which takes `job_id`. `crtalo.wait` and `crtalo.open_in_editor` take the drawing or job id as `id`.
+- `id` is the drawing's id, from `crtalo.open` (or the job id from `crtalo.create_drawing`). It is required on every function except `crtalo.open` (for a new drawing), `crtalo.create_drawing`, `crtalo.list`, `crtalo.stamps`, `crtalo.packs`, `crtalo.import_copy` and `crtalo.job`, which takes `job_id`. `crtalo.wait` and `crtalo.open_in_editor` take the drawing or job id as `id`.
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
-- `revision` is required on every edit: `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.place`, `canvas.picture`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.components`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`. It is optional on `canvas.finish`. It is not used by read-only functions. Use the `revision` from the newest answer: `crtalo.open`, or the last edit, or `canvas.look`.
+- `revision` is required on every edit: `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.place`, `canvas.picture`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.components`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`. It is optional on `canvas.finish`. It is not used by read-only functions such as `canvas.stencils`. Use the `revision` from the newest answer: `crtalo.open`, or the last edit, or `canvas.look`.
 - A refused `canvas.<name>` call throws a catchable error: `e.message` starts with the function's name and names each wrong argument, and nothing it would have changed is saved. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
 - Any editing function and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `crtalo.preview.apply`; see its section. This includes mutating `components` ops directly (not only via `script`): preview a master/token/style change headlessly, read the before/after, then apply the token. `preview: true` is refused on functions that save nothing (`canvas.look`, `canvas.get_state`, `canvas.inspect`, `canvas.finish`) and on drawings open in a window, so a live/editor agent previews nothing — it makes the change in its draft and finishes as one undo step.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
@@ -33,6 +33,8 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `script` `max_seconds` | A background run's limit: 1 to 300 seconds, default 120; `background: true` only |
 | `export` `scene_hold` | Seconds each scene rests: after drawing (`style` draw, 0 to 30, replaces each scene's own hold) or on screen (`style` slides, 0.5 to 120) |
 | `list` `limit` | 1 to 200 (default 50) |
+| `stencils` `limit` | 1 to 100 (default 20) |
+| Shape `parts` | at most 64 parts and 200,000 path characters per shape; paths use `M L H V C Q Z` in a unit box; at most one `outline` part, first |
 | `crtalo.open` `size` | 50 to 20,000 on each side (default: the monitor's size in pixels, or `[1200, 800]` where no display size is known) |
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
 | `tidy` `ids` | 1 to 500 elements or group names, or one `region` |
@@ -41,7 +43,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `chart_edit` `ops` | 1 to 100 steps |
 | `components` `parameters` | 1 to 64 parameter definitions on `create` |
 | `components` `library` | at most 16 MiB of JSON on `import_library` |
-| `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10; `show_for` 0.5 to 120 s |
+| `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10; `show_for` 0.5 to 120 s; `notes` and `narration` up to 4000 characters |
 | `place` `box` | 4 to 20,000 |
 | Redactions on one picture | 1,000 |
 | `edit_content` edits | 1 to 200 per call |
@@ -78,6 +80,11 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `No stamp called x. The saved stamps are: …` | The name given to `place` `stamp` is not a saved stamp | Use a name from `stamps` |
 | `A Mermaid Gantt chart cannot become shapes` | A Mermaid kind other than flowchart, sequence, state, class, ER, pie or xychart | Draw it with shapes, or send it as `code` |
 | `Choose either seconds or speed, not both` | `export` received both `seconds` and `speed` | Pass either `seconds` or `speed` |
+| `Voice is off. Choose a local program or speech server` | `export` with narration on has no engine in Settings > Voice | Set up an engine in Settings > Voice, or pass `narration: false` |
+| `Narration text would be sent to HOST, which is not allowed` | Speech server on a non-loopback host has not been allowed | Allow that host in Settings > Voice, or use a loopback server |
+| `no scene has narration to speak` | `export` passed `narration: true` but no scene has narration text | Add narration with `canvas.scenes` `set[].narration`, or omit `narration` |
+| `Narration needs the camera on the scenes. Choose camera Scenes.` | `export` asked for narration with a fixed camera (or a scope that forces one) | Use `camera: 'scenes'` (or `auto` with scenes), or pass `narration: false` for a silent video |
+| `narration applies to mp4 and gif videos, not stills` | `export` passed `narration: true` or `subtitles` with a still format | Use `mp4` or `gif`, or remove the narration options |
 | `Scene hold needs an MP4 or GIF replay that follows scenes` | `scene_hold` passed without scenes or on a still format | Add scenes and export `mp4`/`gif` with `camera: "scenes"` (or `auto`) |
 | `No CREATE TABLE definitions found` | The `sql` source has no CREATE TABLE statement | Send the CREATE TABLE statements |
 
@@ -264,7 +271,7 @@ Answer: as for `draw`.
 
 Drawing run: `canvas.shapes(args)`, without `id` and `revision`.
 
-Adds boxes, lanes, databases, ERD tables and UI pieces, and the arrows between them.
+Adds boxes, lanes, databases, ERD tables, UI pieces and vector stencil shapes, and the arrows between them.
 
 | Argument | Meaning |
 |---|---|
@@ -273,15 +280,32 @@ Adds boxes, lanes, databases, ERD tables and UI pieces, and the arrows between t
 | `arrows` | The arrows, in order, after the shapes they use. Each one is listed below. |
 | `on` | An existing element or group that the whole call belongs to. |
 
-Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `align`, `hand`, `group`, `x`/`y`/`w`/`h` (in place of `at`/`box`), `rotation`, `corner_radius`, and `points` (for lines). `align` is `left`, `center` or `right`, as in `revise` style. A `text` label is centred by default. A `text` box grows downwards to fit its words, so its label is never lost. A label taller than its box gets a `text_clipped` warning, whose `boxes` list gives each `id` and the `height` it needs. A frame's `label` is drawn as a small tag above the frame and shows only when a label is given: a frame made without one has no tag.
+Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`, `shape`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `align`, `hand`, `group`, `x`/`y`/`w`/`h` (in place of `at`/`box`), `rotation`, `corner_radius`, `points` (for lines) and `ports` (named connection points: `{name, at}` fractions, `"box"` or `"none"`; allowed on shape, image, rect, ellipse, diamond, database, sticky, frame and UML kinds).
 
-Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone or a chart data point, see `timeline.md` and `charts.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `relation` (`association`, `directed`, `generalization`, `realization`, `dependency`, `aggregation`, `composition`, `include`, `extend`, `transition`, or `none`), `start_label` and `end_label` (text beside the `from` and `to` ends, at most 200 characters), `color`, `dash` (`solid`, `dashed` or `dotted`), `via` (points the arrow passes through), and `flow` (`true`, `false`, or `{look, speed, spacing, direction, color, size, scenes, delay}`; look is `dots`, `dashes`, `comet` or `pulse`; direction is `forward`, `reverse` or `both`). Arrowheads: `arrow`, `none`, `triangle`, `triangle_open`, `dot`, `bar`, `diamond`, `diamond_open`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`. A `relation` writes its preset dash and heads unless the same call gives `head`, `tail` or `dash`; hand edits later keep the relation meaning.
+A `shape` item is either a pack stencil, `stencil: 'pack/id'` (search with `canvas.stencils`), or a hand-made shape with `parts`: up to 64 items `{d, paint, dash, width, fill_rule}` where `d` is a unit-box `M L H V C Q Z` path, `paint` is `outline` (first at most once), `stroke`, `ink` or `fill`, `dash` is `dashed`/`dotted`, `width` multiplies the stroke width and `fill_rule` is `nonzero`/`evenodd`. A stencil takes its `size`, default style (`paper`/`ink`/pack `$token` colours resolved against the drawing's tokens, else the pack's) and `ports` from the pack unless given; `keep_aspect`, `label_at` (`inside`, `below`, `above`, `right`, `none`) and `label_box` work on either form. An icon stencil takes `look: 'picture'` (an image element plus a grouped text label) or `'ink'` (a hand-drawn shape with a marker wash); omitted uses the Settings default. Unknown stencils are refused with the five closest `pack/id` matches. `align` is `left`, `center` or `right`, as in `revise` style. A `text` label is centred by default. A `text` box grows downwards to fit its words, so its label is never lost. A label taller than its box gets a `text_clipped` warning, whose `boxes` list gives each `id` and the `height` it needs. A frame's `label` is drawn as a small tag above the frame and shows only when a label is given: a frame made without one has no tag.
+
+Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "port"}` for a named connection point; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone or a chart data point, see `timeline.md` and `charts.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `relation` (`association`, `directed`, `generalization`, `realization`, `dependency`, `aggregation`, `composition`, `include`, `extend`, `transition`, or `none`), `start_label` and `end_label` (text beside the `from` and `to` ends, at most 200 characters), `color`, `dash` (`solid`, `dashed` or `dotted`), `via` (points the arrow passes through), and `flow` (`true`, `false`, or `{look, speed, spacing, direction, color, size, scenes, delay}`; look is `dots`, `dashes`, `comet` or `pulse`; direction is `forward`, `reverse` or `both`). Arrowheads: `arrow`, `none`, `triangle`, `triangle_open`, `dot`, `bar`, `diamond`, `diamond_open`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`. A `relation` writes its preset dash and heads unless the same call gives `head`, `tail` or `dash`; hand edits later keep the relation meaning.
 
 Connector flow (`flow`): for a new arrow, `true` uses the defaults, `false` or omitting it leaves the connector still, and an object takes any of `look` (`dots` default, `dashes`, `comet`, `pulse`), `speed` (5–1000 world units per second, default 90), `spacing` (8–2000, default 36; `pulse` ignores it), `direction` (`forward` default, `reverse`, `both`), `color` (`#rrggbb` or a `$token`; default the connector's stroke colour), `size` (1–6, a multiple of the stroke width, default 2.2), `scenes` (up to 64 scene ids, each at most 128 characters) and `delay` (0–60 seconds, default 0). Unknown fields are refused with the list. In `revise` `style`, false removes flow and omitting `flow` leaves it unchanged. Flow animates in the editor, presentations and replays/videos; still exports and `canvas.look` never draw particles. In the editor every flow runs from the window clock and ignores `scenes` and `delay`. In presentations and scene replays/videos a flow with `scenes` runs only while one of those scenes is current, starting `delay` seconds after the scene's cue; without `scenes` it runs for the whole show after `delay`. A document replay starts a connector's flow after its pen reveal finishes, plus `delay`. Deleting a scene removes its id from flows, and a dangling scene id is dropped with a warning on save. In the app, **Flows in this scene…** on a selected Scenes panel row edits `flow.scenes` (empty means every scene; at least one scene must remain), and **Animate connector flow** freezes the editor and live presentations without changing live replays or video exports. `canvas.query` filters with `has_flow`, and `get_state` reports `flow` on connectors that have it.
 
 Every shape and arrow is `clean` by default, in every mode; give `hand` on the call or on one shape for a hand-drawn diagram.
 
 Answer: as for `draw`.
+
+### `canvas.stencils`
+
+Drawing run: `canvas.stencils(args)`, without `id` and `revision`.
+
+Searches the installed, enabled shape packs for path stencils and icons. Read-only: the drawing's revision does not change and nothing is saved.
+
+| Argument | Meaning |
+|---|---|
+| `query` | Words matched against name, keywords, category and pack name; empty lists everything (default). |
+| `pack` | Only shapes from this pack id, such as `bpmn` or `kubernetes`. |
+| `category` | Only shapes in this category id. |
+| `limit` | Most results to return, 1 to 100 (default 20). |
+
+Answer: an array of `{stencil, name, pack, category, type, size, ports, keywords}`. `stencil` is `pack/id`, ready for a `shape` item or `canvas.revise`; `type` is `path`, `icon` or `component`; `ports` lists `{name, at}` fractions. Example: `canvas.stencils({ query: 'gateway', pack: 'bpmn', limit: 5 })` returns the BPMN gateways.
 
 ### `canvas.diagram`
 
@@ -362,7 +386,9 @@ Changes what is already there, without drawing it again. Every change is in one 
 | `rotate` | Each `{ids, degrees, about}`. A moved, scaled or turned outline takes its colour areas (from `fill`) along. |
 | `recolor` | Each `{ids, colors}`: `colors` maps a stamp palette entry name (such as `Colour 1` or `Brand`) to a `#rrggbb` colour. The elements of `ids` tagged with that entry (their fill, outline or text colour, and an SVG picture's colour drawn under it) take the colour. Only those elements change, and the stamp file does not. A name the elements do not have is refused, and the error lists the names they have. Use it to recolour a placed stamp's copy. |
 | `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `font`, `font_size`, `align`, `text_color` (label colour), `corner_radius`, `route` (connector), `dash`, `fill_angle`, `flow` (lines and arrows only; `true`, `false` or the same settings object as an arrow in `shapes`, refused on other kinds), `head`, `tail` (connector ends), `relation` (connector; `none` clears it), `start_label`, `end_label` (connector end text; empty clears), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
-| `replace` | Each `{id, d, points, closed, color, size, label, at, box, pressure, style}`: a new path or points for the same id. `box` `[w, h]` resizes a shape, and `at` `[x, y]` moves its top left, so a `text` or box can be resized without redrawing it. `pressure` gives per-point widths for a new line; `style` takes the look fields (`brush`, `color`, `size`, `hand`, `fill`, `fill_style`, `fill_angle`, `opacity`, `dash`, `stage`, `group`, `closed`). A colour area that filled exactly this closed outline takes its new shape; one filled from several strokes gets a `stale_fill` warning naming it, so delete it and fill again. |
+| `replace` | Each `{id, d, points, closed, color, size, label, at, box, pressure, style}` (also `stencil` and `look` to change the shape as above): a new path or points for the same id. `box` `[w, h]` resizes a shape, and `at` `[x, y]` moves its top left, so a `text` or box can be resized without redrawing it. `pressure` gives per-point widths for a new line; `style` takes the look fields (`brush`, `color`, `size`, `hand`, `fill`, `fill_style`, `fill_angle`, `opacity`, `dash`, `stage`, `group`, `closed`). A colour area that filled exactly this closed outline takes its new shape; one filled from several strokes gets a `stale_fill` warning naming it, so delete it and fill again. |
+| `ports` | Each `{ids, ports}`: sets the named connection points of those elements. `ports` is a list of `{name, at}` fractions, `"box"` or `"none"` (empty clears); only shape, image, rect, ellipse, diamond, database, sticky, frame and UML kinds accept them. Connectors bound to a changed port are re-synced to its new fraction. |
+| `stencil` | Each `{ids, stencil, look?}`: replaces the elements' shape or icon with the stencil `'pack/id'`, like Change shape…; keeps position, size (or aspect-fits when the new shape keeps aspect), label, style overrides, group, parent and bindings. A bound end with a port name is rebound to the same-named new port, else the nearest, else the edge. `look` selects `picture` or `ink` for an icon stencil. |
 | `delete` | Element ids or group names to delete. |
 | `duplicate` | Each `{ids, by, children, group}`: copies the elements, and their children unless `children` is false, by `by` (default `[20, 20]`). Copies get fresh ids and groups; a binding between copies points at the copies, and an end left outside them is dropped. `group` puts the copies in one named group. |
 | `group` | Each `{ids, name}`: puts the elements in one group. Without `name` a fresh name is made, and at least two ids are needed; with a name, one element may be added to an existing group. |
@@ -766,8 +792,23 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
 | `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |
+| `narration` | `mp4` and `gif`: speak scene narration. Default on when the drawing has scene narration and Settings > Voice has an engine, otherwise off; `false` leaves the video silent. `true` with no narrated scene is an error; with no engine or an unallowed remote speech host the export is refused before rendering. The export must follow scenes (a fixed camera, or a single-scene/outside scope that forces a fixed camera, is refused with "Narration needs the camera on the scenes. Choose camera Scenes." before any synthesis or speech-server request). |
+| `subtitles` | `mp4` and `gif` narration: a list containing any of `burned` (caption cue burned into frames; the default when narration is on), `track` (`mov_text` subtitle stream in the MP4) and `files` (`.srt` and `.vtt` beside an MP4). Pass `[]` for none. Track and files apply to MP4 only; a GIF has no sound and can burn captions only. Refused on stills. |
+| `voice` | A voice id for this export, overriding the drawing's voice; understood by the configured engine in Settings > Voice. Empty is treated as absent. |
 
-Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). For a project drawing it also gives `relative_path`, such as `.crtalo/drawings/export/fox-drawing-001.png`, counted from `folder`. Answer for `mp4` and `gif`: `status` `running`, `stage` `exporting` and `flow`. In videos, flowing connectors animate during their scene's cue in scene replays/slideshows (or after each connector is drawn in a document replay) and keep moving through the finished hold; `flow: false` keeps them still, and still formats never draw particles.
+Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). For a project drawing it also gives `relative_path`, such as `.crtalo/drawings/export/fox-drawing-001.png`, counted from `folder`. Answer for `mp4` and `gif`: `status` `running`, `stage` `exporting` and `flow`; `notes` lists any initial notes (such as a GIF having no sound). In videos, flowing connectors animate during their scene's cue in scene replays/slideshows (or after each connector is drawn in a document replay) and keep moving through the finished hold; `flow: false` keeps them still, and still formats never draw particles. A narrated video's job answer adds `narration` (`scenes`, `seconds`, `engine`, `leaves_machine`) and, with `files`, `srt_path` and `vtt_path`; while speaking, `progress` reads `"speaking 2/5"`. When narration makes a video requested with `seconds` run longer, the finished job's `notes` includes `Narration needs X s; the video is X s, not Y s.`
+
+### `crtalo.voices`
+
+Service-level run: `crtalo.voices()` (no arguments; read-only).
+
+Answers the configured narration voice engine: `engine` (`none`, `command` or `http`), `voices` (the engine's voice ids, possibly empty; the command engine has none) and `leaves_machine` (the remote host narration text would be sent to, or `null` for local programs and loopback servers). With engine `none` it answers `{engine: "none", voices: [], leaves_machine: null}`. A missing program, unset key or unallowed remote host is an error that says what to fix; an unallowed remote host refuses before any voice-list request, so allow it in Settings > Voice first. Voices come from the engine's optional voice-list program for a local program, or `GET {base_url}/audio/voices` for a speech server.
+
+### `crtalo.narration_plan`
+
+Service-level run: `crtalo.narration_plan({id})` (read-only); `id` is the drawing.
+
+Checks narration timing without rendering. Answers per narrated scene `{id, order, label, chars, seconds, cached, start}` in scene order, plus `count`, `chars`, `seconds` (total spoken seconds), `cached`, `duration` (natural Draw plan length), `starts` (scene id to start seconds), `engine` and `leaves_machine`. `seconds` is the cached clip length when the clip is cached and an estimate at 15 characters per second otherwise; `cached` is true only when every narrated scene's clip is cached, so an empty drawing reads false. `start`/`starts` are from the natural Draw plan at speed 1 with the overview rest, where each clip starts when the camera has arrived plus the drawing's `lead_in`. If the voice settings are invalid, the answer also carries `engine_error`; nothing is spoken or sent.
 
 ### `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`
 
@@ -787,7 +828,7 @@ Waits for a job (an export, or a `crtalo.create_drawing` plan) and returns it.
 | `seconds` | How long to wait, up to 60 (default 20). Returns earlier when the job is no longer running; a long render can still be `running` when it returns, so call `crtalo.wait` again. |
 | `preview` | `true` (default) includes the preview picture when there is one. |
 
-Answer: the job: `id`, `status`, `stage`, `error`, `document_path`, `png_path`, `mp4_path`, `gif_path`, and `progress` (the latest `crtalo.progress` step: `step`, `note`, `at`, `revision`, `look`). A background job that paused at `crtalo.ask` (or `on_error: "pause"`) answers `status: "waiting"`, `kind`, `run`, `question`, `options`, `findings`, `error`, `failed_call` and its crop/error pictures as image content items; continue it with `script {resume: run, answer}`. A job with a `look: true` progress snapshot carries that picture as an image content item too.
+Answer: the job: `id`, `status`, `stage`, `error`, `document_path`, `png_path`, `mp4_path`, `gif_path`, `notes` (when any: initial export notes plus a narrated video's longer-length note, such as `Narration needs 3 s; the video is 3 s, not 2 s.`), and `progress` (the latest `crtalo.progress` step: `step`, `note`, `at`, `revision`, `look`; a narrated export reads `"speaking 2/5"` while it synthesizes). A narrated video also carries `narration` (`scenes`, `seconds`, `engine`, `leaves_machine`) and, when files were asked for, `srt_path` and `vtt_path`. A background job that paused at `crtalo.ask` (or `on_error: "pause"`) answers `status: "waiting"`, `kind`, `run`, `question`, `options`, `findings`, `error`, `failed_call` and its crop/error pictures as image content items; continue it with `script {resume: run, answer}`. A job with a `look: true` progress snapshot carries that picture as an image content item too.
 
 ### `crtalo.list`
 
@@ -853,6 +894,14 @@ Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the 
 | Argument | Meaning |
 |---|---|
 | `path` | Absolute path of a `.rune-canvas.json` file inside the import folder. Links, `..` parts, files over 64 MiB and images that do not match their names are refused. |
+
+### `crtalo.packs`
+
+Service-level run: `crtalo.packs()`. Also readable in drawing runs; takes no arguments.
+
+Lists the installed shape packs, bundled and user, with their licence, whether each is enabled, and shape count. Packs are local files; nothing is downloaded.
+
+Answer: `{packs, broken}`. Each pack has `id`, `name`, `version`, `description`, `license` (`name`, optional `url` and `attribution`), `enabled`, `source` (`bundled` or the user `pack.json` path) and `shapes` (the shape count). `broken` lists user packs that failed validation with `id`, `path` and `error`.
 
 ### `script` tool
 

@@ -1703,6 +1703,7 @@ pub fn end_label_placed(
         font: font(e),
         size: e.style.font_size.unwrap_or(13.0) * END_LABEL_SCALE,
         weight: crate::render::text::weight(e, 500.0),
+        italic: crate::render::text::italic(e),
     };
     let wrapped = crate::render::text::wrap(content, look, 180.0_f32.max(look.size * 8.0), 8);
     let width = wrapped
@@ -1914,6 +1915,7 @@ fn wrapped_lines(text: &str, size: f32, width: f32) -> usize {
         font: Font::Sans,
         size,
         weight: 400.0,
+        italic: false,
     };
     if text.len() > 4_096 {
         let whole = crate::render::text::advance(text, look);

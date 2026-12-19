@@ -3,15 +3,14 @@
 [Back to feature tour](../features.md)
 
 Crtalo ships with bundled **shape packs**: vector stencils for flowcharts, BPMN, C4 architecture,
-network and cloud diagrams, and our own Kubernetes pictograms. Every shape is drawn for Crtalo
-under the MIT licence, expands
+network and cloud diagrams, and our own Kubernetes, AWS, Azure and GCP pictograms. Every shape is
+drawn for Crtalo under the MIT licence, expands
 through the ordinary `shape` element, so the current hand and brush apply to its outline, and
 carries its own ports, label placement and default size. Drawings never depend on a pack being
 installed: a placed shape saves its outline, ports and style in the drawing.
 
-This page covers the bundled packs, the pack file format and the `crtalo pack` command line. The
-interactive Shapes panel and the `canvas.stencils` script functions are documented with those
-packages.
+This page covers the bundled packs, the pack file format, the `crtalo pack` command line and the
+script API (`canvas.stencils`, `crtalo.packs`, stencil placement, ports and Change shape).
 
 ## Bundled packs
 
@@ -24,15 +23,22 @@ packages.
 | **Network** (`network`) | 26 | Line-icon devices and infrastructure: server, rack, desktop, laptop, phone, tablet, printer, router, switch, firewall, load balancer, wireless access point, cloud, internet globe, database, storage, users, user, lock, key, mail, API, browser window, terminal, container and virtual machine. |
 | **Cloud (generic)** (`cloud`) | 22 | Vendor-neutral cloud architecture: compute, function, container service, Kubernetes cluster, queue, topic/stream, object bucket, block storage, CDN, DNS, API gateway, cache, SQL database, NoSQL database, data warehouse, identity, secrets, monitoring, logs, VPC/network boundary, region boundary and zone boundary. |
 | **Kubernetes** (`kubernetes`) | 30 | Crtalo's own line-icon pictograms on a soft blue badge: cluster, control plane, node, namespace frame, pod, deployment, replica set, stateful set, daemon set, job, cron job, container, init container, sidecar, horizontal pod autoscaler, service, ingress, gateway, network policy, config map, secret, service account, role and role binding, persistent volume and claim, storage class, custom resource definition, operator and Helm chart. |
+| **AWS** (`aws`) | 48 | Crtalo's own line-icon pictograms on a warm sand badge: account, region, availability zone, VPC and subnet dashed frames, EC2, Auto Scaling, Lambda, ECS, EKS, Fargate, S3, EBS, EFS, RDS, Aurora, DynamoDB, ElastiCache, Redshift, SQS, SNS, EventBridge, Kinesis, Step Functions, API Gateway, CloudFront, Route 53, Elastic Load Balancing, Application and Network Load Balancers, IAM, Cognito, KMS, Secrets Manager, WAF, Shield, CloudWatch, CloudTrail, Bedrock, SageMaker, Glue, Athena, Lake Formation, Internet, NAT and Transit gateways, Direct Connect and VPN. |
+| **Azure** (`azure`) | 40 | Crtalo's own line-icon pictograms on a soft cyan badge: subscription, resource group, region, VNet and subnet dashed frames, Virtual Machines, VM Scale Sets, App Service, Functions, AKS, Container Apps, Container Instances, Blob Storage, Files, Disks, SQL Database, Cosmos DB, Cache for Redis, Synapse, Service Bus, Event Grid, Event Hubs, Logic Apps, API Management, Front Door, CDN, DNS, Load Balancer, Application Gateway, Entra ID, Key Vault, Monitor, Log Analytics, Sentinel, Firewall, OpenAI, Machine Learning, Data Factory, VPN Gateway and ExpressRoute. |
+| **GCP** (`gcp`) | 40 | Crtalo's own line-icon pictograms on a soft mint badge: organization, project, region, zone and VPC dashed frames, Compute Engine, Managed Instance Groups, Cloud Functions, App Engine, GKE, Cloud Run, Cloud Storage, Persistent Disk, Filestore, Cloud SQL, Spanner, Firestore, Bigtable, Memorystore, Pub/Sub, Eventarc, Workflows, API Gateway, Apigee, Cloud CDN, Cloud DNS, Cloud Load Balancing, Cloud NAT, Cloud VPN, Interconnect, IAM, Secret Manager, KMS, Cloud Monitoring, Cloud Logging, Cloud Armor, BigQuery, Dataflow, Dataproc and Vertex AI. |
 
 Each shape has a category, search keywords, a default size in world units, a label position
 (`inside`, `below`, `above`, `right` or `none`) and ports. Most use the four midpoint ports
 `n`, `e`, `s`, `w`; shapes with slanted edges carry ports on their real outline. Icons keep their
 aspect ratio; boxes and frames stretch.
 
-The Kubernetes pictograms are original Crtalo artwork drawn from each service's concept (a cube
-for a container, a padlock for a secret, a clock for a cron job), never copied or traced from
-vendor icons. They share one flat blue accent token, `$k8s`, used only for the badge fill.
+The Kubernetes, AWS, Azure and GCP pictograms are original Crtalo artwork drawn from each
+service's concept (a cube for a container, a padlock for a secret, a clock for a cron job, a bucket
+for object storage, f(x) for functions, stacked platters for disks, a balance scale for load
+balancing), never copied or traced from vendor icons. Kubernetes shares one flat blue accent
+token, `$k8s`, AWS one warm sand token, `$aws`, Azure one soft cyan token, `$azure`, and GCP one
+soft mint token, `$gcp`, each used only for the badge and frame fill; AWS, Azure and GCP boundary
+frames carry a small corner emblem of their concept.
 
 ### C4 colours
 
@@ -75,6 +81,30 @@ The SVG importer used for diagrams and Ink handles the SVG that icon sets tend t
 skipped with a warning); gradients and other `url(#…)` paints use the average of the gradient's
 stop colours as a flat fill with one warning; and a root `clip-path` that is exactly the full
 viewBox is ignored.
+
+## Script API
+
+Inside `script`, stencils are looked up and placed through the ordinary drawing tools:
+
+- **Search:** `canvas.stencils({ query?, pack?, category?, limit? })` reads the enabled packs and answers `[{stencil, name, pack, category, type, size, ports, keywords}]`. `stencil` is `pack/id`; `limit` defaults to 20 and is at most 100. The call is read-only and spends no revision. `crtalo.packs()` lists every installed pack with its `id`, `name`, `version`, `license`, `enabled`, `source` and `shapes` count, plus any broken user packs under `broken`.
+- **Place a stencil:** a `canvas.shapes` item with `kind: 'shape'` and `stencil: 'bpmn/gateway-exclusive'` takes its size, style (`paper`, `ink` or a `$token` resolved against the drawing's tokens, else the pack's) and named ports from the pack unless the call gives `box`, `color`, `fill`, `size`, `ports` and so on. `stencil: 'flowchart/process'` is a path shape; an icon pack stencil with `look: 'picture'` becomes an image (with its label as a grouped text element) and `look: 'ink'` becomes a `shape` with the marker wash. Omitting `look` uses the Settings default. Unknown stencils are refused with the five closest `pack/id` matches.
+- **Hand-made shapes:** a `kind: 'shape'` item may instead give `parts` (up to 64 parts, unit-box `M L H V C Q Z` paths, `paint` `outline`/`stroke`/`ink`/`fill`, optional `dash`, `width` and `fill_rule`) for a one-off path shape. `keep_aspect`, `label_at` and `label_box` work on pack and hand-made shapes.
+- **Ports on arrows:** `from: {id, port: 'e'}` and `to: {id, port: 'n'}` bind an arrow end to a named connection point; the binding saves both the port name and its fractional anchor, so it follows resizes.
+- **Change shape and ports:** `canvas.revise({ stencil: [{ ids, stencil, look? }] })` replaces a shape or icon in place, keeping position, size (aspect-fit when the new shape keeps aspect), label, style overrides, group, parent and bindings; each port-bound end is rebound to the same-named new port, else the nearest, else the edge. `canvas.revise({ ports: [{ ids, ports }] })` sets `{name, at}` ports (or `"box"` / `"none"`) on any element kind that allows them and re-syncs bound connectors.
+
+```js
+const gateways = canvas.stencils({ query: 'gateway', pack: 'bpmn', limit: 5 });
+canvas.shapes({
+  shapes: [
+    { id: 'check', kind: 'shape', stencil: 'bpmn/gateway-exclusive', at: [120, 160], label: 'Valid?' },
+    { id: 'ok', kind: 'shape', stencil: 'flowchart/process', at: [360, 160], label: 'Approve' },
+  ],
+  arrows: [{ id: 'yes', from: { id: 'check', port: 'e' }, to: { id: 'ok', port: 'w' }, label: 'yes' }],
+});
+canvas.revise({ stencil: [{ ids: ['check'], stencil: 'bpmn/gateway-parallel' }] });
+```
+
+The skill's `architecture.md` and `diagrams.md` cover when to use stencils and ports, and when to prefer the Ink or Picture look.
 
 ## Pack file format
 
@@ -147,10 +177,11 @@ JSON, while the UML pack ships as its own JSON file:
   with markers) are generated from the tables in `bpmn.py`.
 - `python3 assets/packs/src/generate.py` writes `assets/packs/<id>.crtalo-pack.json` for those five
   packs; `--only bpmn` builds one, and `--check` verifies the checked-in JSON is current.
-- The platform packs (currently `kubernetes`) use a small table per pack,
-  `assets/packs/src/<pack>.toml`, plus the shared original-glyph library
+- The platform packs (currently `kubernetes`, `aws`, `azure` and `gcp`) use a small table per
+  pack, `assets/packs/src/<pack>.toml`, plus the shared original-glyph library
   `assets/packs/src/pictograms.svgpaths` (drawn around the badge's inner area). The builder
-  `assets/packs/src/pictogram_pack.py` wraps each glyph in the pack's badge and accent token;
+  `assets/packs/src/pictogram_pack.py` wraps each glyph in the pack's badge and accent token, and
+  can scale a glyph into a corner emblem for dashed frames;
   `python3 assets/packs/src/generate_platform.py` writes the JSON, accepts `--only <pack>`, and
   `--check` fails if it is stale.
 

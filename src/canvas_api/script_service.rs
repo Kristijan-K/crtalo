@@ -135,6 +135,16 @@ pub(crate) fn templates_list(args: &Value) -> Result<Value, String> {
     Ok(json!({"templates": crate::templates::list()}))
 }
 
+/// `crtalo.packs()`: installed shape packs with their licence, enabled state and shape counts.
+/// Local files only; nothing is downloaded. Takes no arguments.
+pub(crate) fn packs(args: &Value) -> Result<Value, String> {
+    let none = args.is_null() || args.as_object().is_some_and(serde_json::Map::is_empty);
+    if !none {
+        return Err("crtalo.packs takes no arguments".into());
+    }
+    Ok(super::stencils::packs_json(&crate::packs::Registry::load()))
+}
+
 /// `crtalo.skill(file)` or `crtalo.skill({file})`: one reference file of the crtalo skill.
 pub(crate) fn skill(args: &Value) -> Result<Value, String> {
     let arguments = match args {
@@ -190,6 +200,7 @@ mod tests {
             "style",
             "styles.list",
             "templates.list",
+            "packs",
             "documents.status",
         ] {
             assert!(refusal(name, false).is_none(), "{name}");

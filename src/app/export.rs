@@ -5,7 +5,7 @@
 //! calls the same renderer, so a visible option is never silently ignored and redactions are
 //! applied by the one shared rendering path.
 use super::{AppState, Modal};
-use crate::ai::{self, Event};
+use crate::ai::{self, Event, VoiceEngine, VoiceSettings};
 use crate::canvas_api::{ExportFormat, ExportRequest, plan, render};
 use crate::export::pages;
 use crate::export::spec::{self, Camera, Crop, ExportScope, Motion, Orientation, Pages, Theme};
@@ -13,7 +13,10 @@ use crate::replay::ReplayPace;
 use crate::scene::Document;
 use crate::scene_plan::{Rest, ScenePlan, Style};
 use rune::{FileDialogOptions, TextEdit, Tx};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The reserved session id of export progress Events, which the status line shows.
+pub(super) const EXPORT_PROGRESS_SESSION: &str = "crtalo-export";
 
 /// Whether an export uses the drawing's own proportions or an exact output size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,6 +84,15 @@ pub struct ExportState {
     pub pages: Pages,
     /// The drawing shown by the replay bar, rather than the current editable document.
     pub from_replay: bool,
+    /// Whether scene narration is spoken in this video. On by default when the drawing has
+    /// narration and a voice engine is configured, off otherwise.
+    pub narration: bool,
+    /// Burn the active narration cue into the picture.
+    pub narration_burned: bool,
+    /// Add a mov_text subtitle track to the MP4.
+    pub narration_track: bool,
+    /// Write `.srt` and `.vtt` files beside the MP4.
+    pub narration_files: bool,
     /// Why the last attempt did not start; shown in the dialog.
     pub error: Option<String>,
 }
@@ -116,6 +128,10 @@ impl ExportState {
             captions: false,
             pages: Pages::One,
             from_replay: false,
+            narration: false,
+            narration_burned: true,
+            narration_track: false,
+            narration_files: false,
             error: None,
         }
     }
@@ -160,7 +176,121 @@ fn seconds_text(seconds: f64, longest: f64) -> String {
     }
 }
 
+fn document_has_narration(document: &Document) -> bool {
+    crate::scenes::scenes(document)
+        .iter()
+        .any(|scene| scene.narration.is_some())
+}
+
+/// One narration action for the export worker: subtitle outputs and whether it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NarrationJob {
+    burned: bool,
+    track: bool,
+    files: bool,
+}
+
+fn clock_text(seconds: f32) -> String {
+    let total = seconds.max(0.0).round() as u32;
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
 impl AppState {
+    /// Whether the drawing this export draws has any scene narration.
+    pub fn export_has_narration(&self) -> bool {
+        document_has_narration(self.export_document())
+    }
+
+    /// Whether the dialog offers narration: a video of a drawing with narrated scenes.
+    pub fn export_offers_narration(&self) -> bool {
+        self.export.format.is_video() && self.export_has_narration()
+    }
+
+    pub fn toggle_export_narration(&mut self) {
+        self.export.narration = !self.export.narration;
+        self.export.error = None;
+    }
+
+    pub fn toggle_export_narration_burned(&mut self) {
+        self.export.narration_burned = !self.export.narration_burned;
+        self.export.error = None;
+    }
+
+    pub fn toggle_export_narration_track(&mut self) {
+        self.export.narration_track = !self.export.narration_track;
+        self.export.error = None;
+    }
+
+    pub fn toggle_export_narration_files(&mut self) {
+        self.export.narration_files = !self.export.narration_files;
+        self.export.error = None;
+    }
+
+    /// Spoken seconds for each narrated scene: exact when its clip is cached, otherwise the
+    /// 15 chars/s estimate. Returns `(scene count, total seconds, every clip cached)`.
+    pub fn export_narration_stats(&self) -> Option<(usize, f32, bool)> {
+        let document = self.export_document();
+        let scenes = crate::scenes::scenes(document);
+        let narrated: Vec<_> = scenes
+            .into_iter()
+            .filter(|scene| scene.narration.is_some())
+            .collect();
+        if narrated.is_empty() {
+            return None;
+        }
+        let settings = &self.settings.voice;
+        let engine = if settings.engine == VoiceEngine::None {
+            None
+        } else {
+            crate::voice::engine(settings).ok()
+        };
+        let meta = document.meta.narration.clone().unwrap_or_default();
+        let mut seconds = 0.0f32;
+        let mut cached = true;
+        for scene in &narrated {
+            let text = scene.narration.clone().unwrap_or_default();
+            let request = crate::voice::SpeechRequest {
+                text: text.clone(),
+                voice: meta.voice.clone(),
+                rate: meta.rate,
+            };
+            match engine
+                .as_ref()
+                .and_then(|engine| crate::voice::cached_clip(&**engine, &request))
+            {
+                Some(clip) => seconds += clip.seconds,
+                None => {
+                    cached = false;
+                    seconds += crate::voice::estimate_seconds(&text);
+                }
+            }
+        }
+        Some((narrated.len(), seconds, cached))
+    }
+
+    /// The dialog's narration status line: "Narration: 5 scenes · about 1:12" while clips are
+    /// estimated, or "Narration: 5 scenes · 1:12" once they are cached.
+    pub fn export_narration_summary(&self) -> Option<String> {
+        let (count, seconds, cached) = self.export_narration_stats()?;
+        let scenes = if count == 1 { "scene" } else { "scenes" };
+        let about = if cached { "" } else { "about " };
+        Some(format!(
+            "Narration: {count} {scenes} · {about}{}",
+            clock_text(seconds)
+        ))
+    }
+
+    /// With a non-loopback speech server, the warning the dialog shows: narration text is sent
+    /// to that host (after the person allows it in Settings > Voice).
+    pub fn export_narration_warning(&self) -> Option<String> {
+        let settings = &self.settings.voice;
+        if settings.engine != VoiceEngine::Http {
+            return None;
+        }
+        let (host, loopback) = crate::app::voice_ui::base_url_host(&settings.http.base_url)?;
+        (!loopback).then(|| format!("Narration text is sent to {host}"))
+    }
+
     /// Opens the Export dialog for the current drawing.
     pub fn open_export(&mut self, format: ExportFormat) {
         if self.gesture.is_some() || self.working_jobs() > 0 {
@@ -197,6 +327,15 @@ impl AppState {
             state.width = TextEdit::new("1280");
             state.height = TextEdit::new("800");
         }
+        let engine_configured = self.settings.voice.engine != VoiceEngine::None;
+        let has_narration = if from_replay {
+            self.replay_bar
+                .as_ref()
+                .is_some_and(|bar| document_has_narration(&bar.document))
+        } else {
+            document_has_narration(&self.store.document)
+        };
+        state.narration = has_narration && engine_configured;
         self.export = state;
         self.modal = Modal::Export;
     }
@@ -630,6 +769,23 @@ impl AppState {
         } else {
             (self.store.document.clone(), false)
         };
+        let narration_active =
+            format.is_video() && self.export.narration && document_has_narration(&document);
+        if narration_active {
+            if let Err(error) = crate::voice::engine(&self.settings.voice) {
+                self.export.error = Some(error.to_string());
+                return;
+            }
+            if let Some(error) = crate::app::voice_ui::consent_error(&self.settings.voice) {
+                self.export.error = Some(error);
+                return;
+            }
+            if !motion.scenes {
+                self.export.error =
+                    Some("Narration needs the camera on the scenes. Choose camera Scenes.".into());
+                return;
+            }
+        }
         let selection = if crop == Crop::Selection {
             self.selected.clone()
         } else {
@@ -721,6 +877,12 @@ impl AppState {
             chrome,
             motion,
             pages,
+            voice: (*self.settings.voice).clone(),
+            narration: narration_active.then_some(NarrationJob {
+                burned: self.export.narration_burned,
+                track: self.export.narration_track,
+                files: self.export.narration_files,
+            }),
         };
         // A Slides length must leave room for every slide's glide and its least time on screen.
         if job.seconds_explicit
@@ -763,13 +925,29 @@ impl AppState {
                         ));
                         return;
                     }
-                    let note = pages::unplaced_note(unplaced);
+                    let mut notes: Vec<String> = pages::unplaced_note(unplaced).into_iter().collect();
+                    if format == ExportFormat::Gif && job.narration.is_some() {
+                        notes.push(
+                            "GIF has no sound; narration is shown as captions only if captions are burned."
+                                .into(),
+                        );
+                    }
+                    let note = (!notes.is_empty()).then(|| notes.join(" "));
                     let tx = s.tx.clone();
                     let waker = s.waker.clone();
                     s.close_export();
                     s.status = format!("Exporting {}…", format.extension().to_uppercase());
                     std::thread::spawn(move || {
-                        let result = export_worker(job, path);
+                        let result = {
+                            let mut progress = |scene: usize, total: usize| {
+                                let _ = tx.send(Event::Progress {
+                                    session_id: EXPORT_PROGRESS_SESSION.into(),
+                                    message: format!("Speaking scene {scene} of {total}…"),
+                                });
+                                ai::wake(&waker);
+                            };
+                            export_worker(job, path, &mut progress)
+                        };
                         let _ = tx.send(Event::Exported(result, note));
                         ai::wake(&waker);
                     });
@@ -802,6 +980,10 @@ struct ExportJob {
     chrome: bool,
     motion: Motion,
     pages: Pages,
+    /// The narration engine settings the worker uses; a drawing never chooses its program.
+    voice: VoiceSettings,
+    /// Whether scene narration is spoken in this export, and which subtitles it writes.
+    narration: Option<NarrationJob>,
 }
 
 impl ExportJob {
@@ -833,7 +1015,11 @@ impl ExportJob {
         )
     }
 
-    fn request(&self, frame: crate::canvas_api::look::Frame) -> ExportRequest {
+    fn request(
+        &self,
+        frame: crate::canvas_api::look::Frame,
+        narration: Option<render::Narration>,
+    ) -> ExportRequest {
         let seconds = match self.speed {
             Some(speed) => crate::canvas_api::speed_duration(
                 &self.document,
@@ -864,7 +1050,7 @@ impl ExportJob {
             page_size: self.size,
             page_scale: None,
             flow: true,
-            narration: None,
+            narration,
         }
     }
 
@@ -932,7 +1118,11 @@ impl Shot<'_> {
 /// Renders to a hidden file beside the destination, then hard-links it into place. The link refuses
 /// to replace a file created after the dialog closed, and the temporary file never outlives this
 /// call.
-fn export_worker(job: ExportJob, out: PathBuf) -> Result<PathBuf, String> {
+fn export_worker(
+    job: ExportJob,
+    out: PathBuf,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<PathBuf, String> {
     let parent = out.parent().ok_or("The file has no parent directory")?;
     let temporary = parent.join(format!(
         ".crtalo-export-{}.{}",
@@ -943,7 +1133,11 @@ fn export_worker(job: ExportJob, out: PathBuf) -> Result<PathBuf, String> {
     render::private_directory(&directory)?;
     let assets = [job.folder.clone()];
     let frame = job.frame();
-    let request = job.request(frame);
+    let narration = match &job.narration {
+        Some(spec) => speak_narration(&job.document, &job.voice, spec, &mut *progress)?,
+        None => None,
+    };
+    let request = job.request(frame, narration);
     let shot = render::Shot {
         document: &job.document,
         assets: &assets,
@@ -957,23 +1151,104 @@ fn export_worker(job: ExportJob, out: PathBuf) -> Result<PathBuf, String> {
     };
     let made = render::export(&shot, &request, &temporary, &directory);
     let result = made.and_then(|()| {
-        std::fs::hard_link(&temporary, &out).map_err(|e| {
-            if out.exists() {
-                format!(
-                    "Choose a new {} file to avoid overwriting an existing file.",
-                    job.format.extension().to_uppercase()
-                )
-            } else {
-                format!(
-                    "Cannot save the {}: {e}",
-                    job.format.extension().to_uppercase()
-                )
-            }
-        })
+        std::fs::hard_link(&temporary, &out)
+            .map_err(|e| {
+                if out.exists() {
+                    format!(
+                        "Choose a new {} file to avoid overwriting an existing file.",
+                        job.format.extension().to_uppercase()
+                    )
+                } else {
+                    format!(
+                        "Cannot save the {}: {e}",
+                        job.format.extension().to_uppercase()
+                    )
+                }
+            })
+            .and_then(|()| {
+                publish_subtitles(&temporary, &out).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&out);
+                })
+            })
     });
-    let _ = std::fs::remove_file(&temporary);
+    for path in [
+        temporary.clone(),
+        temporary.with_extension("srt"),
+        temporary.with_extension("vtt"),
+    ] {
+        let _ = std::fs::remove_file(path);
+    }
     result?;
     Ok(out)
+}
+
+/// Moves the `.srt` and `.vtt` files the renderer wrote beside the hidden part file to sit
+/// beside the chosen MP4.
+fn publish_subtitles(temporary: &Path, out: &Path) -> Result<(), String> {
+    for extension in ["srt", "vtt"] {
+        let from = temporary.with_extension(extension);
+        if !from.is_file() {
+            continue;
+        }
+        let to = out.with_extension(extension);
+        if to.exists() {
+            return Err(format!(
+                "Choose a new {} file to avoid overwriting an existing file.",
+                extension.to_uppercase()
+            ));
+        }
+        std::fs::rename(&from, &to).map_err(|error| {
+            format!("Cannot save the {} file: {error}", extension.to_uppercase())
+        })?;
+    }
+    Ok(())
+}
+
+/// Synthesizes each narrated scene with the configured engine and builds the renderer's
+/// narration track. Runs in the export worker before the render starts.
+fn speak_narration(
+    document: &Document,
+    settings: &VoiceSettings,
+    spec: &NarrationJob,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Option<render::Narration>, String> {
+    let scenes = crate::scenes::scenes(document);
+    let narrated: Vec<_> = scenes
+        .into_iter()
+        .filter(|scene| scene.narration.is_some())
+        .collect();
+    if narrated.is_empty() {
+        return Ok(None);
+    }
+    if let Some(error) = crate::app::voice_ui::consent_error(settings) {
+        return Err(error);
+    }
+    let engine = crate::voice::engine(settings).map_err(|e| e.to_string())?;
+    let meta = document.meta.narration.clone().unwrap_or_default();
+    let total = narrated.len();
+    let mut clips = Vec::with_capacity(total);
+    for (index, scene) in narrated.into_iter().enumerate() {
+        progress(index + 1, total);
+        let request = crate::voice::SpeechRequest {
+            text: scene.narration.unwrap_or_default(),
+            voice: meta.voice.clone(),
+            rate: meta.rate,
+        };
+        let clip = crate::voice::speak(&*engine, &request).map_err(|e| e.to_string())?;
+        clips.push(render::NarrationClip {
+            scene: scene.id,
+            path: clip.path,
+            seconds: clip.seconds,
+        });
+    }
+    Ok(Some(render::Narration {
+        clips,
+        lead_in: meta.lead_in,
+        tail: meta.tail,
+        burn: spec.burned,
+        track: spec.track,
+        files: spec.files,
+    }))
 }
 
 #[cfg(test)]
@@ -1263,6 +1538,8 @@ mod tests {
             chrome: false,
             motion: Motion::default(),
             pages: Pages::One,
+            voice: VoiceSettings::default(),
+            narration: None,
         };
         let all = job(ExportScope::Everything, Vec::new()).frame();
         assert!(all.world[0] < 100.0 && all.world[0] + all.world[2] > 500.0);
@@ -1353,6 +1630,8 @@ mod slides_tests {
             chrome: false,
             motion: timing.motion,
             pages: Pages::One,
+            voice: VoiceSettings::default(),
+            narration: None,
         }
     }
 
@@ -1441,7 +1720,7 @@ mod slides_tests {
         s.set_export_pace(ExportPaceMode::Natural);
         let preview = s.export_preview_seconds().expect("a Slides preview");
         let job = job_of(&s);
-        let rendered = job.request(job.frame()).seconds;
+        let rendered = job.request(job.frame(), None).seconds;
         assert!((preview - rendered).abs() < 1e-3, "{preview} vs {rendered}");
         // With a length asked for, the preview is not offered: the typed length is the length.
         s.set_export_pace(ExportPaceMode::Length);
@@ -1488,5 +1767,171 @@ mod slides_tests {
         assert_eq!(parse_hold(&TextEdit::new("45"), Style::Draw), None);
         assert_eq!(parse_hold(&TextEdit::new("45"), Style::Slides), Some(45.0));
         assert_eq!(parse_hold(&TextEdit::new("0.2"), Style::Slides), None);
+    }
+
+    fn narrated_scenes(count: usize, chars_each: usize) -> Document {
+        let mut document = Document::default();
+        for index in 0..count {
+            let mut scene = crate::scene::Element::new("scene", index as f32 * 500.0, 0.0);
+            scene.id = format!("s{index}");
+            (scene.w, scene.h) = (400.0, 300.0);
+            scene.label = Some(format!("Part {}", index + 1));
+            scene.scene = Some(crate::scene::SceneSettings {
+                order: index as u32 + 1,
+                narration: Some("a".repeat(chars_each)),
+                ..Default::default()
+            });
+            document.elements.push(scene);
+        }
+        document
+    }
+
+    #[test]
+    fn a_narrated_video_offers_narration_on_by_default_only_with_an_engine() {
+        let mut s = state();
+        s.store.document = narrated_scenes(2, 30);
+        s.settings.voice.engine = VoiceEngine::Command;
+        s.open_export(ExportFormat::Mp4);
+        assert!(s.export_offers_narration());
+        assert!(s.export.narration, "a configured engine turns narration on");
+        assert!(s.export.narration_burned);
+        assert!(!s.export.narration_track && !s.export.narration_files);
+        assert!(
+            s.export_narration_summary()
+                .is_some_and(|summary| summary.starts_with("Narration: 2 scenes · about ")),
+            "{:?}",
+            s.export_narration_summary()
+        );
+        // A still has no narration row; one scene or a silent drawing has none either.
+        s.set_export_format(ExportFormat::Png);
+        assert!(!s.export_offers_narration());
+        s.set_export_format(ExportFormat::Mp4);
+        assert!(s.export_offers_narration());
+        s.settings.voice.engine = VoiceEngine::None;
+        s.close_export();
+        s.open_export(ExportFormat::Mp4);
+        assert!(!s.export.narration, "no engine: narration starts off");
+        assert!(s.export_offers_narration(), "the row is still offered");
+        s.close_export();
+        s.store.document = Document::default();
+        s.open_export(ExportFormat::Mp4);
+        assert!(!s.export_offers_narration());
+        s.export.narration = true;
+        assert!(s.export.narration);
+    }
+
+    #[test]
+    fn narration_estimate_turns_characters_into_minutes_and_toggles_subtitles() {
+        let mut s = state();
+        s.store.document = narrated_scenes(5, 216);
+        s.settings.voice.engine = VoiceEngine::Command;
+        s.open_export(ExportFormat::Mp4);
+        assert_eq!(
+            s.export_narration_summary().as_deref(),
+            Some("Narration: 5 scenes · about 1:12")
+        );
+        let (count, seconds, cached) = s.export_narration_stats().unwrap();
+        assert_eq!(count, 5);
+        assert!((seconds - 72.0).abs() < 0.01, "{seconds}");
+        assert!(!cached);
+        s.toggle_export_narration_burned();
+        s.toggle_export_narration_track();
+        s.toggle_export_narration_files();
+        assert!(!s.export.narration_burned);
+        assert!(s.export.narration_track);
+        assert!(s.export.narration_files);
+        s.toggle_export_narration();
+        assert!(!s.export.narration);
+        s.toggle_export_narration();
+        assert!(s.export.narration);
+    }
+
+    #[test]
+    fn a_remote_speech_server_shows_where_narration_text_is_sent_and_needs_consent() {
+        let mut s = state();
+        s.store.document = narrated_scenes(1, 30);
+        s.settings.voice.engine = VoiceEngine::Http;
+        s.settings.voice.http = crate::ai::HttpVoice {
+            base_url: "https://api.openai.com/v1".into(),
+            model: "gpt-4o-mini-tts".into(),
+            ..Default::default()
+        };
+        s.open_export(ExportFormat::Mp4);
+        assert_eq!(
+            s.export_narration_warning().as_deref(),
+            Some("Narration text is sent to api.openai.com")
+        );
+        assert!(s.export.narration);
+        s.start_export(&mut Tx::default());
+        assert_eq!(s.modal, Modal::Export);
+        let error = s.export.error.clone().unwrap_or_default();
+        assert!(error.contains("api.openai.com"), "{error}");
+        assert!(error.contains("not allowed"), "{error}");
+        // A loopback server needs no consent and shows no warning.
+        s.settings.voice.http.base_url = "http://127.0.0.1:8880/v1".into();
+        assert_eq!(s.export_narration_warning(), None);
+        s.settings.voice.engine = VoiceEngine::None;
+        s.export.error = None;
+        s.start_export(&mut Tx::default());
+        let error = s.export.error.clone().unwrap_or_default();
+        assert!(error.contains("Voice is off"), "{error}");
+    }
+
+    #[test]
+    fn narration_needs_the_scene_camera_and_writes_its_choice_into_the_request() {
+        let mut s = state();
+        s.store.document = narrated_scenes(1, 30);
+        s.settings.voice.engine = VoiceEngine::Command;
+        s.settings.voice.command.program = "ffmpeg".into();
+        s.open_export(ExportFormat::Mp4);
+        s.set_export_camera(Camera::Fixed);
+        s.start_export(&mut Tx::default());
+        assert!(
+            s.export
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("camera")),
+            "{:?}",
+            s.export.error
+        );
+        s.set_export_camera(Camera::Scenes);
+        s.export.narration = true;
+        s.toggle_export_narration_files();
+        let timing = s.video_timing().unwrap();
+        let job = ExportJob {
+            document: s.store.document.clone(),
+            folder: PathBuf::new(),
+            mine: None,
+            format: ExportFormat::Mp4,
+            crop: Crop::Drawing,
+            scope: ExportScope::Everything,
+            only: Vec::new(),
+            selection: Vec::new(),
+            size: Some([1280, 800]),
+            dark: false,
+            seconds: timing.seconds,
+            seconds_explicit: timing.seconds_explicit,
+            speed: timing.speed,
+            show_tip: false,
+            chrome: false,
+            motion: timing.motion,
+            pages: Pages::One,
+            voice: (*s.settings.voice).clone(),
+            narration: Some(NarrationJob {
+                burned: s.export.narration_burned,
+                track: s.export.narration_track,
+                files: s.export.narration_files,
+            }),
+        };
+        let track = render::Narration {
+            clips: Vec::new(),
+            lead_in: 0.4,
+            tail: 0.6,
+            burn: true,
+            track: false,
+            files: true,
+        };
+        let request = job.request(job.frame(), Some(track.clone()));
+        assert_eq!(request.narration, Some(track));
     }
 }

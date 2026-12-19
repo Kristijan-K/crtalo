@@ -64,6 +64,10 @@ pub enum SessionKind {
     ApplyPreview,
     /// The workspace operations (`op` names one); served by headless/workspace.rs.
     Workspace,
+    /// The configured narration voice engine, its voices and whether narration leaves this machine.
+    Voices,
+    /// A drawing's narration plan: per-scene text length, estimated or cached seconds and starts.
+    NarrationPlan,
 }
 
 /// Whether a program may call the tool as `canvas.<name>(args)`.
@@ -147,8 +151,8 @@ const EDITOR_ONLY: &[Profile] = &[Profile::Editor];
 use super::schema;
 use super::{
     auto_layout, callouts, chart_edit, components, content, diagram, diagram_edit, draw, generate,
-    inspect, look, picture, pins, place, revise, scenes, shapes, stamp, state, tidy, timeline_edit,
-    work_mode,
+    inspect, look, picture, pins, place, revise, scenes, shapes, stamp, state, stencils, tidy,
+    timeline_edit, work_mode,
 };
 
 fn layout_align(draft: &mut Draft, args: &Value, host: &mut dyn Host) -> Outcome {
@@ -263,6 +267,17 @@ pub const ENTRIES: &[Entry] = &[
         draft: Some(shapes::shapes),
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
+        script: ScriptBinding::Tool,
+        legacy: false,
+    },
+    Entry {
+        name: "stencils",
+        schema: schema::stencils_tool,
+        profiles: HEADLESS_EDITOR_LIVE,
+        modes: MODE_ALL,
+        draft: Some(stencils::stencils),
+        headless: HeadlessRoute::Draft,
+        revision: Revision::ReadOnly,
         script: ScriptBinding::Tool,
         legacy: false,
     },
@@ -505,6 +520,28 @@ pub const ENTRIES: &[Entry] = &[
         legacy: false,
     },
     Entry {
+        name: "voices",
+        schema: schema::voices_tool,
+        profiles: HEADLESS,
+        modes: 0,
+        draft: None,
+        headless: HeadlessRoute::Session(SessionKind::Voices),
+        revision: Revision::Own,
+        script: ScriptBinding::NotScriptable,
+        legacy: false,
+    },
+    Entry {
+        name: "narration_plan",
+        schema: schema::narration_plan_tool,
+        profiles: HEADLESS,
+        modes: 0,
+        draft: None,
+        headless: HeadlessRoute::Session(SessionKind::NarrationPlan),
+        revision: Revision::Own,
+        script: ScriptBinding::NotScriptable,
+        legacy: false,
+    },
+    Entry {
         name: "workspace",
         schema: schema::workspace_tool,
         profiles: HEADLESS,
@@ -736,6 +773,18 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         tool: "export",
         effect: Effect::Outside,
     },
+    // Narration reads (docs/next/narrated-video.md section 8): the configured voice engine and
+    // the timing plan of a drawing's narration. Both read only; nothing is spoken or sent.
+    ServiceFn {
+        js: "voices",
+        tool: "voices",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "narration_plan",
+        tool: "narration_plan",
+        effect: Effect::ReadOnly,
+    },
     ServiceFn {
         js: "open_in_editor",
         tool: "open_in_editor",
@@ -754,6 +803,12 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
     ServiceFn {
         js: "stamps",
         tool: "stamps",
+        effect: Effect::ReadOnly,
+    },
+    // Shape packs: the installed packs, their licence, enabled state and shape counts (stencils.rs).
+    ServiceFn {
+        js: "packs",
+        tool: "script",
         effect: Effect::ReadOnly,
     },
     ServiceFn {

@@ -608,6 +608,9 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
         "templates.delete" => {
             "Deletes a template folder. Refuses any template currently held by an active job or editor."
         }
+        "packs" => {
+            "Installed shape packs: each pack's id, name, version, licence, whether it is enabled and its shape count, plus any broken user packs with the reason."
+        }
         "documents.inspect" => {
             "Admits a file from the service's import folder for a drawing and starts its probe on a worker. Answers the ticket, its state and expiry; poll it with crtalo.documents.status."
         }

@@ -725,10 +725,11 @@ impl<'a> Object<'a> {
     }
 }
 
-/// Where a connector attaches: an element ID, a point, or {id, line|row|at|mark}.
+/// Where a connector attaches: an element ID, a point, {id, line|row|at|mark}, or {id, port}.
 pub enum End {
     Point([f32; 2]),
     Element(String, Option<Anchor>),
+    Port(String, String),
 }
 
 pub fn end(value: &Value, path: &str, problems: &mut Problems) -> Option<End> {
@@ -755,6 +756,7 @@ pub fn end(value: &Value, path: &str, problems: &mut Problems) -> Option<End> {
                     ("row", &[]),
                     ("at", &["anchor"]),
                     ("mark", &[]),
+                    ("port", &[]),
                 ],
                 problems,
             );
@@ -768,6 +770,16 @@ pub fn end(value: &Value, path: &str, problems: &mut Problems) -> Option<End> {
                     .map(|n| Anchor::Row(n as u32)))
                 .or(object.pair("at", 0.0..=1.0, problems).map(Anchor::At))
                 .or(object.id("mark", problems).map(Anchor::Mark));
+            let port = object.id("port", problems);
+            if port.is_some() && anchor.is_some() {
+                problems.add(
+                    object.path("port"),
+                    "port cannot be combined with line, row, at or mark",
+                );
+            }
+            if let Some(port) = port {
+                return Some(End::Port(id, port));
+            }
             Some(End::Element(id, anchor))
         }
         other => {

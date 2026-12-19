@@ -1,7 +1,10 @@
 //! Diagram shapes with bound connectors, and alignment.
 use super::args::{self, End, Field, Object, Problems, at};
 use super::draw::{Look, fields, parent, receipt, text_width};
-use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, marks, review};
+use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, marks, review, stencils};
+use crate::ai::IconLook;
+use crate::icons::{DEFAULT_STROKE_WIDTH, IconStyle};
+use crate::packs::Registry;
 use crate::render::text::{fit_text_box, height_needed};
 use crate::scene::{
     Arrowhead, Author, Bindings, ConnectorExtras, Document, Element, FillStyle, Flow,
@@ -26,6 +29,7 @@ pub const KINDS: &[&str] = &[
     "ui_card",
     "ui_modal",
     "ui_navbar",
+    "shape",
 ];
 
 const SHAPE: &[Field] = &[
@@ -48,6 +52,13 @@ const SHAPE: &[Field] = &[
     ("parent", &[]),
     ("orientation", &[]),
     ("fields", &[]),
+    ("stencil", &[]),
+    ("parts", &[]),
+    ("look", &["icon_look"]),
+    ("ports", &[]),
+    ("keep_aspect", &[]),
+    ("label_at", &[]),
+    ("label_box", &[]),
 ];
 
 const ARROW: &[Field] = &[
@@ -408,6 +419,14 @@ fn shape_fields(own: &[Field]) -> Vec<Field> {
         .collect()
 }
 
+fn parse_icon_look(text: &str) -> Option<IconLook> {
+    match text {
+        "picture" => Some(IconLook::Picture),
+        "ink" => Some(IconLook::Ink),
+        _ => None,
+    }
+}
+
 pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
     let call = Object::read(
@@ -483,6 +502,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     let mut made: Vec<Element> = Vec::new();
     let mut lane_parents: Vec<(String, String)> = Vec::new();
     let mut fresh = HashSet::new();
+    let mut registry: Option<Registry> = None;
     for (i, item) in list.iter().enumerate() {
         let path = at("shapes", i);
         let mut object = Object::read(item, &path, &shape_item_fields, &mut problems);
@@ -495,31 +515,46 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         object.flatten("style", STYLE, &mut problems);
         let look = Look::read(&object, &mut problems).or(&defaults);
-        object.require("kind", &KINDS.join(", "), &mut problems);
-        let kind = object.one_of(
-            "kind",
-            KINDS,
-            |k| KINDS.iter().copied().find(|n| *n == k),
-            &[
-                ("rectangle", "rect"),
-                ("box", "rect"),
-                ("circle", "ellipse"),
-                ("oval", "ellipse"),
-                ("rhombus", "diamond"),
-                ("decision", "diamond"),
-                ("note", "sticky"),
-                ("button", "ui_button"),
-                ("input", "ui_input"),
-                ("card", "ui_card"),
-                ("modal", "ui_modal"),
-                ("navbar", "ui_navbar"),
-                ("label", "text"),
-                ("cylinder", "database"),
-                ("swimlane", "lane"),
-                ("erd", "erd_table"),
-            ],
-            &mut problems,
-        );
+        let kind = if !object.has("kind") && object.has("stencil") {
+            Some("shape")
+        } else {
+            object.require("kind", &KINDS.join(", "), &mut problems);
+            object.one_of(
+                "kind",
+                KINDS,
+                |k| KINDS.iter().copied().find(|n| *n == k),
+                &[
+                    ("rectangle", "rect"),
+                    ("box", "rect"),
+                    ("circle", "ellipse"),
+                    ("oval", "ellipse"),
+                    ("rhombus", "diamond"),
+                    ("decision", "diamond"),
+                    ("note", "sticky"),
+                    ("button", "ui_button"),
+                    ("input", "ui_input"),
+                    ("card", "ui_card"),
+                    ("modal", "ui_modal"),
+                    ("navbar", "ui_navbar"),
+                    ("label", "text"),
+                    ("cylinder", "database"),
+                    ("swimlane", "lane"),
+                    ("erd", "erd_table"),
+                ],
+                &mut problems,
+            )
+        };
+        let icon_look = if object.has("look") {
+            object.one_of(
+                "look",
+                &["picture", "ink"],
+                parse_icon_look,
+                &[],
+                &mut problems,
+            )
+        } else {
+            None
+        };
         let label = object.text("label", 20_000, &mut problems);
         let font_size = object.number("font_size", 4.0..=400.0, &mut problems);
         let align = object.align(&mut problems);
@@ -570,7 +605,104 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             )
             .unwrap_or_default();
         let shape_parent = object.id("parent", &mut problems);
-        let mut e = if kind == "lane" {
+        let mut extra_elements: Vec<Element> = Vec::new();
+        let mut is_picture_icon = false;
+        let mut e = if kind == "shape" {
+            let has_stencil = object.has("stencil");
+            let has_parts = object.has("parts");
+            if has_stencil && has_parts {
+                problems.add(&path, "give stencil or parts, not both");
+                continue;
+            }
+            if !has_stencil && !has_parts {
+                problems.add(&path, "kind shape needs stencil ('pack/id') or parts");
+                continue;
+            }
+            let [x, y] = corner.unwrap_or([0.0, 0.0]);
+            if has_stencil {
+                let Some(stencil_text) = object.text("stencil", 200, &mut problems) else {
+                    continue;
+                };
+                if registry.is_none() {
+                    registry = Some(Registry::load());
+                }
+                let reg = registry.as_ref().expect("registry loaded");
+                let (pack, pack_shape) = match stencils::find_stencil(reg, &stencil_text) {
+                    Ok(found) => found,
+                    Err(message) => {
+                        problems.add(object.path("stencil"), message);
+                        continue;
+                    }
+                };
+                let ports_override = if object.has("ports") {
+                    let parsed = stencils::parse_ports_value(
+                        object.get("ports").unwrap_or(&Value::Null),
+                        &object.path("ports"),
+                        &mut problems,
+                    );
+                    if parsed.is_none() {
+                        continue;
+                    }
+                    parsed
+                } else {
+                    None
+                };
+                let icon_style = IconStyle {
+                    stroke: look.color.clone().unwrap_or_else(|| "auto".into()),
+                    stroke_width: look.size.unwrap_or(DEFAULT_STROKE_WIDTH),
+                    hand: look.hand,
+                    opacity: look.opacity.unwrap_or(1.0),
+                    font: None,
+                    font_size,
+                    text_color: text_color.clone(),
+                    align,
+                };
+                match stencils::place_stencil(
+                    &draft.document,
+                    host,
+                    pack,
+                    pack_shape,
+                    [x, y],
+                    size,
+                    label.as_deref(),
+                    icon_look,
+                    &icon_style,
+                    ports_override,
+                ) {
+                    Ok(mut elems) => {
+                        let main = elems.remove(0);
+                        is_picture_icon = main.kind == "image" && main.stencil.is_some();
+                        extra_elements = elems;
+                        main
+                    }
+                    Err(message) => {
+                        problems.add(&path, message);
+                        continue;
+                    }
+                }
+            } else {
+                let Some(data) = stencils::read_raw_shape(&object, &mut problems) else {
+                    continue;
+                };
+                let ports = if object.has("ports") {
+                    let parsed = stencils::parse_ports_value(
+                        object.get("ports").unwrap_or(&Value::Null),
+                        &object.path("ports"),
+                        &mut problems,
+                    );
+                    if parsed.is_none() {
+                        continue;
+                    }
+                    parsed.unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let mut made_shape = Element::new("shape", 0.0, 0.0);
+                made_shape.shape = Some(data);
+                made_shape.ports = ports;
+                made_shape
+            }
+        } else if kind == "lane" {
             crate::architecture::lane(0.0, 0.0, orientation, label.as_deref().unwrap_or("Lane"))
         } else if kind == "erd_table" {
             let fields: Vec<crate::architecture::Field> = match serde_json::from_value(
@@ -602,6 +734,22 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         if kind != "erd_table" && object.has("fields") {
             problems.add(object.path("fields"), "fields are only for erd_table");
         }
+        if kind != "shape" && object.has("ports") {
+            if !stencils::supports_ports(kind) {
+                problems.add(
+                    object.path("ports"),
+                    format!("{kind} elements cannot carry named ports"),
+                );
+            } else if let Some(ports) = stencils::parse_ports_value(
+                object.get("ports").unwrap_or(&Value::Null),
+                &object.path("ports"),
+                &mut problems,
+            ) {
+                e.ports = ports;
+            } else {
+                continue;
+            }
+        }
         if kind == "text" {
             let size = font_size.unwrap_or(16.0);
             let text = label.as_deref().unwrap_or("");
@@ -632,7 +780,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         };
         // A frame is labelled "Frame" by default in the editor; from this tool it has a label only when
         // one is given, so a slide shows no tag unless the caller asks for one.
-        if kind == "frame" || (label.is_some() && kind != "erd_table") {
+        if !is_picture_icon && (kind == "frame" || (label.is_some() && kind != "erd_table")) {
             e.label = label.filter(|l| !l.is_empty());
         }
         e.author = Some(Author::Ai);
@@ -648,6 +796,19 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         e.parent = shape_parent.or_else(|| on.clone());
         look.apply(&mut e, draft);
+        if !extra_elements.is_empty() {
+            let group = match e.group.clone() {
+                Some(group) if !group.starts_with("icon-") => group,
+                _ => format!("icon-{}", uuid::Uuid::new_v4().simple()),
+            };
+            e.group = Some(group.clone());
+            for extra in &mut extra_elements {
+                extra.id.clear();
+                extra.group = Some(group.clone());
+                extra.author = Some(Author::Ai);
+                extra.parent = e.parent.clone();
+            }
+        }
         if kind == "text" {
             // A text box grows to its words, downwards from its top, so the label is never lost.
             let top = e.y;
@@ -655,6 +816,26 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             e.y = top;
         }
         made.push(e);
+        made.extend(extra_elements);
+    }
+    {
+        let blanks: Vec<usize> = made
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.id.is_empty())
+            .map(|(i, _)| i)
+            .collect();
+        if !blanks.is_empty() {
+            let all_ids: Vec<String> = made
+                .iter()
+                .filter(|e| !e.id.is_empty())
+                .map(|e| e.id.clone())
+                .collect();
+            let fresh_ids = draft.reserve_ids(blanks.len(), &all_ids);
+            for (index, id) in blanks.into_iter().zip(fresh_ids) {
+                made[index].id = id;
+            }
+        }
     }
     let made_ids: HashSet<String> = made.iter().map(|e| e.id.clone()).collect();
     let mut made_by_id: HashMap<String, usize> = HashMap::new();
@@ -719,10 +900,14 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 // Stable ERD field IDs are converted to the ordinary row anchor used by all
                 // existing rendering and persistence code.
                 if let Some(field) = v.get("field") {
-                    if v.get("row").is_some() || v.get("line").is_some() || v.get("at").is_some() {
+                    if v.get("row").is_some()
+                        || v.get("line").is_some()
+                        || v.get("at").is_some()
+                        || v.get("port").is_some()
+                    {
                         problems.add(
                             object.path(name),
-                            "field cannot be combined with row, line or at",
+                            "field cannot be combined with row, line, at or port",
                         );
                         return None;
                     }
@@ -764,9 +949,13 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                     args::end(v, &object.path(name), &mut problems)
                 }
             });
-            if let Some(End::Element(id, _)) = &end
+            let target_id = match &end {
+                Some(End::Element(id, _) | End::Port(id, _)) => Some(id.as_str()),
+                _ => None,
+            };
+            if let Some(id) = target_id
                 && !made_ids.contains(id)
-                && !doc_by_id.contains_key(id.as_str())
+                && !doc_by_id.contains_key(id)
             {
                 let known = made_ids
                     .iter()
@@ -778,6 +967,31 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             }
             if let Some(End::Element(id, Some(anchor))) = &end {
                 check_mark(&made, draft, object.path(name), id, anchor, &mut problems);
+            }
+            if let Some(End::Port(id, port)) = &end
+                && (made_ids.contains(id) || doc_by_id.contains_key(id.as_str()))
+            {
+                let ports = target_ports(&draft.document, &made, &made_by_id, &doc_by_id, id);
+                if !ports
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(port))
+                {
+                    let message = if ports.is_empty() {
+                        format!(
+                            "{id} has no named connection points; give it ports with canvas.revise, or bind to its edge with {{\"id\": {id:?}}}"
+                        )
+                    } else {
+                        format!(
+                            "{id} has no connection point {port}. Its points are: {}",
+                            ports
+                                .iter()
+                                .map(|(name, _)| name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
+                    problems.add(object.path(name), message);
+                }
             }
             ends.extend(end);
         }
@@ -810,7 +1024,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let mut binding = Bindings::default();
         let place = |end: &End| match end {
             End::Point(p) => *p,
-            End::Element(id, _) => {
+            End::Element(id, _) | End::Port(id, _) => {
                 lookup(id, &made, &made_by_id, &draft.document.elements, &doc_by_id)
                     .map_or([0.0, 0.0], |e| [e.x + e.w / 2.0, e.y + e.h / 2.0])
             }
@@ -823,6 +1037,28 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         if let End::Element(id, anchor) = to {
             (binding.end_id, binding.end_anchor) = (Some(id.clone()), anchor.clone());
+        }
+        if let End::Port(id, port) = from {
+            binding.start_id = Some(id.clone());
+            if let Some((name, at)) =
+                target_ports(&draft.document, &made, &made_by_id, &doc_by_id, id)
+                    .into_iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(port))
+            {
+                binding.start_port = Some(name);
+                binding.start_anchor = Some(crate::scene::Anchor::At(at));
+            }
+        }
+        if let End::Port(id, port) = to {
+            binding.end_id = Some(id.clone());
+            if let Some((name, at)) =
+                target_ports(&draft.document, &made, &made_by_id, &doc_by_id, id)
+                    .into_iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(port))
+            {
+                binding.end_port = Some(name);
+                binding.end_anchor = Some(crate::scene::Anchor::At(at));
+            }
         }
         if binding.start_id.is_some() && binding.start_id == binding.end_id {
             problems.add(&path, "an arrow cannot start and end at the same element");
@@ -894,6 +1130,27 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         warnings.push(overlap);
     }
     Ok(receipt(draft, &ids, warnings))
+}
+
+/// The named connection points of an element made by this call or already on the canvas.
+fn target_ports(
+    doc: &Document,
+    made: &[Element],
+    made_by_id: &HashMap<String, usize>,
+    doc_by_id: &HashMap<String, usize>,
+    id: &str,
+) -> Vec<(String, [f32; 2])> {
+    if let Some(&i) = made_by_id.get(id) {
+        return made[i]
+            .ports
+            .iter()
+            .map(|port| (port.name.clone(), port.at))
+            .collect();
+    }
+    if let Some(&i) = doc_by_id.get(id) {
+        return crate::ports::ports_of(doc, &doc.elements[i]);
+    }
+    Vec::new()
 }
 
 /// An element made by this call first, then one already on the canvas.

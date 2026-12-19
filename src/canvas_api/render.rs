@@ -517,6 +517,64 @@ fn encode_video(
     result
 }
 
+/// The scene plan a narrated video is rendered from, when narration applies: a scene camera,
+/// non-empty clips and a scene plan. Its duration is the video's length after narration stretches
+/// the requested time to fit the speech.
+#[allow(clippy::too_many_arguments)]
+fn narrated_plan(
+    document: &Document,
+    motion: Motion,
+    speed: Option<f32>,
+    seconds: f64,
+    frame: Frame,
+    dark: bool,
+    mine: Option<&crate::ink::HandProfile>,
+    narration: &Narration,
+) -> Option<ScenePlan> {
+    if !motion.scenes {
+        return None;
+    }
+    let durations = narration.scene_durations();
+    if durations.is_empty() {
+        return None;
+    }
+    let pace = match speed {
+        Some(speed) => crate::replay::ReplayPace::Speed(speed),
+        None => crate::replay::ReplayPace::Duration(seconds as f32),
+    };
+    let aspect =
+        (frame.world[2] - frame.world[0]).max(1e-6) / (frame.world[3] - frame.world[1]).max(1e-6);
+    ScenePlan::new(
+        document,
+        pace,
+        motion.scene_hold,
+        mine,
+        dark,
+        aspect,
+        frame.px[0] as f32,
+        motion.rest,
+        motion.style,
+        &durations,
+    )
+}
+
+/// The length of a narrated video after its speech stretches the request, or None when narration
+/// does not apply (no clips, no scene camera, or no scenes). Mirrors `prepare_narration`.
+pub fn narrated_duration(
+    shot: &Shot,
+    motion: Motion,
+    speed: Option<f32>,
+    seconds: f64,
+    narration: Option<&Narration>,
+) -> Option<f32> {
+    let narration = narration.filter(|n| !n.clips.is_empty())?;
+    let document = staged(shot);
+    narrated_plan(
+        &document, motion, speed, seconds, shot.frame, shot.dark, shot.mine, narration,
+    )
+    .map(|plan| plan.duration())
+}
+
 /// Writes the child's narration timing file, and returns its clip placements and the video's
 /// actual duration, which narration may have stretched past the requested length.
 #[allow(clippy::too_many_arguments)]
@@ -532,33 +590,12 @@ fn prepare_narration(
     let Some(narration) = narration.filter(|n| !n.clips.is_empty()) else {
         return Ok((None, seconds as f32));
     };
-    if !motion.scenes {
-        return Ok((None, seconds as f32));
-    }
-    let durations = narration.scene_durations();
-    if durations.is_empty() {
-        return Ok((None, seconds as f32));
-    }
-    let pace = match speed {
-        Some(speed) => crate::replay::ReplayPace::Speed(speed),
-        None => crate::replay::ReplayPace::Duration(seconds as f32),
-    };
-    let aspect = (shot.frame.world[2] - shot.frame.world[0]).max(1e-6)
-        / (shot.frame.world[3] - shot.frame.world[1]).max(1e-6);
-    let Some(plan) = ScenePlan::new(
-        document,
-        pace,
-        motion.scene_hold,
-        shot.mine,
-        shot.dark,
-        aspect,
-        shot.frame.px[0] as f32,
-        motion.rest,
-        motion.style,
-        &durations,
+    let Some(plan) = narrated_plan(
+        document, motion, speed, seconds, shot.frame, shot.dark, shot.mine, narration,
     ) else {
         return Ok((None, seconds as f32));
     };
+    let durations = narration.scene_durations();
     let scene_list = crate::scenes::scenes(document);
     let mut cues = Vec::new();
     for (scene_id, start) in plan.narration_starts() {

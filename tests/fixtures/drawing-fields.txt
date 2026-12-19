@@ -110,6 +110,7 @@ elements[].style.flow.spacing baseline
 elements[].style.flow.speed baseline
 elements[].style.font baseline
 elements[].style.font_size baseline
+elements[].style.italic baseline
 elements[].style.grid_step connector-smart-grid
 elements[].style.line_jump connector-smart-grid
 elements[].style.line_spacing connector-smart-grid

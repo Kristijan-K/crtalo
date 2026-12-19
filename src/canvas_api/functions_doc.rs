@@ -93,6 +93,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         "canvas.shapes({ shapes: [{ id: 'web', kind: 'rect', at: [40, 200], box: [120, 60], label: 'Web' }, { id: 'api', kind: 'rect', at: [220, 200], box: [120, 60], label: 'API' }, { id: 'db', kind: 'rect', at: [400, 200], box: [120, 60], label: 'DB' }], arrows: [{ id: 'web-api', from: 'web', to: 'api', flow: { look: 'comet' } }, { id: 'api-db', from: 'api', to: 'db', flow: { look: 'comet', scenes: ['s2'] } }] }); canvas.scenes({ set: [{ id: 's2', at: [0, 0], box: [600, 400], label: 'Part 2' }] }); return canvas.ids()",
     ),
     (
+        "canvas.stencils",
+        "return canvas.stencils({ query: 'gateway', pack: 'bpmn', limit: 5 }).length",
+    ),
+    (
         "canvas.diagram",
         "canvas.shapes({ shapes: [{ id: 'users', kind: 'erd_table', at: [40, 200], label: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }] }] }); canvas.diagram({ tables: [{ id: 'users', title: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }, { name: 'email', type: 'text' }] }] }); return canvas.ids()",
     ),
@@ -299,6 +303,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "crtalo.export",
         "const d = crtalo.open({ title: 'Export', size: [800, 600] }); return crtalo.export({ id: d.id, format: 'png', width: 400 })",
     ),
+    ("crtalo.voices", "return crtalo.voices()"),
+    (
+        "crtalo.narration_plan",
+        "return crtalo.narration_plan({ id: '<drawing>' })",
+    ),
     (
         "crtalo.open_in_editor",
         "const d = crtalo.open({ title: 'Editor' }); return crtalo.open_in_editor({ id: d.id })",
@@ -312,6 +321,7 @@ const EXAMPLES: &[(&str, &str)] = &[
         "return crtalo.preview.discard({ id: '<drawing>', preview_token: '<preview_token>' })",
     ),
     ("crtalo.stamps", "return crtalo.stamps()"),
+    ("crtalo.packs", "return crtalo.packs().packs.length"),
     (
         "crtalo.stamp_add",
         "return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })",
@@ -667,6 +677,7 @@ const SCOPED_READS: &[&str] = &[
     "style",
     "styles.list",
     "templates.list",
+    "packs",
     "help",
     "progress",
 ];
@@ -835,6 +846,7 @@ pub(crate) fn operations() -> Vec<Operation> {
             _ if function.js == "documents.prepare" => "`ticket`, `selection` (1-based unit ordinals) and optional `options` (`conversion`, `scenes`, `notes`)".to_owned(),
             _ if function.js == "documents.discard" => "`ticket`".to_owned(),
             _ if function.js == "templates.list" => "none".to_owned(),
+            _ if function.js == "packs" => "none".to_owned(),
             _ if function.js == "templates.create" => "{name (string, required), from (string), summary (string)}".to_owned(),
             _ if function.js == "templates.open" => "{slug (string, required)}".to_owned(),
             _ if function.js == "templates.delete" => "{slug (string, required)}".to_owned(),

@@ -63,12 +63,59 @@ pub(super) struct NarrationRequest {
     pub files: bool,
 }
 
+/// The summary of one narration synthesis, reported by `crtalo.export` / `crtalo.wait`.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct NarrationInfo {
+    pub scenes: usize,
+    pub seconds: f32,
+    pub engine: &'static str,
+    pub leaves_machine: Option<String>,
+}
+
+impl NarrationInfo {
+    pub(super) fn to_json(&self) -> Value {
+        json!({
+            "scenes": self.scenes,
+            "seconds": self.seconds,
+            "engine": self.engine,
+            "leaves_machine": self.leaves_machine,
+        })
+    }
+}
+
+/// A synthesized narration track and the summary of what was spoken.
+pub(super) struct BuiltNarration {
+    pub track: render::Narration,
+    pub info: NarrationInfo,
+}
+
+/// The configured engine's name for answers and settings.
+pub(super) fn engine_name(engine: crate::ai::VoiceEngine) -> &'static str {
+    match engine {
+        crate::ai::VoiceEngine::None => "none",
+        crate::ai::VoiceEngine::Command => "command",
+        crate::ai::VoiceEngine::Http => "http",
+    }
+}
+
 /// Synthesizes each narrated scene and builds the renderer's narration track.
+#[cfg(test)]
 pub(super) fn build_narration(
     document: &Document,
     settings: &crate::ai::VoiceSettings,
     spec: &NarrationRequest,
 ) -> Result<Option<render::Narration>, String> {
+    build_narration_with(document, settings, spec, |_, _| {})
+        .map(|built| built.map(|built| built.track))
+}
+
+/// As [`build_narration`], reporting `(1-based scene, scene count)` before each scene is spoken.
+pub(super) fn build_narration_with(
+    document: &Document,
+    settings: &crate::ai::VoiceSettings,
+    spec: &NarrationRequest,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Option<BuiltNarration>, String> {
     let scenes = crate::scenes::scenes(document);
     let narrated: Vec<_> = scenes
         .into_iter()
@@ -78,29 +125,190 @@ pub(super) fn build_narration(
         return Ok(None);
     }
     let engine = crate::voice::engine(settings).map_err(|e| e.to_string())?;
+    let leaves_machine = engine.leaves_machine();
     let meta = document.meta.narration.clone().unwrap_or_default();
-    let mut clips = Vec::with_capacity(narrated.len());
-    for scene in narrated {
+    let total = narrated.len();
+    let mut clips = Vec::with_capacity(total);
+    let mut seconds = 0.0f32;
+    for (index, scene) in narrated.into_iter().enumerate() {
+        progress(index + 1, total);
         let request = crate::voice::SpeechRequest {
             text: scene.narration.unwrap_or_default(),
             voice: spec.voice.clone().or_else(|| meta.voice.clone()),
             rate: meta.rate,
         };
         let clip = crate::voice::speak(&*engine, &request).map_err(|e| e.to_string())?;
+        seconds += clip.seconds;
         clips.push(render::NarrationClip {
             scene: scene.id,
             path: clip.path,
             seconds: clip.seconds,
         });
     }
-    Ok(Some(render::Narration {
-        clips,
-        lead_in: meta.lead_in,
-        tail: meta.tail,
-        burn: spec.burn,
-        track: spec.track,
-        files: spec.files,
+    let info = NarrationInfo {
+        scenes: clips.len(),
+        seconds,
+        engine: engine_name(settings.engine),
+        leaves_machine,
+    };
+    Ok(Some(BuiltNarration {
+        track: render::Narration {
+            clips,
+            lead_in: meta.lead_in,
+            tail: meta.tail,
+            burn: spec.burn,
+            track: spec.track,
+            files: spec.files,
+        },
+        info,
     }))
+}
+
+/// `crtalo.voices()`: the configured narration engine, its voices and the remote host it sends
+/// narration text to (None for local engines and loopback servers). Refuses an unallowed host
+/// before any voice-list request.
+pub(super) fn voices(_s: &Service, args: &Value) -> Result<Value, Value> {
+    let no_args = args.is_null() || args.as_object().is_some_and(serde_json::Map::is_empty);
+    if !no_args {
+        return Err(failure("crtalo.voices takes no arguments"));
+    }
+    let settings = crate::ai::Settings::load();
+    let engine_kind = engine_name(settings.voice.engine);
+    if settings.voice.engine == crate::ai::VoiceEngine::None {
+        return Ok(ToolResult::ok(
+            json!({"engine": engine_kind, "voices": [], "leaves_machine": null}),
+        )
+        .to_mcp());
+    }
+    let engine = crate::voice::engine(&settings.voice).map_err(|e| failure(e.to_string()))?;
+    let leaves_machine = engine.leaves_machine();
+    let list = engine.voices().map_err(|e| failure(e.to_string()))?;
+    Ok(ToolResult::ok(json!({
+        "engine": engine_kind,
+        "voices": list,
+        "leaves_machine": leaves_machine,
+    }))
+    .to_mcp())
+}
+
+/// `crtalo.narration_plan({id})`: per narrated scene text length, spoken seconds (exact when the
+/// clip is cached, otherwise estimated at 15 chars/s) and its start in the natural Draw plan, plus
+/// the totals. Read-only; speaks nothing and sends nothing.
+pub(super) fn narration_plan(s: &Service, args: &Value) -> Result<Value, Value> {
+    let mut p = Problems::default();
+    let a = Object::read(args, "", &[("id", &[])], &mut p);
+    let id = a.text("id", 128, &mut p).unwrap_or_default();
+    if id.is_empty() {
+        p.add("id", "required");
+    }
+    checked(p)?;
+    let lock = s.drawing_lock(&id).map_err(failure)?;
+    let _guard = lock.lock().map_err(|_| failure("Drawing unavailable"))?;
+    let dir = dir(s, &id).map_err(failure)?;
+    let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
+    let (draft, _, _, _) = load(s, &id).map_err(|e| e.to_mcp())?;
+    Ok(ToolResult::ok(plan_json(&draft.document, draft.canvas, draft.dark)).to_mcp())
+}
+
+fn plan_json(document: &Document, canvas: [f32; 4], dark: bool) -> Value {
+    let settings = crate::ai::Settings::load();
+    let engine_kind = engine_name(settings.voice.engine);
+    let built = if settings.voice.engine == crate::ai::VoiceEngine::None {
+        Ok(None)
+    } else {
+        crate::voice::engine(&settings.voice).map(Some)
+    };
+    let (engine, engine_error) = match built {
+        Ok(engine) => (engine, None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    let leaves_machine = engine.as_ref().and_then(|engine| engine.leaves_machine());
+    let meta = document.meta.narration.clone().unwrap_or_default();
+    let scenes = crate::scenes::scenes(document);
+    let mut entries = Vec::new();
+    let mut durations = std::collections::BTreeMap::new();
+    let mut total_chars = 0usize;
+    let mut total_seconds = 0.0f32;
+    let mut all_cached = true;
+    for scene in scenes {
+        let Some(text) = scene.narration.clone() else {
+            continue;
+        };
+        let chars = text.chars().count();
+        let request = crate::voice::SpeechRequest {
+            text: text.clone(),
+            voice: meta.voice.clone(),
+            rate: meta.rate,
+        };
+        let cached = engine
+            .as_ref()
+            .and_then(|engine| crate::voice::cached_clip(&**engine, &request));
+        let (seconds, is_cached) = match cached {
+            Some(clip) => (clip.seconds, true),
+            None => (crate::voice::estimate_seconds(&text), false),
+        };
+        total_chars += chars;
+        total_seconds += seconds;
+        all_cached &= is_cached;
+        durations.insert(
+            scene.id.clone(),
+            meta.lead_in.max(0.0) + seconds + meta.tail.max(0.0),
+        );
+        entries.push((scene, chars, seconds, is_cached));
+    }
+    let aspect = (canvas[2] / canvas[3].max(1.0)).max(1e-3);
+    let hand = crate::app::hand::saved();
+    let plan = crate::scene_plan::ScenePlan::new(
+        document,
+        crate::replay::ReplayPace::Speed(1.0),
+        None,
+        hand.as_ref(),
+        dark,
+        aspect,
+        1280.0,
+        crate::scene_plan::Rest::Overview,
+        crate::scene_plan::Style::Draw,
+        &durations,
+    );
+    let mut starts = serde_json::Map::new();
+    let mut duration = 0.0f32;
+    if let Some(plan) = &plan {
+        duration = plan.duration();
+        for (scene_id, start) in plan.narration_starts() {
+            starts.insert(scene_id, json!(start));
+        }
+    }
+    let count = entries.len();
+    let scenes: Vec<Value> = entries
+        .into_iter()
+        .map(|(scene, chars, seconds, cached)| {
+            let start = starts.get(&scene.id).and_then(Value::as_f64).unwrap_or(0.0);
+            json!({
+                "id": scene.id,
+                "order": scene.order,
+                "label": scene.label.unwrap_or_default(),
+                "chars": chars,
+                "seconds": seconds,
+                "cached": cached,
+                "start": start,
+            })
+        })
+        .collect();
+    let mut answer = json!({
+        "engine": engine_kind,
+        "leaves_machine": leaves_machine,
+        "scenes": scenes,
+        "count": count,
+        "chars": total_chars,
+        "seconds": total_seconds,
+        "cached": all_cached && count > 0,
+        "duration": duration,
+        "starts": Value::Object(starts),
+    });
+    if let Some(error) = engine_error {
+        answer["engine_error"] = json!(error);
+    }
+    answer
 }
 
 /// The note for a video whose length was worked out from its pace (speed, or a slideshow's slides)
@@ -224,6 +432,17 @@ impl Host for ServiceHost {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let narration_duration = if request.format.is_video() {
+            render::narrated_duration(
+                &shot,
+                request.motion,
+                request.speed,
+                request.seconds,
+                request.narration.as_ref(),
+            )
+        } else {
+            None
+        };
         render::export(&shot, request, &path, &self.dir)?;
         let mut answer = json!({
             "path":path,
@@ -231,6 +450,9 @@ impl Host for ServiceHost {
             "format":extension,
             "frame":request.frame.describe(),
         });
+        if let Some(seconds) = narration_duration {
+            answer["narration_duration"] = json!(seconds);
+        }
         if let Some(relative) = self.location.as_ref().and_then(|l| l.relative(&path)) {
             answer["relative_path"] = json!(relative);
         }
@@ -491,6 +713,18 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             "rest applies to MP4 and GIF replays that follow scenes; a PDF is not a replay",
         );
     }
+    if narration_requested == Some(true) && format.is_some_and(|format| !format.is_video()) {
+        p.add(
+            "narration",
+            "narration applies to mp4 and gif videos, not stills",
+        );
+    }
+    if args.get("subtitles").is_some() && format.is_some_and(|format| !format.is_video()) {
+        p.add(
+            "subtitles",
+            "subtitles apply to mp4 and gif videos, not stills",
+        );
+    }
     checked(p)?;
     let lock = s.drawing_lock(&id).map_err(failure)?;
     let _guard = lock.lock().map_err(|_| failure("Drawing unavailable"))?;
@@ -601,7 +835,6 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             );
         }
     }
-    checked(late)?;
     // One scene or the world outside them has no scene camera to follow: stay on its frame.
     let requested_camera = camera;
     if matches!(
@@ -612,6 +845,21 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     }
     let scenes_used =
         format.is_some_and(ExportFormat::is_video) && camera.follows_scenes(has_scenes);
+    if narration_request.is_some() {
+        // Refuse a narration export that cannot follow the scenes before resolving the engine,
+        // requesting a speech server or synthesizing anything.
+        if !scenes_used {
+            late.add(
+                "narration",
+                "Narration needs the camera on the scenes. Choose camera Scenes.",
+            );
+        } else if let Err(error) = crate::voice::engine(&settings.voice) {
+            late.add("narration", error.to_string());
+        } else if let Some(error) = crate::app::voice_ui::consent_error(&settings.voice) {
+            late.add("narration", error);
+        }
+    }
+    checked(late)?;
     let motion = spec::Motion {
         scenes: scenes_used,
         captions,
@@ -630,6 +878,20 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         spec::ExportScope::Scene(id) => id.clone(),
     };
     let mut notes: Vec<String> = Vec::new();
+    if has_narration
+        && format.is_some_and(ExportFormat::is_video)
+        && narration_requested.is_none()
+        && !narration_on
+    {
+        notes.push(
+            "Narration was not spoken: no voice engine is configured in Settings > Voice.".into(),
+        );
+    }
+    if narration_request.is_some() && format == Some(ExportFormat::Gif) {
+        notes.push(
+            "GIF has no sound; narration is shown as captions only if captions are burned.".into(),
+        );
+    }
     if scenes_used && crop != "drawing" && args.get("crop").is_some() {
         notes.push("The camera follows the scenes, so crop does not frame the replay; it only sets the drawing's size.".into());
     }
@@ -852,6 +1114,7 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     job.status = "running".into();
     job.stage = "exporting".into();
     job.error = None;
+    job.notes = notes.clone();
     if let Err(e) = write_job(s, &job) {
         s.active.fetch_sub(1, Ordering::SeqCst);
         return Err(failure(e));
@@ -870,17 +1133,34 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             only,
         };
         let mut request = request;
+        let mut narration_info: Option<NarrationInfo> = None;
         let outcome = match &narration_request {
-            Some(spec) => match build_narration(&draft.document, &voice_settings, spec) {
-                Ok(track) => {
-                    request.narration = track;
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Some(spec) => {
+                let mut progress = |scene: usize, total: usize| {
+                    if let Ok(lock) = state.drawing_lock(&id2)
+                        && let Ok(_guard) = lock.lock()
+                        && let Ok(mut job) = read_job(&state, &id2)
+                    {
+                        job.progress = Some(json!(format!("speaking {scene}/{total}")));
+                        let _ = write_job(&state, &job);
+                    }
+                };
+                match build_narration_with(&draft.document, &voice_settings, spec, &mut progress) {
+                    Ok(Some(built)) => {
+                        request.narration = Some(built.track);
+                        narration_info = Some(built.info);
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            host.export(&draft.document, &request)
+                        }))
+                        .unwrap_or_else(|_| Err("Export worker crashed".into()))
+                    }
+                    Ok(None) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         host.export(&draft.document, &request)
                     }))
-                    .unwrap_or_else(|_| Err("Export worker crashed".into()))
+                    .unwrap_or_else(|_| Err("Export worker crashed".into())),
+                    Err(e) => Err(e),
                 }
-                Err(e) => Err(e),
-            },
+            }
             None => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 host.export(&draft.document, &request)
             }))
@@ -890,12 +1170,28 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             && let Ok(_guard) = lock.lock()
             && let Ok(mut job) = read_job(&state, &id2)
         {
+            job.progress = None;
             match outcome {
                 Ok(output) => {
                     job.status = "succeeded".into();
                     job.stage = "complete".into();
+                    if let Some(actual) = output.get("narration_duration").and_then(Value::as_f64)
+                        && request.speed.is_none()
+                        && let Some(note) = crate::scene_plan::narration_minimum_note(
+                            request.seconds as f32,
+                            actual as f32,
+                        )
+                        && !job.notes.iter().any(|existing| existing == &note)
+                    {
+                        job.notes.push(note);
+                    }
                     let file = output["file"].as_str().unwrap_or_default().to_string();
                     let path = output["path"].as_str().map(str::to_string);
+                    if let Some(info) = &narration_info {
+                        job.narration = Some(info.to_json());
+                    }
+                    job.srt_path = output["srt_path"].as_str().map(str::to_string);
+                    job.vtt_path = output["vtt_path"].as_str().map(str::to_string);
                     if request.format == ExportFormat::Mp4 {
                         job.mp4 = Some(format!("/v1/jobs/{id2}/files/{file}"));
                         job.mp4_path = path;

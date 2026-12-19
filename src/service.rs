@@ -271,9 +271,22 @@ struct Job {
     /// A background script run's answer (headless/script_jobs.rs), once the run has ended. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     result: Option<Value>,
-    /// The latest `crtalo.progress` step of a background script run (headless/service_calls.rs).
+    /// The latest `crtalo.progress` step of a background script run (headless/service_calls.rs),
+    /// or the speaking step of a narrated export ("speaking 2/5").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<Value>,
+    /// Narration summary of a narrated video export: scenes, seconds, engine, leaves_machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    narration: Option<Value>,
+    /// Subtitle files written beside a narrated MP4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    srt_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vtt_path: Option<String>,
+    /// Export notes for the caller, such as a GIF having no sound or narration stretching the
+    /// video past the requested length. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
 }
 #[derive(Clone)]
 struct Service {
@@ -826,6 +839,10 @@ fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
         mp4_path: None,
         result: None,
         progress: None,
+        narration: None,
+        srt_path: None,
+        vtt_path: None,
+        notes: Vec::new(),
     };
     let created = private_dir(&s.root.join(&id))
         .and_then(|()| match &location {
@@ -2120,6 +2137,10 @@ mod tests {
                 mp4_path: None,
                 result: None,
                 progress: None,
+                narration: None,
+                srt_path: None,
+                vtt_path: None,
+                notes: Vec::new(),
             };
             fs::create_dir_all(dir.join(&job.id)).unwrap();
             write_job(&service, &job).unwrap();

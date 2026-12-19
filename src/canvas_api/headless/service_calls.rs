@@ -271,6 +271,10 @@ fn answer(
         "job" => reply_parts(crate::service::job_status(s, args)),
         "wait" => reply_parts(result(session(s, SessionKind::Wait, args, client))),
         "export" => reply_parts(result(session(s, SessionKind::Export, args, client))),
+        "voices" => reply_parts(result(session(s, SessionKind::Voices, args, client))),
+        "narration_plan" => {
+            reply_parts(result(session(s, SessionKind::NarrationPlan, args, client)))
+        }
         "open_in_editor" => {
             reply_parts(result(session(s, SessionKind::OpenInEditor, args, client)))
         }
@@ -308,6 +312,7 @@ fn answer(
         "styles.open" => plain(service_styles::open(s, args, client)),
         "styles.set_default" => plain(service_styles::set_default(args)),
         "templates.list" => plain(script_service::templates_list(args)),
+        "packs" => plain(script_service::packs(args)),
         "templates.create" => plain(service_templates::create(s, args, client)),
         "templates.open" => plain(service_templates::open(s, args, client)),
         "templates.delete" => plain(service_templates::delete(s, args)),
