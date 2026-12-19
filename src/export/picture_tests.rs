@@ -450,6 +450,148 @@ fn spotlight_dims_the_picture_outside_its_lit_area() {
     assert_eq!(text.matches("fill-opacity='0.350'").count(), 2, "{text}");
 }
 
+/// The test picture encoded as a JPEG whose EXIF orientation is 6 (rotate 90 clockwise): the
+/// stored 200 by 100 pixels become upright 100 by 200, with the red square at x 60..90, y 10..40.
+fn exif_oriented_jpeg() -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let mut stored = image::RgbImage::from_pixel(200, 100, image::Rgb([255, 255, 255]));
+    let fill =
+        |picture: &mut image::RgbImage, (x0, y0, x1, y1): (u32, u32, u32, u32), colour: [u8; 3]| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    picture.put_pixel(x, y, image::Rgb(colour));
+                }
+            }
+        };
+    fill(&mut stored, (10, 10, 40, 40), RED);
+    fill(&mut stored, (120, 20, 180, 80), MARKER);
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+        .write_image(
+            stored.as_raw(),
+            stored.width(),
+            stored.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+    // Insert an EXIF APP1 segment with one IFD0 entry: Orientation (0x0112) = 6.
+    let mut exif = Vec::new();
+    exif.extend_from_slice(b"Exif\0\0");
+    exif.extend_from_slice(b"II*\0");
+    exif.extend_from_slice(&8u32.to_le_bytes());
+    exif.extend_from_slice(&1u16.to_le_bytes());
+    exif.extend_from_slice(&0x0112u16.to_le_bytes());
+    exif.extend_from_slice(&3u16.to_le_bytes());
+    exif.extend_from_slice(&1u32.to_le_bytes());
+    exif.extend_from_slice(&6u16.to_le_bytes());
+    exif.extend_from_slice(&[0, 0]);
+    exif.extend_from_slice(&0u32.to_le_bytes());
+    let mut oriented = Vec::with_capacity(jpeg.len() + exif.len() + 4);
+    oriented.extend_from_slice(&jpeg[..2]);
+    oriented.extend_from_slice(&[0xFF, 0xE1]);
+    oriented.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
+    oriented.extend_from_slice(&exif);
+    oriented.extend_from_slice(&jpeg[2..]);
+    oriented
+}
+
+#[test]
+fn exif_oriented_picture_redaction_and_obscure_apply_in_the_upright_frame_in_svg_and_pdf() {
+    let bytes = exif_oriented_jpeg();
+    let (_, natural) = crate::assets::sniff(&bytes).unwrap();
+    assert_eq!(
+        natural,
+        [100.0, 200.0],
+        "the oriented picture is upright 100 by 200"
+    );
+    let name = "sha256-3333333333333333333333333333333333333333333333333333333333333333.jpg";
+    let dir = std::env::temp_dir().join(format!(
+        "crtalo-oriented-picture-tests-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(name), &bytes).unwrap();
+    // Upright red is x 60..90, y 10..40 of 100 by 200.
+    let redact = [0.58, 0.04, 0.34, 0.18];
+    let obscure = Obscure {
+        rect: [0.56, 0.03, 0.38, 0.22],
+        kind: ObscureKind::Blur,
+        strength: 0.12,
+    };
+    let cases = [
+        (
+            "redact",
+            Feature {
+                name: "exif-redact",
+                crop: None,
+                redact: vec![redact],
+                obscure: vec![],
+                rotation: 0.0,
+            },
+        ),
+        (
+            "obscure",
+            Feature {
+                name: "exif-obscure",
+                crop: None,
+                redact: vec![],
+                obscure: vec![obscure],
+                rotation: 0.0,
+            },
+        ),
+    ];
+    for (kind, feature) in cases {
+        let mut e = picture_element(name, &feature);
+        e.w = 100.0;
+        e.h = 200.0;
+        e.image.as_mut().unwrap().natural = [100.0, 200.0];
+        let label = format!("oriented {kind}");
+        let text = export_svg(&dir, e);
+        let pictures = embedded(&text);
+        assert_eq!(pictures.len(), 1, "{label}: one picture in the SVG");
+        assert_eq!(
+            pictures[0].0, "image/png",
+            "{label}: edited picture is a raster"
+        );
+        let picture = image::load_from_memory(&pictures[0].1).unwrap().to_rgb8();
+        assert_eq!(
+            picture.dimensions(),
+            (100, 200),
+            "{label} svg: upright dimensions"
+        );
+        assert!(
+            picture.pixels().all(|p| !close(p, RED)),
+            "{label} svg: the red under the redaction/obscure shows"
+        );
+        if !feature.redact.is_empty() {
+            assert_picture(&picture, &feature, &format!("{label} svg"));
+        }
+        for region in &feature.obscure {
+            assert_obscured(&picture, region, &format!("{label} svg"));
+        }
+
+        let pdf = pdf::from_svg(&text).unwrap();
+        let images = pdf_images(&pdf);
+        assert_eq!(images.len(), 1, "{label}: the picture is in the PDF");
+        assert_eq!(
+            images[0].dimensions(),
+            (100, 200),
+            "{label} pdf: upright dimensions"
+        );
+        assert!(
+            images[0].pixels().all(|p| !close(p, RED)),
+            "{label} pdf: the red under the redaction/obscure shows"
+        );
+        if !feature.redact.is_empty() {
+            assert_picture(&images[0], &feature, &format!("{label} pdf"));
+        }
+        for region in &feature.obscure {
+            assert_obscured(&images[0], region, &format!("{label} pdf"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn an_svg_with_an_obscured_region_is_rastered_without_its_source_text() {
     let folder = picture_folder();

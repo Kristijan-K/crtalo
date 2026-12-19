@@ -122,7 +122,10 @@ fn preview_key(s: &AppState, pic: &SlidePicture, w: f32, h: f32, canvas: Option<
         }
     }
     // Each image the slide shows, by the state it decoded to: Loading to Ready must repaint the
-    // miniature even though the document itself did not change.
+    // miniature even though the document itself did not change. Hash the same processed picture
+    // and fail-closed fallback the renderer draws, so obscure regions finishing processing also
+    // repaint it.
+    let viewport = fit_viewport(pic.rect, [w, h]);
     for e in &doc.elements {
         if e.kind != "image" || !pic.only.contains(&e.id) {
             continue;
@@ -131,19 +134,38 @@ fn preview_key(s: &AppState, pic: &SlidePicture, w: f32, h: f32, canvas: Option<
             continue;
         };
         e.id.hash(&mut key);
-        match s.assets.picture(&image.asset) {
-            crate::assets::Picture::Loading => 1u8.hash(&mut key),
-            crate::assets::Picture::Ready(picture) => {
-                2u8.hash(&mut key);
-                picture.id().hash(&mut key);
-            }
-            crate::assets::Picture::Broken(why) => {
-                3u8.hash(&mut key);
-                why.hash(&mut key);
+        let pictures = crate::render::image_pictures(
+            &s.assets,
+            &image.asset,
+            &image.colors,
+            crate::render::picture_pixels(e, viewport.zoom),
+            image.natural,
+            &image.obscure,
+        );
+        hash_picture(&pictures.processed, &mut key);
+        match &pictures.plain {
+            None => 0u8.hash(&mut key),
+            Some(plain) => {
+                1u8.hash(&mut key);
+                hash_picture(plain, &mut key);
             }
         }
     }
     key.finish()
+}
+
+fn hash_picture(picture: &crate::assets::Picture, key: &mut impl Hasher) {
+    match picture {
+        crate::assets::Picture::Loading => 1u8.hash(key),
+        crate::assets::Picture::Ready(picture) => {
+            2u8.hash(key);
+            picture.id().hash(key);
+        }
+        crate::assets::Picture::Broken(why) => {
+            3u8.hash(key);
+            why.hash(key);
+        }
+    }
 }
 
 /// One slide's miniature at w x h: its assigned elements rendered by the real canvas
@@ -407,5 +429,71 @@ mod tests {
         next.elements[0].x += 5.0;
         assert!(s.store.commit(next).unwrap());
         assert_ne!(base, preview_key(&s, pic, 160.0, 100.0, Some(dark)));
+    }
+
+    #[test]
+    fn the_memo_key_changes_when_a_processed_picture_becomes_ready() {
+        use crate::scene::{Obscure, ObscureKind};
+        let picture = image::RgbaImage::from_pixel(100, 60, image::Rgba([240, 40, 20, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let name = crate::assets::name_for(&png, "png");
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-preview-ready-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(&name), &png).unwrap();
+
+        let obscure = vec![Obscure {
+            rect: [0.25, 0.25, 0.5, 0.5],
+            kind: ObscureKind::Blur,
+            strength: 0.05,
+        }];
+        let (mut doc, found) = deck();
+        let shot = doc.elements.iter_mut().find(|e| e.id == "shot").unwrap();
+        let data = shot.image.as_mut().unwrap();
+        data.asset = name.clone();
+        data.natural = [100.0, 60.0];
+        data.obscure = obscure.clone();
+        let mut s = AppState::new();
+        s.store = crate::scene::Store::new(doc).unwrap();
+        s.assets = crate::assets::Assets::at(dir.clone());
+        let pics = SlidePicture::all(&s.store.document, &found);
+        let pic = &pics[0];
+
+        // The unprocessed picture is already ready, as it would be after the first request.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match s.assets.picture(&name) {
+                crate::assets::Picture::Ready(_) => break,
+                crate::assets::Picture::Broken(why) => panic!("picture failed to decode: {why}"),
+                crate::assets::Picture::Loading => {
+                    assert!(std::time::Instant::now() < deadline, "picture did not load");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+        // A real processed version of the same picture, produced synchronously.
+        let processed = crate::assets::Assets::at(dir.clone())
+            .blocking()
+            .picture_fx(&name, &[], 0, [100.0, 60.0], &obscure);
+        let crate::assets::Picture::Ready(processed) = processed else {
+            panic!("the processed picture should be ready");
+        };
+        let fx = crate::picture_fx::regions_hash(&obscure);
+        s.assets
+            .seed_picture_slot_for_test(&name, fx, crate::assets::Picture::Loading);
+        let loading = preview_key(&s, pic, 160.0, 100.0, None);
+        s.assets
+            .seed_picture_slot_for_test(&name, fx, crate::assets::Picture::Ready(processed));
+        let ready = preview_key(&s, pic, 160.0, 100.0, None);
+        assert_ne!(
+            loading, ready,
+            "the miniature must repaint when the processed picture becomes ready"
+        );
+        assert_eq!(ready, preview_key(&s, pic, 160.0, 100.0, None));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -675,7 +675,7 @@ pub(super) fn picture_file(e: &Element, assets: &[PathBuf]) -> Option<(&'static 
     let mut picture = if vector {
         rasterize_svg(&bytes, [e.w, e.h], crop)?
     } else {
-        image::load_from_memory(&bytes).ok()?.to_rgba8()
+        crate::assets::decode_raster_rgba(&bytes).ok()?
     };
     crate::picture_fx::apply(&mut picture, data.natural, &data.obscure);
     black_out(&mut picture, &data.redact);
