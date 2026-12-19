@@ -99,7 +99,7 @@ use crate::ai::{self, Client, Event, Settings};
 use crate::assets::Assets;
 use crate::persistence::Persistence;
 use crate::render::RenderContext;
-use crate::scene::{Document, Element, Store, Viewport};
+use crate::scene::{Document, Element, Flow, Store, Viewport};
 use crate::themes::{Roots, ThemeChoice, Themes};
 use document::startup_document;
 use gesture::Gesture;
@@ -227,6 +227,52 @@ impl Default for ConnectorLabelEdits {
     }
 }
 
+/// One flowing connector prepared for the editor overlay. Rebuilt only when the committed
+/// document's cache identity changes; particle positions are sampled every frame.
+#[derive(Clone, Debug)]
+pub(crate) struct FlowCacheItem {
+    pub id: String,
+    pub path: crate::flow::FlowPath,
+    pub flow: Flow,
+    pub stroke_width: f32,
+    pub stroke: String,
+    pub opacity: f32,
+    /// World-space `[left, top, right, bottom]` padded for the largest particle.
+    pub bounds: [f32; 4],
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FlowCache {
+    pub revision: u64,
+    pub items: Vec<FlowCacheItem>,
+}
+
+/// Boxed per-window flow state, keeping `AppState` small for deep test frames.
+pub(crate) struct FlowState {
+    pub cache: RefCell<FlowCache>,
+    pub clock_start: Instant,
+    pub last_activity: Instant,
+    pub opacity: rune::Live<f32>,
+    pub warned: bool,
+}
+
+impl Default for FlowState {
+    fn default() -> Self {
+        Self {
+            cache: RefCell::new(FlowCache::default()),
+            clock_start: Instant::now(),
+            last_activity: Instant::now(),
+            opacity: rune::Live::new(1.0),
+            warned: false,
+        }
+    }
+}
+
+/// How long with no input before the editor freezes connector flow.
+const FLOW_IDLE: Duration = Duration::from_secs(60);
+/// The most flowing connectors one editor frame draws.
+pub(crate) const FLOW_FRAME_CAP: usize = 300;
+
 pub struct AppState {
     pub store: Store,
     /// The live camera the interactive editor drives: the pan, zoom and drag offsets that move
@@ -247,7 +293,7 @@ pub struct AppState {
     pub region: Option<[f32; 4]>,
     pub tool: Tool,
     /// Style, brush and hand applied to a new element when nothing is selected.
-    pub defaults: Defaults,
+    pub defaults: Box<Defaults>,
     pub modal: Modal,
     /// Temporary choices for the structured insert dialog; not part of the drawing.
     pub insert_options: Option<InsertOptions>,
@@ -521,6 +567,8 @@ pub struct AppState {
     pub snap_guides: Vec<[f32; 4]>,
     /// A fading laser trail: world point and when it was drawn. Never saved.
     pub laser_trail: Vec<([f32; 2], Instant)>,
+    /// Flowing connectors, animation clock and overlay visibility for this window. See flow.rs.
+    pub(crate) flow: Box<FlowState>,
     images: images::Images,
     pub images_open: bool,
     image_thumbs: image_thumbs::ImageThumbs,
@@ -735,7 +783,7 @@ impl AppState {
             selected: Vec::new(),
             region: None,
             tool: Tool::Select,
-            defaults: Defaults::default(),
+            defaults: Box::default(),
             modal: Modal::None,
             insert_options: None,
             prompt: TextEdit::new(""),
@@ -880,6 +928,7 @@ impl AppState {
             pending_connector: None,
             snap_guides: Vec::new(),
             laser_trail: Vec::new(),
+            flow: Box::default(),
             images: Default::default(),
             images_open: false,
             image_thumbs: Default::default(),
@@ -1259,6 +1308,190 @@ impl AppState {
             && std::ptr::eq(self.drawn_document(), &self.store.document)
     }
 
+    /// The editor's flow time in seconds: wall time since the window opened.
+    pub(crate) fn editor_flow_seconds(&self, now: Instant) -> f32 {
+        now.saturating_duration_since(self.flow.clock_start)
+            .as_secs_f32()
+    }
+
+    /// Records input that may resume frozen flow, waking the poll if it was idle.
+    pub fn note_flow_activity(&mut self) {
+        let now = Instant::now();
+        let was_idle = now.saturating_duration_since(self.flow.last_activity) >= FLOW_IDLE;
+        self.flow.last_activity = now;
+        if was_idle {
+            crate::ai::wake(&self.waker);
+        }
+    }
+
+    /// Rebuilds the editor flow cache when the committed document identity or revision moves.
+    pub(crate) fn ensure_flow_cache(&self) {
+        let revision = self.store.cache_key();
+        if self.flow.cache.borrow().revision == revision {
+            return;
+        }
+        let document = &self.store.document;
+        let index = crate::geometry::Index::new(document);
+        let mut items = Vec::new();
+        for e in &document.elements {
+            if e.hidden || !crate::geometry::is_connector(e) {
+                continue;
+            }
+            let Some(flow) = e.style.flow.clone() else {
+                continue;
+            };
+            let path = crate::render::connector_flow_path(&index, e);
+            if path.length <= 0.0 || !path.length.is_finite() {
+                continue;
+            }
+            let mut bounds = [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ];
+            for point in &path.points {
+                if !point.iter().all(|v| v.is_finite()) {
+                    bounds = [
+                        f32::INFINITY,
+                        f32::INFINITY,
+                        f32::NEG_INFINITY,
+                        f32::NEG_INFINITY,
+                    ];
+                    break;
+                }
+                bounds[0] = bounds[0].min(point[0]);
+                bounds[1] = bounds[1].min(point[1]);
+                bounds[2] = bounds[2].max(point[0]);
+                bounds[3] = bounds[3].max(point[1]);
+            }
+            if !bounds.iter().all(|v| v.is_finite())
+                || bounds[2] < bounds[0]
+                || bounds[3] < bounds[1]
+            {
+                continue;
+            }
+            let width = if e.style.stroke_width.is_finite() {
+                e.style.stroke_width.max(0.0)
+            } else {
+                2.0
+            };
+            let pad = flow.size.max(0.0) * width * 0.5 + width + 2.0;
+            bounds[0] -= pad;
+            bounds[1] -= pad;
+            bounds[2] += pad;
+            bounds[3] += pad;
+            items.push(FlowCacheItem {
+                id: e.id.clone(),
+                path,
+                flow,
+                stroke_width: width,
+                stroke: e.style.stroke.clone(),
+                opacity: e.style.opacity,
+                bounds,
+            });
+        }
+        *self.flow.cache.borrow_mut() = FlowCache { revision, items };
+    }
+
+    /// Whether any cached flowing connector's padded bounds meet the editor viewport.
+    pub(crate) fn flow_in_view(&self) -> bool {
+        self.ensure_flow_cache();
+        let cache = self.flow.cache.borrow();
+        if cache.items.is_empty() {
+            return false;
+        }
+        let viewport = &self.store.document.viewport;
+        let zoom = if viewport.zoom.is_finite() && viewport.zoom > 0.0 {
+            viewport.zoom
+        } else {
+            1.0
+        };
+        let size = [self.canvas_size[0].max(1.0), self.canvas_size[1].max(1.0)];
+        let visible = [
+            -viewport.pan_x / zoom,
+            -viewport.pan_y / zoom,
+            (size[0] - viewport.pan_x) / zoom,
+            (size[1] - viewport.pan_y) / zoom,
+        ];
+        cache.items.iter().any(|item| {
+            item.bounds[2] >= visible[0]
+                && item.bounds[0] <= visible[2]
+                && item.bounds[3] >= visible[1]
+                && item.bounds[1] <= visible[3]
+        })
+    }
+
+    /// The editor frame's animation state: hides the overlay while panning or zooming and
+    /// schedules a 30 fps wake while any flowing connector is in view and the window is active.
+    pub(crate) fn tick_editor_flow(&mut self, now: Instant, tx: &mut Tx) -> bool {
+        self.ensure_flow_cache();
+        if self.flow.cache.borrow().items.is_empty() {
+            if (self.flow.opacity.get() - 1.0).abs() > 0.001 {
+                self.flow.opacity.set(1.0);
+            }
+            return false;
+        }
+        let moving = self.is_moving_or_panning()
+            || self.camera.is_zoom_settling()
+            || self.camera.is_pan_draft();
+        let opacity = if moving { 0.0 } else { 1.0 };
+        let visibility_changed = (self.flow.opacity.get() - opacity).abs() > 0.001;
+        if visibility_changed {
+            self.flow.opacity.set(opacity);
+        }
+        let too_many = self.flow.cache.borrow().items.len() > FLOW_FRAME_CAP;
+        let mut warned = false;
+        if too_many && !self.flow.warned {
+            self.flow.warned = true;
+            self.status = format!("Too many animated connectors; showing {FLOW_FRAME_CAP}");
+            warned = true;
+        }
+        let idle = now.saturating_duration_since(self.flow.last_activity) >= FLOW_IDLE;
+        let active = self.tiled_view()
+            && self.settings.animate_flow
+            && !idle
+            && !moving
+            && self.gesture.is_none()
+            && self.flow_in_view();
+        if active {
+            tx.wake_after(Duration::from_millis(33));
+        }
+        active || visibility_changed || warned
+    }
+
+    /// Sets the persisted "Animate connector flow" setting, saving immediately unless this is a
+    /// snapshot or headless run.
+    pub fn set_animate_flow(&mut self, on: bool) {
+        if self.settings.animate_flow == on {
+            return;
+        }
+        let status = if on {
+            "Connector flow animation on"
+        } else {
+            "Connector flow animation off"
+        };
+        if self.snapshot_only || self.canvas_only {
+            self.settings.animate_flow = on;
+        } else {
+            let mut next = self.settings.clone();
+            next.animate_flow = on;
+            match next.save() {
+                Ok(()) => self.settings = next,
+                Err(error) => {
+                    self.error = Some(format!("Settings: {error}"));
+                    return;
+                }
+            }
+        }
+        self.status = status.into();
+    }
+
+    pub fn toggle_animate_flow(&mut self) {
+        let on = !self.settings.animate_flow;
+        self.set_animate_flow(on);
+    }
+
     pub fn render_context<'a>(
         &'a self,
         viewport: &'a Viewport,
@@ -1273,6 +1506,15 @@ impl AppState {
         if self.canvas_only {
             context.paper = self.headless.paper.as_deref();
             context.only = self.headless.only.as_ref();
+        }
+        let now = Instant::now();
+        if let Some(frame) = self.presentation_flow_frame(now) {
+            context.flow = Some(frame);
+        } else if self.tiled_view() {
+            context.flow = Some(crate::render::FlowFrame {
+                seconds: self.editor_flow_seconds(now),
+                clock: crate::flow::FlowClock::Always,
+            });
         }
         context
     }
@@ -1493,6 +1735,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         s.overview_tiles.set_panning(false);
         s.overview_tiles.clear();
     }
+    let flow_tick = s.tick_editor_flow(Instant::now(), tx);
     let hold_now = s.hold_shape_candidate().is_some();
     let hold_changed = hold_now != s.hold_preview_ready;
     s.hold_preview_ready = hold_now;
@@ -1504,6 +1747,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || settled
         || pan_settled
         || laser
+        || flow_tick
         || motion_tick.changed;
     if s.tiled_view()
         && !any_changed

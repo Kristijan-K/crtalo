@@ -87,6 +87,7 @@ fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    s.note_flow_activity();
     if s.gesture.is_some() {
         if matches!(ev.key, Key::Escape) {
             s.cancel_gesture();
@@ -979,6 +980,7 @@ impl AppState {
 
     /// A key was released. Releasing Space ends the pan it held. Returns whether it took the key.
     pub fn key_up(&mut self, ev: &KeyEvent) -> bool {
+        self.note_flow_activity();
         if self.gesture.is_some() {
             self.update_gesture_mods(ev.mods);
         }

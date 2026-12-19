@@ -120,6 +120,10 @@ pub struct Settings {
     /// strokes keep raw recorded vertices without spline rounding.
     #[serde(default = "default_true")]
     pub stroke_smoothing: bool,
+    /// Whether connector flow particles move in the editor and presentations. On by default;
+    /// when off they stay still. Saves at once. See flow.rs.
+    #[serde(default = "default_true")]
+    pub animate_flow: bool,
     /// Display name shown to peers in Live Share sessions. Empty falls back to OS user name.
     #[serde(default)]
     pub display_name: String,
@@ -227,6 +231,7 @@ impl Default for Settings {
             hold_to_shape: false,
             pen_pressure: true,
             stroke_smoothing: true,
+            animate_flow: true,
             interface_scale: 1.0,
             display_name: String::new(),
             persistent_links: true,

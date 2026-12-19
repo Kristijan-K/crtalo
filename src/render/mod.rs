@@ -22,11 +22,19 @@ use crate::scene::{
     Brush, ColorSwap, Document, Element, FillStyle, Hand, Meta, Obscure, Stage, Style, Viewport,
 };
 use crate::themes::Chrome;
-use rune::{Color, El, Shape, el};
+use rune::{Color, El, LineCap, Path, Shape, canvas, el};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+
+/// Connector-flow animation state for one rendered frame. `seconds` is the document time and
+/// `clock` maps it to each flow's own local time.
+#[derive(Clone, Copy, Debug)]
+pub struct FlowFrame<'a> {
+    pub seconds: f32,
+    pub clock: crate::flow::FlowClock<'a>,
+}
 
 pub struct RenderContext<'a> {
     pub viewport: &'a Viewport,
@@ -50,6 +58,9 @@ pub struct RenderContext<'a> {
     /// scrolling in are already drawn. Only the editor's view sets it; exports and every other
     /// caller cull exactly to the window.
     pub overscan: bool,
+    /// When set, draw connector flow particles on top of each flowing connector in paint order.
+    /// Still exports and `canvas.look` leave this `None`.
+    pub flow: Option<FlowFrame<'a>>,
 }
 
 impl<'a> RenderContext<'a> {
@@ -65,6 +76,7 @@ impl<'a> RenderContext<'a> {
             scroll: None,
             canvas: None,
             overscan: false,
+            flow: None,
         }
     }
 
@@ -489,6 +501,248 @@ fn replay_cursor(e: &Element) -> bool {
         .is_some_and(|s| s.format == "crtalo-replay-cursor")
 }
 
+/// The visible shaft of `e` (the connector's route cut back behind its arrowheads), ready for
+/// sampling by the flow engine.
+pub(crate) fn connector_flow_path(index: &Index, e: &Element) -> crate::flow::FlowPath {
+    if !geometry::is_connector(e) {
+        return crate::flow::FlowPath::default();
+    }
+    let base = geometry::arrow_points_with(index, e);
+    if base.len() < 2 {
+        return crate::flow::FlowPath::default();
+    }
+    let heads = geometry::heads(e);
+    let mut back = base.clone();
+    back.reverse();
+    let ends = [
+        geometry::element_head(e, heads[0], &back),
+        geometry::element_head(e, heads[1], &base),
+    ];
+    let shaft = geometry::connector_shaft(&base, heads, [ends[0].trim, ends[1].trim]);
+    crate::flow::FlowPath::new(&shaft)
+}
+
+/// The colour of a connector's flow particles: the flow's own colour (resolving `$token`) or the
+/// connector's stroke when absent.
+pub(crate) fn flow_color(
+    document: &Document,
+    theme: &Theme,
+    stroke: &str,
+    flow: &crate::scene::Flow,
+) -> Color {
+    let raw = match flow.color.as_deref() {
+        Some(value) if value.starts_with('$') => {
+            crate::components::resolve_color(document, value).unwrap_or_else(|_| stroke.to_owned())
+        }
+        Some(value) => value.to_owned(),
+        None => stroke.to_owned(),
+    };
+    theme.color(&raw)
+}
+
+/// Batching accumulator for particles from one or many connectors. Fills are one compound path
+/// per colour/alpha bucket; dashes are round-capped short lines.
+#[derive(Default)]
+pub(crate) struct FlowShapes {
+    fills: BTreeMap<u64, (Color, Vec<Vec<Point>>)>,
+    strokes: Vec<(Point, Point, Color, f32)>,
+}
+
+fn flow_color_key(color: Color) -> u64 {
+    let mut hash = DefaultHasher::new();
+    color.r.to_bits().hash(&mut hash);
+    color.g.to_bits().hash(&mut hash);
+    color.b.to_bits().hash(&mut hash);
+    color.a.to_bits().hash(&mut hash);
+    hash.finish()
+}
+
+/// A small circle polygon in output coordinates.
+fn flow_circle(center: Point, radius: f32) -> Vec<Point> {
+    const SEGMENTS: usize = 10;
+    let mut points = Vec::with_capacity(SEGMENTS);
+    for index in 0..SEGMENTS {
+        let angle = index as f32 * std::f32::consts::TAU / SEGMENTS as f32;
+        points.push([
+            center[0] + angle.cos() * radius,
+            center[1] + angle.sin() * radius,
+        ]);
+    }
+    points
+}
+
+impl FlowShapes {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.fills.is_empty() && self.strokes.is_empty()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_particles(
+        &mut self,
+        document: &Document,
+        theme: &Theme,
+        flow: &crate::scene::Flow,
+        stroke: &str,
+        opacity: f32,
+        path: &crate::flow::FlowPath,
+        seconds: f32,
+        stroke_width: f32,
+        zoom: f32,
+        map: impl Fn(Point) -> Point,
+    ) {
+        let particles = crate::flow::particles(path, flow, stroke_width, seconds);
+        if particles.is_empty() {
+            return;
+        }
+        let base = flow_color(document, theme, stroke, flow);
+        if base.a <= 0.0 {
+            return;
+        }
+        let opacity = if opacity.is_finite() {
+            opacity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let zoom = if zoom.is_finite() && zoom > 0.0 {
+            zoom
+        } else {
+            1.0
+        };
+        for particle in particles {
+            let alpha = (base.a * particle.alpha * opacity).clamp(0.0, 1.0);
+            if alpha <= 0.002 {
+                continue;
+            }
+            let color = base.alpha(alpha);
+            if let Some((start, end)) = particle.dash {
+                let a = map(start);
+                let b = map(end);
+                let width = (particle.radius * 2.0 * zoom).max(0.5);
+                if [a[0], a[1], b[0], b[1], width]
+                    .iter()
+                    .all(|v| v.is_finite())
+                {
+                    self.strokes.push((a, b, color, width));
+                }
+                continue;
+            }
+            let center = map(particle.at);
+            let radius = particle.radius * zoom;
+            if !center.iter().all(|v| v.is_finite()) || !radius.is_finite() || radius <= 0.0 {
+                continue;
+            }
+            let key = flow_color_key(color);
+            let entry = self.fills.entry(key).or_insert_with(|| (color, Vec::new()));
+            entry.1.push(flow_circle(center, radius.max(0.25)));
+        }
+    }
+
+    pub(crate) fn shape(self, mut shape: Shape) -> Shape {
+        for (_, (color, polygons)) in self.fills {
+            let mut path = Path::new();
+            for polygon in polygons {
+                path = path.polygon(polygon);
+            }
+            shape = shape.fill_path(&path, color);
+        }
+        for (a, b, color, width) in self.strokes {
+            shape = shape.line(a, b, width, LineCap::Round, color);
+        }
+        shape
+    }
+}
+
+/// The flow particles of one connector as a small canvas positioned at their bounds in `map`'s
+/// output space. `None` when the connector has no flow, is not running at this frame, or its
+/// particles would be empty.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn flow_element(
+    document: &Document,
+    index: &Index,
+    theme: &Theme,
+    e: &Element,
+    frame: FlowFrame<'_>,
+    zoom: f32,
+    key: String,
+    map: impl Fn(Point) -> Point,
+) -> Option<El> {
+    let flow = e.style.flow.as_ref()?;
+    if !geometry::is_connector(e) {
+        return None;
+    }
+    let seconds = crate::flow::flow_time(flow, &frame.clock, frame.seconds)?;
+    let path = connector_flow_path(index, e);
+    if path.length <= 0.0 || !path.length.is_finite() {
+        return None;
+    }
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for point in &path.points {
+        min_x = min_x.min(point[0]);
+        min_y = min_y.min(point[1]);
+        max_x = max_x.max(point[0]);
+        max_y = max_y.max(point[1]);
+    }
+    if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+        return None;
+    }
+    let stroke_width = if e.style.stroke_width.is_finite() {
+        e.style.stroke_width.max(0.0)
+    } else {
+        2.0
+    };
+    let pad = flow.size.max(0.0) * stroke_width * 0.5 + stroke_width + 2.0;
+    let corners = [
+        map([min_x - pad, min_y - pad]),
+        map([max_x + pad, min_y - pad]),
+        map([max_x + pad, max_y + pad]),
+        map([min_x - pad, max_y + pad]),
+    ];
+    let mut ox = f32::INFINITY;
+    let mut oy = f32::INFINITY;
+    let mut ex = f32::NEG_INFINITY;
+    let mut ey = f32::NEG_INFINITY;
+    for corner in corners {
+        if !corner.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        ox = ox.min(corner[0]);
+        oy = oy.min(corner[1]);
+        ex = ex.max(corner[0]);
+        ey = ey.max(corner[1]);
+    }
+    let mut shapes = FlowShapes::default();
+    shapes.add_particles(
+        document,
+        theme,
+        flow,
+        &e.style.stroke,
+        e.style.opacity,
+        &path,
+        seconds,
+        stroke_width,
+        zoom,
+        |point| {
+            let mapped = map(point);
+            [mapped[0] - ox, mapped[1] - oy]
+        },
+    );
+    if shapes.is_empty() {
+        return None;
+    }
+    let width = (ex - ox).max(1.0);
+    let height = (ey - oy).max(1.0);
+    Some(
+        canvas(shapes.shape(Shape::new()))
+            .key(key)
+            .absolute(ox, oy)
+            .size(width, height)
+            .pixel_snap(false),
+    )
+}
+
 /// Draw every visible element onto `root`, in painting order.
 pub fn document(mut root: El, document: &Document, context: &RenderContext) -> El {
     let theme = Theme::new(document, context);
@@ -645,6 +899,21 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                 .layer_opacity(opacity)
                 .child(body),
         );
+        if let Some(frame) = context.flow
+            && e.style.flow.is_some()
+            && let Some(flow_el) = flow_element(
+                document,
+                &index,
+                &theme,
+                e,
+                frame,
+                zoom,
+                format!("flow-{}", e.id),
+                |point| context.to_screen(point),
+            )
+        {
+            root = root.child(flow_el);
+        }
     }
     root
 }
@@ -1218,6 +1487,7 @@ pub(crate) fn element_fingerprint_pictures(
 }
 
 /// The parts of one element, in painting order: an elevated box's shadow comes first.
+#[allow(clippy::too_many_arguments)]
 fn element(
     local: &Local,
     e: &Element,
@@ -1271,6 +1541,7 @@ pub fn marker_overflows(
 }
 
 /// The drawing of one element, without the shadow an elevated box casts beneath it.
+#[allow(clippy::too_many_arguments)]
 fn parts(
     local: &Local,
     e: &Element,
@@ -1829,3 +2100,233 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod flow_render_tests {
+    use super::*;
+    use crate::flow::FlowClock;
+    use crate::render::tiles::TileSource;
+    use crate::scene::{Flow, FlowDirection, FlowLook};
+    use std::collections::HashSet;
+
+    fn arrow(flow: Option<Flow>) -> Document {
+        let mut doc = Document::default();
+        let mut e = Element::new("arrow", 120.0, 180.0);
+        e.id = "rel".into();
+        e.w = 220.0;
+        e.points = vec![[0.0, 0.0], [220.0, 0.0]];
+        e.style.stroke = "#112233".into();
+        e.style.stroke_width = 3.0;
+        e.style.flow = flow;
+        doc.elements.push(e);
+        doc
+    }
+
+    #[test]
+    fn flow_never_changes_a_tile_key_over_time() {
+        let doc = arrow(Some(Flow {
+            look: FlowLook::Comet,
+            direction: FlowDirection::Both,
+            ..Flow::default()
+        }));
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let tiles = TileSource::new();
+        let none = HashSet::new();
+        let mut first_keys = Vec::new();
+        for (index, seconds) in [0.0_f32, 1.3].into_iter().enumerate() {
+            let mut context = RenderContext::new(&viewport, size, false, &assets);
+            context.flow = Some(FlowFrame {
+                seconds,
+                clock: FlowClock::Always,
+            });
+            tiles.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+            if index == 0 {
+                first_keys = tiles.slice_keys();
+                assert!(!first_keys.is_empty());
+            } else {
+                assert_eq!(tiles.content_gen(), 1, "flow time took a new tile snapshot");
+                assert_eq!(
+                    tiles.slice_keys(),
+                    first_keys,
+                    "flow time changed a tile key"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn flow_particles_only_render_with_a_flow_frame() {
+        let flow = Flow {
+            look: FlowLook::Comet,
+            ..Flow::default()
+        };
+        let doc = arrow(Some(flow));
+        let index = Index::new(&doc);
+        let theme = Theme::on_paper(None, false);
+        let e = &doc.elements[0];
+        let frame = FlowFrame {
+            seconds: 1.0,
+            clock: FlowClock::Always,
+        };
+        assert!(
+            flow_element(
+                &doc,
+                &index,
+                &theme,
+                e,
+                frame,
+                1.0,
+                "flow-rel".into(),
+                |point| point,
+            )
+            .is_some(),
+            "a flowing connector draws particles with a live frame"
+        );
+        let still = arrow(e.style.flow.clone());
+        let still_index = Index::new(&still);
+        assert!(
+            flow_element(
+                &still,
+                &still_index,
+                &theme,
+                &still.elements[0],
+                frame,
+                1.0,
+                "flow-rel".into(),
+                |point| point,
+            )
+            .is_some()
+        );
+        let mut plain = doc.clone();
+        plain.elements[0].style.flow = None;
+        let plain_index = Index::new(&plain);
+        assert!(
+            flow_element(
+                &plain,
+                &plain_index,
+                &theme,
+                &plain.elements[0],
+                frame,
+                1.0,
+                "flow-rel".into(),
+                |point| point,
+            )
+            .is_none(),
+            "no flow property means no particles"
+        );
+        let mut gated = doc.clone();
+        gated.elements[0].style.flow.as_mut().unwrap().scenes = vec!["s2".into()];
+        let gated_index = Index::new(&gated);
+        let starts: Vec<(String, f32, f32)> = Vec::new();
+        let hidden = FlowFrame {
+            seconds: 1.0,
+            clock: FlowClock::Scenes { starts: &starts },
+        };
+        assert!(
+            flow_element(
+                &gated,
+                &gated_index,
+                &theme,
+                &gated.elements[0],
+                hidden,
+                1.0,
+                "flow-rel".into(),
+                |point| point,
+            )
+            .is_none(),
+            "a connector restricted to scenes does not flow outside them"
+        );
+    }
+
+    #[test]
+    fn active_drag_layer_draws_particles_for_its_connector() {
+        use crate::render::tiles::active_dependents_layer;
+        use rune::{Cx, Env, Runtime};
+
+        struct Active {
+            document: Document,
+            viewport: Viewport,
+            assets: Assets,
+        }
+
+        fn view(state: &Active, _cx: &mut Cx<Active>) -> El {
+            let mut context =
+                RenderContext::new(&state.viewport, [800.0, 600.0], false, &state.assets);
+            context.flow = Some(FlowFrame {
+                seconds: 1.0,
+                clock: FlowClock::Always,
+            });
+            el().key("root")
+                .w_full()
+                .h_full()
+                .child(active_dependents_layer(
+                    &state.document,
+                    &context,
+                    1.0,
+                    &[0],
+                ))
+        }
+
+        let state = Active {
+            document: arrow(Some(Flow {
+                look: FlowLook::Comet,
+                ..Flow::default()
+            })),
+            viewport: Viewport::default(),
+            assets: Assets::at("/nonexistent/crtalo.assets".into()).blocking(),
+        };
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (800.0, 600.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+        assert!(
+            keys.iter().any(|key| key == "flow-dep-rel"),
+            "active connector draws its own particles: {keys:?}"
+        );
+    }
+
+    #[test]
+    fn flow_particles_follow_the_arrowhead_trim_and_colour() {
+        let flow = Flow {
+            look: FlowLook::Dots,
+            color: Some("#ff0000".into()),
+            spacing: 20.0,
+            ..Flow::default()
+        };
+        let doc = arrow(Some(flow));
+        let index = Index::new(&doc);
+        let path = connector_flow_path(&index, &doc.elements[0]);
+        assert!(path.length > 0.0);
+        let theme = Theme::on_paper(None, false);
+        let colour = flow_color(
+            &doc,
+            &theme,
+            &doc.elements[0].style.stroke,
+            doc.elements[0].style.flow.as_ref().unwrap(),
+        );
+        assert!(colour.r > 0.9 && colour.g < 0.1 && colour.b < 0.1);
+        let mut shapes = FlowShapes::default();
+        shapes.add_particles(
+            &doc,
+            &theme,
+            doc.elements[0].style.flow.as_ref().unwrap(),
+            &doc.elements[0].style.stroke,
+            1.0,
+            &path,
+            1.0,
+            doc.elements[0].style.stroke_width,
+            1.0,
+            |point| point,
+        );
+        assert!(!shapes.is_empty());
+    }
+}

@@ -1096,6 +1096,22 @@ pub fn builtin_actions() -> Vec<Action> {
             C(Command::ToggleStrokeSmoothing),
         ),
         Action::plain(
+            "drawing.animate-flow",
+            "Toggle connector flow animation",
+            "Drawing",
+            "flow particles moving dots arrows connectors animation motion setting",
+            None,
+            C(Command::ToggleAnimateFlow),
+        ),
+        Action::plain(
+            "edit.add-flow",
+            "Add flow to selected connectors",
+            "Edit",
+            "flow animate particles moving dots dashes comet pulse arrows connectors",
+            None,
+            C(Command::AddConnectorFlow),
+        ),
+        Action::plain(
             "view.layers",
             "Toggle Layers panel",
             "View",
@@ -1958,7 +1974,20 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
         | Command::ToggleHoldToShape
         | Command::TogglePenPressure
         | Command::ToggleStrokeSmoothing
+        | Command::ToggleAnimateFlow
         | Command::ToggleInspect => None,
+        Command::AddConnectorFlow => {
+            if selected.is_empty() {
+                no_selection()
+            } else if !selected
+                .iter()
+                .any(|e| !e.locked && matches!(e.kind.as_str(), "line" | "arrow"))
+            {
+                Some("Select a connector".into())
+            } else {
+                None
+            }
+        }
         Command::Boolean(_) => (!s.can_boolean()).then(|| {
             if selected.len() < 2 {
                 "Select at least two closed shapes".into()
@@ -2354,5 +2383,87 @@ mod tests {
             crate::app::automation::SHOW_AUTOMATION_UI,
             "palette Automation recipes entry follows the flag"
         );
+    }
+}
+
+#[cfg(test)]
+mod cf2_flow_tests {
+    use super::*;
+    use crate::app::tests::state;
+    use crate::scene::{Element, Flow, FlowLook};
+
+    #[test]
+    fn flow_actions_are_in_the_command_palette() {
+        let actions = builtin_actions();
+        let flow = actions
+            .iter()
+            .find(|a| a.id == "drawing.animate-flow")
+            .expect("toggle animation action");
+        assert_eq!(flow.title, "Toggle connector flow animation");
+        assert_eq!(flow.kind, ActionKind::Command(Command::ToggleAnimateFlow));
+        let add = actions
+            .iter()
+            .find(|a| a.id == "edit.add-flow")
+            .expect("add flow action");
+        assert_eq!(add.title, "Add flow to selected connectors");
+        assert_eq!(add.kind, ActionKind::Command(Command::AddConnectorFlow));
+    }
+
+    #[test]
+    fn add_flow_to_selected_connectors_is_one_undo_step_and_keeps_existing_flow() {
+        let mut s = state();
+        let mut a = Element::new("arrow", 20.0, 20.0);
+        a.id = "a".into();
+        a.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        a.w = 100.0;
+        let mut b = Element::new("arrow", 20.0, 80.0);
+        b.id = "b".into();
+        b.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        b.w = 100.0;
+        b.style.flow = Some(Flow {
+            look: FlowLook::Pulse,
+            ..Default::default()
+        });
+        s.store.document.elements = vec![a, b];
+        s.selected = vec!["a".into(), "b".into()];
+        let revision = s.store.revision;
+        assert!(s.can(&Command::AddConnectorFlow));
+        s.run(Command::AddConnectorFlow, &mut Tx::default());
+        assert_eq!(s.store.revision, revision + 1);
+        assert_eq!(
+            s.store.document.elements[0]
+                .style
+                .flow
+                .as_ref()
+                .map(|f| f.look),
+            Some(FlowLook::Dots)
+        );
+        assert_eq!(
+            s.store.document.elements[1]
+                .style
+                .flow
+                .as_ref()
+                .map(|f| f.look),
+            Some(FlowLook::Pulse),
+            "an existing flow is left as it was"
+        );
+        let after = s.store.revision;
+        s.run(Command::AddConnectorFlow, &mut Tx::default());
+        assert_eq!(
+            s.store.revision, after,
+            "nothing left to add is no undo step"
+        );
+        s.selected.clear();
+        assert!(!s.can(&Command::AddConnectorFlow));
+    }
+
+    #[test]
+    fn toggle_animate_flow_command_flips_the_setting() {
+        let mut s = state();
+        let starting = s.settings.animate_flow;
+        s.run(Command::ToggleAnimateFlow, &mut Tx::default());
+        assert_eq!(s.settings.animate_flow, !starting);
+        s.run(Command::ToggleAnimateFlow, &mut Tx::default());
+        assert_eq!(s.settings.animate_flow, starting);
     }
 }
