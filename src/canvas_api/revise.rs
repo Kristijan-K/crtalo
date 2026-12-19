@@ -471,6 +471,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("route", &["routing"]),
             ("head", &["arrow_end"]),
             ("tail", &["arrow_start"]),
+            ("flow", &[]),
         ];
         own.extend_from_slice(SMART_GRID_FIELDS);
         let own = fields(&own);
@@ -491,11 +492,16 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let corner_radius = object.number("corner_radius", 0.0..=1_000.0, &mut problems);
         let route = object.route(&mut problems);
         let smart = SmartGridStyle::read(&object, &mut problems);
+        let flow = super::shapes::read_flow(&object, &mut problems);
         let head = object.arrowhead("head", &mut problems);
         let tail = object.arrowhead("tail", &mut problems);
         for id in ids {
             if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
-                if (route.is_some() || head.is_some() || tail.is_some() || smart.any())
+                if (route.is_some()
+                    || head.is_some()
+                    || tail.is_some()
+                    || smart.any()
+                    || flow.is_some())
                     && !matches!(e.kind.as_str(), "line" | "arrow")
                 {
                     problems.add(&path, format!("{} is not a connector", e.id));
@@ -536,6 +542,9 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                     e.style.arrow_start = Some(tail);
                 }
                 smart.apply(&mut e.style);
+                if let Some(flow) = &flow {
+                    e.style.flow = flow.clone();
+                }
                 if let Some(route) = route {
                     e.style.route = route;
                 }

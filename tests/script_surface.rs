@@ -343,3 +343,75 @@ fn a_disabled_script_fails_closed_with_the_reason_on_a_running_service() {
     let (text, error) = call(&service, "draw", json!({}));
     assert!(error && text.to_string().contains("script-only"), "{text}");
 }
+
+#[test]
+fn still_exports_never_draw_flow_particles() {
+    let service = start("rust");
+    let draw = |flow: bool| {
+        let opened = run(
+            &service,
+            json!({"code": "return crtalo.open({title: 'Still export', mode: 'diagram'})"}),
+        )["value"]
+            .clone();
+        let id = opened["id"].as_str().unwrap().to_owned();
+        let revision = opened["revision"].clone();
+        let arrow = if flow {
+            r#"{ id: 'rel', from: 'a', to: 'b', color: '#112233', dash: 'dashed', flow: { look: 'comet', color: '#ff0000', delay: 0.4 } }"#
+        } else {
+            r#"{ id: 'rel', from: 'a', to: 'b', color: '#112233', dash: 'dashed' }"#
+        };
+        let code = format!(
+            "canvas.shapes({{ shapes: [{{ id: 'a', kind: 'rect', at: [40, 40], box: [140, 70], label: 'A' }}, {{ id: 'b', kind: 'rect', at: [320, 40], box: [140, 70], label: 'B' }}], arrows: [{arrow}] }}); return canvas.ids()"
+        );
+        let edited = run(
+            &service,
+            json!({"id": id, "revision": revision, "code": code}),
+        );
+        assert!(edited["ok"] == true, "{edited}");
+        id
+    };
+    let export = |id: &str, format: &str| {
+        let value = run(
+            &service,
+            json!({"code": format!("return crtalo.export({})", json!({"id": id, "format": format}))}),
+        )["value"]
+            .clone();
+        assert_eq!(value["status"], "succeeded", "{value}");
+        let output = if value.get("export").is_some() {
+            &value["export"]
+        } else {
+            &value
+        };
+        let file = output["file"].as_str().expect("an export file").to_owned();
+        let path = file_under(&service.data, &file).unwrap_or_else(|| panic!("{file} is on disk"));
+        fs::read(path).unwrap()
+    };
+    let plain = draw(false);
+    let flowing = draw(true);
+
+    let plain_svg = export(&plain, "svg");
+    let flowing_svg = export(&flowing, "svg");
+    assert!(
+        String::from_utf8_lossy(&flowing_svg).contains("stroke-dasharray"),
+        "the dashed connector exported solid: {}",
+        String::from_utf8_lossy(&flowing_svg)
+    );
+    assert_eq!(plain_svg, flowing_svg, "SVG drew connector flow particles");
+
+    let plain_png = image::load_from_memory(&export(&plain, "png"))
+        .unwrap()
+        .to_rgba8();
+    let flowing_png = image::load_from_memory(&export(&flowing, "png"))
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(
+        plain_png.dimensions(),
+        flowing_png.dimensions(),
+        "the flowing PNG has another size"
+    );
+    assert_eq!(
+        plain_png.as_raw(),
+        flowing_png.as_raw(),
+        "PNG drew connector flow particles"
+    );
+}

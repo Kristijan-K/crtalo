@@ -351,6 +351,8 @@ pub struct ExportRequest {
     /// scene's aspect, and fits inside the size when one is given.
     pub page_size: Option<[u32; 2]>,
     pub page_scale: Option<f32>,
+    /// Animate connector flow in MP4 and GIF replays. Stills never draw particles.
+    pub flow: bool,
 }
 
 /// The exact length in seconds of a speed-driven replay, computed before rendering so the frame

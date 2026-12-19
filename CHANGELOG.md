@@ -17,6 +17,11 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Added
 
 - **Connector flow foundation.** Connectors can save and validate animated flow settings (dots, dashes, comet or pulse, speed, spacing, direction, colour, size, scenes and delay), backed by a pure particle engine for the editor and replays.
+- **Connector flow script API.** `canvas.shapes` arrows and `canvas.revise` styles accept `flow`, `canvas.query` and `get_state` filter `has_flow` and report `flow`, and `crtalo.export` takes `flow: false` for MP4/GIF while still exports never draw particles.
+
+### Fixed
+
+- **Dashed connectors in SVG.** Connector bodies honour their dash style instead of exporting solid.
 
 ## [0.16.2] - 2026-12-18
 

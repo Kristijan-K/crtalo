@@ -3,7 +3,10 @@ use super::args::{self, End, Field, Object, Problems, at};
 use super::draw::{Look, fields, parent, receipt, text_width};
 use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, marks, review};
 use crate::render::text::{fit_text_box, height_needed};
-use crate::scene::{Author, Bindings, Document, Element, FillStyle, Font, LineJump, Route};
+use crate::scene::{
+    Author, Bindings, Document, Element, FillStyle, Flow, FlowDirection, FlowLook, Font, LineJump,
+    Route,
+};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -57,8 +60,89 @@ const ARROW: &[Field] = &[
     ("head", &["arrow_end", "end_head"]),
     ("tail", &["arrow_start", "start_head"]),
     ("via", &["points", "waypoints"]),
+    ("flow", &[]),
     ("style", &[]),
 ];
+
+const FLOW_FIELDS: &[Field] = &[
+    ("look", &[]),
+    ("speed", &[]),
+    ("spacing", &[]),
+    ("direction", &["dir"]),
+    ("color", &["colour"]),
+    ("size", &[]),
+    ("scenes", &[]),
+    ("delay", &[]),
+];
+
+/// An arrow's or revise style's `flow`: absent leaves it alone, true gives the defaults, false
+/// removes it, and an object sets its fields. Unknown keys are refused with the list.
+pub(super) fn read_flow(object: &Object, problems: &mut Problems) -> Option<Option<Flow>> {
+    let value = object.get("flow")?;
+    let path = object.path("flow");
+    match value {
+        Value::Bool(true) => Some(Some(Flow::default())),
+        Value::Bool(false) => Some(None),
+        Value::Object(_) => {
+            let nested = Object::read(value, &path, FLOW_FIELDS, problems);
+            let mut flow = Flow::default();
+            if let Some(look) =
+                nested.one_of("look", FlowLook::NAMES, FlowLook::parse, &[], problems)
+            {
+                flow.look = look;
+            }
+            if let Some(speed) = nested.number("speed", 5.0..=1000.0, problems) {
+                flow.speed = speed;
+            }
+            if let Some(spacing) = nested.number("spacing", 8.0..=2000.0, problems) {
+                flow.spacing = spacing;
+            }
+            if let Some(direction) = nested.one_of(
+                "direction",
+                FlowDirection::NAMES,
+                FlowDirection::parse,
+                &[],
+                problems,
+            ) {
+                flow.direction = direction;
+            }
+            if let Some(color) = nested.text("color", 64, problems) {
+                let ok = crate::scene::valid_color(&color)
+                    || color
+                        .strip_prefix('$')
+                        .is_some_and(|name| !name.is_empty() && name.len() <= 64);
+                if ok {
+                    flow.color = Some(color);
+                } else {
+                    problems.add(
+                        nested.path("color"),
+                        format!("{color:?} is not a colour; use #rrggbb or a $token"),
+                    );
+                }
+            }
+            if let Some(size) = nested.number("size", 1.0..=6.0, problems) {
+                flow.size = size;
+            }
+            if nested.has("scenes") {
+                flow.scenes = nested.strings("scenes", 64, problems);
+            }
+            if let Some(delay) = nested.number("delay", 0.0..=60.0, problems) {
+                flow.delay = delay;
+            }
+            Some(Some(flow))
+        }
+        other => {
+            problems.add(
+                path,
+                format!(
+                    "expected true, false, or an object of flow settings, got {}",
+                    other
+                ),
+            );
+            None
+        }
+    }
+}
 
 pub(super) const SMART_GRID_FIELDS: &[Field] = &[
     ("smart_grid", &["smartGrid"]),
@@ -589,6 +673,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let route = object.route(&mut problems);
         let corner_radius = object.number("corner_radius", 0.0..=1_000.0, &mut problems);
         let smart = SmartGridStyle::read(&object, &mut problems);
+        let flow = read_flow(&object, &mut problems);
         let head = object.arrowhead("head", &mut problems);
         let tail = object.arrowhead("tail", &mut problems);
         let via = if object.has("via") {
@@ -653,6 +738,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         e.style.arrow_end = head;
         e.style.arrow_start = tail;
         smart.apply(&mut e.style);
+        if let Some(flow) = flow {
+            e.style.flow = flow;
+        }
         if explicit_non_smart {
             e.style.smart_grid = false;
         }

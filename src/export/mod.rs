@@ -572,7 +572,14 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
         }
     };
     for part in &body {
-        stroke_path(out, part, false, color, width);
+        stroke_path_dashed(
+            out,
+            part,
+            false,
+            color,
+            width,
+            dash_array(e.style.dash, width),
+        );
     }
     for head in &ends {
         for s in &head.strokes {
@@ -1868,5 +1875,75 @@ mod chart_export_tests {
             assert!(svg.contains(word), "{word} missing from {svg}");
         }
         assert!(svg.contains("<rect"), "the bars are rectangles: {svg}");
+    }
+}
+
+#[cfg(test)]
+mod connector_flow_export_tests {
+    use super::*;
+    use crate::scene::{Dash, Document, Flow, FlowDirection, FlowLook, Viewport};
+
+    fn arrow_doc(dash: Dash, flow: Option<Flow>) -> Document {
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "rel".into();
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (20.0, 20.0, 160.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [160.0, 0.0]];
+        arrow.style.stroke = "#112233".into();
+        arrow.style.stroke_width = 2.0;
+        arrow.style.dash = dash;
+        arrow.style.flow = flow;
+        let mut doc = Document::default();
+        doc.elements.push(arrow);
+        doc
+    }
+
+    fn arrow_svg(doc: &Document) -> String {
+        let viewport = Viewport::default();
+        svg(
+            doc,
+            &Options {
+                viewport: &viewport,
+                size: [240.0, 120.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_dashed_connector_exports_dashed_in_svg() {
+        let solid = arrow_svg(&arrow_doc(Dash::Solid, None));
+        assert!(!solid.contains("stroke-dasharray"), "{solid}");
+        let dashed = arrow_svg(&arrow_doc(Dash::Dashed, None));
+        assert!(
+            dashed.contains("stroke-dasharray='8.00 7.20'"),
+            "dashed connector exported solid: {dashed}"
+        );
+        let dotted = arrow_svg(&arrow_doc(Dash::Dotted, None));
+        assert!(
+            dotted.contains("stroke-dasharray='0.01 4.80'"),
+            "dotted connector exported solid: {dotted}"
+        );
+    }
+
+    #[test]
+    fn still_svg_exports_never_draw_flow_particles() {
+        let flow = Flow {
+            look: FlowLook::Comet,
+            speed: 140.0,
+            spacing: 30.0,
+            direction: FlowDirection::Both,
+            color: Some("#ff0000".into()),
+            size: 3.0,
+            scenes: Vec::new(),
+            delay: 0.5,
+        };
+        let plain = arrow_svg(&arrow_doc(Dash::Solid, None));
+        let flowing = arrow_svg(&arrow_doc(Dash::Solid, Some(flow)));
+        assert_eq!(plain, flowing, "SVG drew flow particles");
+        assert!(!flowing.contains("#ff0000"), "{flowing}");
     }
 }

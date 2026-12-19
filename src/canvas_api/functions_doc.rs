@@ -90,7 +90,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "canvas.shapes",
-        "canvas.shapes({ shapes: [{ id: 'box', kind: 'rect', at: [60, 260], box: [160, 80], label: 'Box' }], arrows: [{ id: 'go', from: 'left', to: 'box' }] }); return canvas.ids()",
+        "canvas.shapes({ shapes: [{ id: 'web', kind: 'rect', at: [40, 200], box: [120, 60], label: 'Web' }, { id: 'api', kind: 'rect', at: [220, 200], box: [120, 60], label: 'API' }, { id: 'db', kind: 'rect', at: [400, 200], box: [120, 60], label: 'DB' }], arrows: [{ id: 'web-api', from: 'web', to: 'api', flow: { look: 'comet' } }, { id: 'api-db', from: 'api', to: 'db', flow: { look: 'comet', scenes: ['s2'] } }] }); canvas.scenes({ set: [{ id: 's2', at: [0, 0], box: [600, 400], label: 'Part 2' }] }); return canvas.ids()",
     ),
     (
         "canvas.diagram",

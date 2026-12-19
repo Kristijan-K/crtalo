@@ -159,6 +159,9 @@ impl Host for ServiceHost {
         if request.chrome {
             answer["chrome"] = json!(true);
         }
+        if request.format.is_video() {
+            answer["flow"] = json!(request.flow);
+        }
         answer["scope"] = json!(self.scope);
         answer["camera"] = json!(if request.motion.scenes {
             "scenes"
@@ -200,6 +203,7 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             ("scene_hold", &[]),
             ("pages", &[]),
             ("style", &[]),
+            ("flow", &[]),
         ],
         &mut p,
     );
@@ -323,6 +327,11 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let seconds = seconds_given.unwrap_or(8.0) as f64;
     let show_tip = a.flag("show_tip", &mut p).unwrap_or(false);
     let chrome = a.flag("chrome", &mut p).unwrap_or(false);
+    let flow = a.flag("flow", &mut p);
+    if flow.is_some() && format.is_some_and(|format| !format.is_video()) {
+        p.add("flow", "flow only moves in videos");
+    }
+    let flow = flow.unwrap_or(true);
     let mut camera = a
         .one_of(
             "camera",
@@ -662,6 +671,7 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         pages: pages_mode,
         page_size: size,
         page_scale: scale,
+        flow,
     };
     let scene_count = scene_list.len();
     let camera_used = if scenes_used { "scenes" } else { "fixed" };
@@ -752,7 +762,7 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         state.active.fetch_sub(1, Ordering::SeqCst);
     });
     Ok(ToolResult::ok(
-        json!({"id":id,"status":"running","stage":"exporting","camera":camera_used,"scenes":scene_count,"notes":notes,"say":"Call wait for the export."}),
+        json!({"id":id,"status":"running","stage":"exporting","camera":camera_used,"scenes":scene_count,"flow":flow,"notes":notes,"say":"Call wait for the export."}),
     )
     .to_mcp())
 }
