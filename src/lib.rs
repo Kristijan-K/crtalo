@@ -12,6 +12,20 @@
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod architecture;
 #[cfg(target_arch = "wasm32")]
+pub(crate) mod ai {
+    //! Shim: only `IconLook` (used by `icons`) is referenced by shared code in the
+    //! wasm subset; the agent/settings machinery stays native-only.
+    #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+    #[serde(rename_all = "lowercase")]
+    pub enum IconLook {
+        /// Faithful picture of the SVG.
+        #[default]
+        Picture,
+        /// Converted to a hand-drawn outline with a marker wash.
+        Ink,
+    }
+}
+#[cfg(target_arch = "wasm32")]
 pub mod assets;
 #[cfg(target_arch = "wasm32")]
 pub mod camera;
@@ -29,6 +43,8 @@ pub(crate) mod diagram;
 pub(crate) mod flow;
 #[cfg(target_arch = "wasm32")]
 pub mod geometry;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod icons;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod import;
 #[cfg(target_arch = "wasm32")]
@@ -52,6 +68,21 @@ pub(crate) mod packs {
     pub mod build;
     #[path = "../packs/format.rs"]
     pub mod format;
+    /// The bundled packs, as `(id, JSON text)` — keep in sync with `packs/mod.rs`
+    /// (the registry there stays native-only; shared import code parses these).
+    pub const BUNDLED: &[(&str, &str)] = &[
+        ("test", include_str!("../assets/packs/test.crtalo-pack.json")),
+        ("uml", include_str!("../assets/packs/uml.crtalo-pack.json")),
+        ("flowchart", include_str!("../assets/packs/flowchart.crtalo-pack.json")),
+        ("bpmn", include_str!("../assets/packs/bpmn.crtalo-pack.json")),
+        ("c4", include_str!("../assets/packs/c4.crtalo-pack.json")),
+        ("network", include_str!("../assets/packs/network.crtalo-pack.json")),
+        ("cloud", include_str!("../assets/packs/cloud.crtalo-pack.json")),
+        ("kubernetes", include_str!("../assets/packs/kubernetes.crtalo-pack.json")),
+        ("aws", include_str!("../assets/packs/aws.crtalo-pack.json")),
+        ("azure", include_str!("../assets/packs/azure.crtalo-pack.json")),
+        ("gcp", include_str!("../assets/packs/gcp.crtalo-pack.json")),
+    ];
 }
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod paths;
