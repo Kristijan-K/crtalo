@@ -813,6 +813,27 @@ impl Assets {
         self.picture_inner(name, colors, px, fx, Some((natural, regions.to_vec())))
     }
 
+    /// Replace one raster picture's cache slot without decoding, so a test can hold a state
+    /// (Loading or Ready) under the exact key a caller uses.
+    #[cfg(test)]
+    pub(crate) fn seed_picture_slot_for_test(&self, name: &str, fx: u64, picture: Picture) {
+        let key = (self.folder.clone(), name.to_owned(), 0, 0, fx);
+        if let Ok(mut decoded) = self.decoded.lock() {
+            decoded.clock += 1;
+            let clock = decoded.clock;
+            let epoch = decoded.epoch;
+            decoded.slots.insert(
+                key,
+                Slot {
+                    picture,
+                    since: Instant::now(),
+                    used: clock,
+                    last_epoch: epoch,
+                },
+            );
+        }
+    }
+
     fn picture_inner(
         &self,
         name: &str,
@@ -1025,8 +1046,9 @@ fn processed_picture(
 }
 
 /// Decode PNG, JPEG or WebP bytes to upright RGBA8 with the same EXIF orientation and limits the
-/// renderer uses for an unprocessed picture.
-fn decode_raster_rgba(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+/// renderer uses for a picture. Exports use it too, so effects and redactions apply in the same
+/// upright frame the editor draws.
+pub(crate) fn decode_raster_rgba(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     use image::ImageDecoder as _;
     let format =
         image::guess_format(bytes).map_err(|e| format!("The image cannot be read: {e}"))?;
