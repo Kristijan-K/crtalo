@@ -191,7 +191,6 @@ mod wasm {
     use crate::camera::{fitted_viewport, zoom_about};
     use crate::geometry;
     use crate::render::RenderContext;
-    use crate::render::tiles::TileSource;
     use crate::scene::Viewport;
     use crate::web_edit::{
         EditHistory, Tool, affected_ids, bindable_at, delete_elements, hit_at, is_resize_handle,
@@ -275,10 +274,13 @@ mod wasm {
         gpu_note: Option<String>,
         live: LiveClient,
         was_live: bool,
-        /// Tiles are rasterized at this zoom; gestures move them with the live camera
-        /// (the editor's arrangement) and a settle re-rasterizes at the live zoom.
+        /// The layer is built at this viewport; gestures move it with the live camera
+        /// and a settle rebuilds it at the live viewport. (Measured on the dense
+        /// fixture: a whole-document layer pans cheaper in the browser than tile
+        /// virtual items, which rebuild their element trees per live frame despite
+        /// the editor's tile cache path — see web/README.md.)
         tile_zoom: f32,
-        tiles: Rc<TileSource>,
+        built_viewport: Viewport,
         live_pan: Live<[f32; 2]>,
         live_scale: Live<f32>,
         snap_at: Option<rune::time::Instant>,
@@ -289,6 +291,10 @@ mod wasm {
         text_sheet: Option<TextSheet>,
         history: EditHistory,
         last_presence_at: Option<rune::time::Instant>,
+        view_runs: std::cell::Cell<u64>,
+        /// Bumped whenever the visible document changes; passed to the tile source
+        /// as its content key so a pan frame never re-fingerprints the drawing.
+        doc_version: u64,
         /// Remote guests' latest presence by peer id, with receipt time for staleness.
         remote: HashMap<String, (Option<[f32; 2]>, Vec<String>, rune::time::Instant)>,
         seq: u64,
@@ -318,7 +324,7 @@ mod wasm {
                 live: LiveClient::new(invitation, guest_name),
                 was_live: false,
                 tile_zoom: 1.0,
-                tiles: TileSource::new(),
+                built_viewport: Viewport::default(),
                 live_pan: Live::new([0.0, 0.0]),
                 live_scale: Live::new(1.0),
                 snap_at: None,
@@ -330,6 +336,8 @@ mod wasm {
                 history: EditHistory::default(),
                 last_presence_at: None,
                 remote: HashMap::new(),
+                view_runs: std::cell::Cell::new(0),
+                doc_version: 1,
                 seq: 0,
                 handle,
             }
@@ -351,7 +359,7 @@ mod wasm {
                     self.drag = None;
                     self.selected = None;
                     self.history.clear();
-                    self.tiles.clear();
+                    self.doc_version += 1;
                     self.fitted = false;
                     if self.size[0] > 0.0 {
                         self.fit();
@@ -378,29 +386,38 @@ mod wasm {
             }
         }
 
-        /// Push the live camera to the current viewport: screen = pan + world * zoom
-        /// through the tile layer rasterized at `tile_zoom`.
+        /// Push the live camera to the current viewport: the built layer (rendered at
+        /// `built_viewport`) lands exactly where `viewport` puts the world.
         fn apply_live(&mut self) {
-            self.live_pan
-                .set([self.viewport.pan_x, self.viewport.pan_y]);
-            self.live_scale
-                .set(self.viewport.zoom / self.tile_zoom.max(1e-9));
+            let scale = self.viewport.zoom / self.tile_zoom.max(1e-9);
+            self.live_scale.set(scale);
+            self.live_pan.set([
+                self.viewport.pan_x - self.built_viewport.pan_x * scale,
+                self.viewport.pan_y - self.built_viewport.pan_y * scale,
+            ]);
         }
 
-        /// Re-rasterize tiles at the current zoom on the next committed frame and
-        /// reset the live scale to identity over them.
+        /// Rebuild the layer at the current viewport on the next committed frame.
         fn snap_tiles(&mut self) {
             self.tile_zoom = self.viewport.zoom.max(1e-9);
+            self.built_viewport = self.viewport.clone();
             self.snap_at = None;
-            self.live_pan
-                .set([self.viewport.pan_x, self.viewport.pan_y]);
+            self.live_pan.set([0.0, 0.0]);
             self.live_scale.set(1.0);
         }
 
-        /// Whether the live scale stretched past the editor's crisp range.
+        /// Whether the built layer no longer covers the view well enough to move
+        /// live: scale stretched past the crisp range, or the live travel passed
+        /// the overscan margin the layer was built with.
         fn needs_snap(&self) -> bool {
             let scale = self.viewport.zoom / self.tile_zoom.max(1e-9);
-            !(0.7..=1.4).contains(&scale)
+            if !(0.7..=1.4).contains(&scale) {
+                return true;
+            }
+            let travel_x = (self.viewport.pan_x - self.built_viewport.pan_x * scale).abs();
+            let travel_y = (self.viewport.pan_y - self.built_viewport.pan_y * scale).abs();
+            travel_x > self.size[0] * 0.35 * scale.max(1.0)
+                || travel_y > self.size[1] * 0.35 * scale.max(1.0)
         }
 
         fn arm_snap(&mut self, tx: &mut Tx) {
@@ -820,18 +837,18 @@ mod wasm {
             true
         }
 
-        /// A navigation step: move the tiles live, remounting entering tiles when the
-        /// mounted range is crossed, and arm the settle either way.
+        /// A navigation step: move the tiles live and arm the settle either way.
+        /// The mounted tile range is NOT synced here: on a dense drawing a range
+        /// remount per step cost a full tile rebuild inside the gesture (measured
+        /// 50-100 ms long tasks per pan step). The settle's committed frame re-syncs
+        /// the range via `sync_content`, so a long pan can show paper at the far
+        /// edge until it rests — the editor's trade, minus its incremental remount.
         fn after_gesture(&mut self, tx: &mut Tx) {
             if self.needs_snap() {
                 self.snap_tiles();
             } else {
                 self.apply_live();
-                let remounted = self.tiles.would_cross_range(&self.viewport, self.size)
-                    && self.tiles.sync_viewport_only(&self.viewport, self.size);
-                if !remounted {
-                    tx.live_only();
-                }
+                tx.live_only();
             }
             self.arm_snap(tx);
         }
@@ -841,6 +858,7 @@ mod wasm {
         fn refresh_document(&mut self) {
             if let Some(visible) = self.live.visible_document() {
                 self.document = visible;
+                self.doc_version += 1;
             }
             if let Some(id) = &self.selected
                 && !self.document.elements.iter().any(|e| &e.id == id)
@@ -917,7 +935,6 @@ mod wasm {
                     if self.live.is_live() && !self.document.meta.title.is_empty() {
                         self.name = self.document.meta.title.clone();
                     }
-                    self.tiles.clear();
                     if self.live.is_live() && !was_live {
                         self.was_live = true;
                         self.fitted = false;
@@ -1045,8 +1062,8 @@ mod wasm {
             };
             input.click();
         }
-        export function recordFrame(zoom, elements, name) {
-            window.__crtaloWeb = { frames: (window.__crtaloWeb?.frames || 0) + 1, zoom, elements, name };
+        export function recordFrame(zoom, elements, name, views) {
+            window.__crtaloWeb = { frames: (window.__crtaloWeb?.frames || 0) + 1, zoom, elements, name, views };
         }
         export function invitationFragment() { return location.hash || ''; }
         export function queryName() { return new URLSearchParams(location.search).get('name') || ''; }
@@ -1105,7 +1122,7 @@ mod wasm {
         #[wasm_bindgen(js_name = pickFile)]
         fn pick_file();
         #[wasm_bindgen(js_name = recordFrame)]
-        fn record_frame(zoom: f32, elements: usize, name: &str);
+        fn record_frame(zoom: f32, elements: usize, name: &str, views: u64);
         #[wasm_bindgen(js_name = invitationFragment)]
         fn invitation_fragment() -> String;
         #[wasm_bindgen(js_name = queryName)]
@@ -1209,6 +1226,7 @@ mod wasm {
     }
 
     fn view(state: &State, cx: &mut Cx<State>) -> El {
+        state.view_runs.set(state.view_runs.get() + 1);
         let dark = cx.system_dark();
         let theme = tok::theme(dark);
         let [top, right, bottom, left] = cx.safe_area();
@@ -1218,28 +1236,10 @@ mod wasm {
             [800.0, 600.0]
         };
         state.assets.begin_frame();
-        let context = RenderContext::new(&state.viewport, size, dark, &state.assets);
-        // Tiles carry the static drawing; an edit drag excludes its elements and
-        // draws them (plus bound connectors) in the active layer instead.
-        let (exclude, preview) = edit_preview(state, &context);
-        state.tiles.sync_content(
-            &state.document,
-            &context,
-            state.tile_zoom,
-            cx.env().scale.max(0.25),
-            &exclude,
-            &state.viewport,
-            size,
-        );
-        let mut world_children = vec![
-            el().key("tiles")
-                .absolute(0.0, 0.0)
-                .size(size[0], size[1])
-                .origin(0.0, 0.0)
-                .virtual_items(Rc::clone(&state.tiles) as Rc<dyn VirtualItems>),
-        ];
-        if let Some(layer) = preview {
-            world_children.push(layer);
+        let context = RenderContext::new(&state.built_viewport, size, dark, &state.assets);
+        let mut world_children = vec![built_layer(state, &context, size)];
+        if let Some(preview) = edit_preview_layer(state, &context, size) {
+            world_children.push(preview);
         }
         if let Some(overlay) = overlay_shape(state) {
             world_children.push(
@@ -1288,7 +1288,7 @@ mod wasm {
             .on_drag(|s: &mut State, d, tx| s.drag(d, tx))
             .on_wheel(|s: &mut State, e, tx| s.wheel(e, tx))
             .on_magnify(|s: &mut State, e, tx| s.magnify(e, tx))
-            .on_pointer_move_local(|s: &mut State, p, _tx| {
+            .on_pointer_move_local(|s: &mut State, p, tx| {
                 let now = rune::time::Instant::now();
                 let due = s
                     .last_presence_at
@@ -1298,6 +1298,9 @@ mod wasm {
                     let world = screen_to_world(&s.viewport, [p.window_x, p.window_y]);
                     s.send_presence(Some(world));
                 }
+                // Hover only feeds presence: never recommit a frame for it (a committed
+                // frame re-syncs tiles — the dense-pan long tasks came from here).
+                tx.live_only();
             })
             .on_drop_file_handles(|s: &mut State, files, _| {
                 if let Some(file) = files.first() {
@@ -1554,44 +1557,178 @@ mod wasm {
             .on_press(on_press)
     }
 
-    /// The tile exclusion set and active-drag layer for the current edit gesture.
-    fn edit_preview(state: &State, context: &RenderContext) -> (HashSet<String>, Option<El>) {
+    /// A cheap fingerprint of picture readiness for the memo key: when a decode
+    /// finishes, the word changes and the memoized layer rebuilds with the image.
+    fn pictures_word(state: &State) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut names: Vec<&str> = Vec::new();
+        for e in &state.document.elements {
+            if let Some(image) = &e.image {
+                names.push(image.asset.as_str());
+            }
+        }
+        for master in &state.document.components {
+            for e in &master.elements {
+                if let Some(image) = &e.image {
+                    names.push(image.asset.as_str());
+                }
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        for name in names {
+            name.hash(&mut hasher);
+            match state.assets.picture(name) {
+                crate::assets::Picture::Loading => 2u8.hash(&mut hasher),
+                crate::assets::Picture::Ready(_) => 1u8.hash(&mut hasher),
+                crate::assets::Picture::Broken(_) => 3u8.hash(&mut hasher),
+            }
+        }
+        hasher.finish()
+    }
+
+    fn ids_hash(ids: &HashSet<String>) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut sorted: Vec<&String> = ids.iter().collect();
+        sorted.sort();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for id in sorted {
+            id.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// The static document layer at the built viewport, memoized: a pan frame runs
+    /// `view()` again but reuses this tree until the document, built camera, size,
+    /// exclusion set or a picture's readiness actually changes. During an edit drag
+    /// the affected elements are excluded here and drawn by `edit_preview_layer`.
+    fn built_layer(state: &State, context: &RenderContext, size: [f32; 2]) -> El {
+        let affected = drag_affected(state);
+        let version = (
+            state.doc_version,
+            state.built_viewport.pan_x.to_bits(),
+            state.built_viewport.pan_y.to_bits(),
+            state.built_viewport.zoom.to_bits(),
+            size[0].to_bits(),
+            size[1].to_bits(),
+            context.dark,
+            affected.as_ref().map_or(0, ids_hash),
+            pictures_word(state),
+        );
+        rune::memo("web-document-layer", version, move || {
+            let mut ctx =
+                RenderContext::new(&state.built_viewport, size, context.dark, context.assets);
+            ctx.overscan = true;
+            if let Some(affected) = &affected {
+                let only: HashSet<String> = state
+                    .document
+                    .elements
+                    .iter()
+                    .map(|e| e.id.clone())
+                    .filter(|id| !affected.contains(id))
+                    .collect();
+                ctx.only = Some(&only);
+                return crate::render::document(
+                    el().key("document-layer")
+                        .absolute(0.0, 0.0)
+                        .size(size[0], size[1]),
+                    &state.document,
+                    &ctx,
+                );
+            }
+            crate::render::document(
+                el().key("document-layer")
+                    .absolute(0.0, 0.0)
+                    .size(size[0], size[1]),
+                &state.document,
+                &ctx,
+            )
+        })
+    }
+
+    fn drag_affected(state: &State) -> Option<HashSet<String>> {
+        match &state.drag {
+            Some(DragState::Move { affected, .. }) => Some(affected.clone()),
+            Some(DragState::Resize { id, .. }) => Some(crate::web_edit::affected_ids(
+                &state.document,
+                std::slice::from_ref(id),
+            )),
+            _ => None,
+        }
+    }
+
+    /// The active-drag layer: affected elements drawn from a preview document
+    /// (translated/resized clone) while the committed document stays frozen.
+    fn edit_preview_layer(state: &State, context: &RenderContext, size: [f32; 2]) -> Option<El> {
+        let affected = drag_affected(state)?;
+        let mut preview_doc = state.document.clone();
         match &state.drag {
             Some(DragState::Move {
                 ids,
-                affected,
                 start_world,
                 cur_world,
+                ..
             }) => {
-                let layer = crate::render::tiles::active_layer(
-                    &state.document,
-                    context,
-                    state.tile_zoom,
-                    &ids.iter().cloned().collect(),
-                    &state.drag_offset_live,
+                translate(
+                    &mut preview_doc,
+                    ids,
+                    [cur_world[0] - start_world[0], cur_world[1] - start_world[1]],
                 );
-                let _ = (start_world, cur_world);
-                (affected.clone(), Some(layer))
             }
             Some(DragState::Resize {
                 id,
                 orig,
                 cur_world,
             }) => {
-                let mut preview_doc = state.document.clone();
                 resize_to(&mut preview_doc, id, *orig, *cur_world);
-                let zero = Live::new([0.0, 0.0]);
-                let layer = crate::render::tiles::active_layer(
-                    &preview_doc,
-                    context,
-                    state.tile_zoom,
-                    &HashSet::from([id.clone()]),
-                    &zero,
-                );
-                (HashSet::from([id.clone()]), Some(layer))
             }
-            _ => (HashSet::new(), None),
+            _ => return None,
         }
+        let drag_bits = match &state.drag {
+            Some(DragState::Move {
+                cur_world,
+                start_world,
+                ..
+            }) => (
+                cur_world[0].to_bits(),
+                cur_world[1].to_bits(),
+                start_world[0].to_bits(),
+                start_world[1].to_bits(),
+            ),
+            Some(DragState::Resize {
+                orig, cur_world, ..
+            }) => (
+                orig[2].to_bits(),
+                orig[3].to_bits(),
+                cur_world[0].to_bits(),
+                cur_world[1].to_bits(),
+            ),
+            _ => (0, 0, 0, 0),
+        };
+        let version = (
+            state.doc_version,
+            state.built_viewport.zoom.to_bits(),
+            size[0].to_bits(),
+            size[1].to_bits(),
+            context.dark,
+            drag_bits,
+            ids_hash(&affected),
+            pictures_word(state),
+        );
+        Some(rune::memo("web-active-layer", version, move || {
+            let mut ctx =
+                RenderContext::new(&state.built_viewport, size, context.dark, context.assets);
+            ctx.overscan = true;
+            ctx.only = Some(&affected);
+            crate::render::document(
+                el().key("active-layer")
+                    .absolute(0.0, 0.0)
+                    .size(size[0], size[1]),
+                &preview_doc,
+                &ctx,
+            )
+        }))
     }
 
     fn peer_color(peer: &str) -> rune::Color {
@@ -1797,6 +1934,7 @@ mod wasm {
                     rt.state.viewport.zoom,
                     rt.state.document.elements.len(),
                     &rt.state.name,
+                    rt.state.view_runs.get(),
                 );
             })
             .run();
