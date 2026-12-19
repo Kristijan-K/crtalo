@@ -127,6 +127,13 @@ impl FailureLog {
 pub struct LiveRoom {
     pub link: String,
     pub io: RoomIo,
+    /// Identifies this loading of the room. A browser `Welcome` carries it, and a reconnect
+    /// that lands on a different loading (the room unloaded and reloaded) must take a fresh
+    /// snapshot rather than trusting what it held.
+    pub instance: String,
+    /// Connected browser guests (peer ids), so the owner list can label them `web` without
+    /// putting a web transport on the native wire format.
+    pub web_peers: Mutex<HashSet<String>>,
     expires_unix_ms: AtomicU64,
     /// Set once the room has decided to end or unload. Nobody new joins a closing room. Shared with
     /// the room's `RoomIo`, which checks it when a guest is registered.
@@ -163,6 +170,11 @@ impl LiveRoom {
             .lock()
             .map(|map| map.keys().cloned().collect())
             .unwrap_or_default();
+        let web: HashSet<String> = self
+            .web_peers
+            .lock()
+            .map(|set| set.clone())
+            .unwrap_or_default();
         self.io
             .room
             .lock()
@@ -175,6 +187,7 @@ impl LiveRoom {
                         name: p.name.clone(),
                         transport: p.transport,
                         owner: room.owners.contains(&p.id),
+                        web: web.contains(&p.id),
                     })
                     .collect()
             })
@@ -189,6 +202,8 @@ pub struct ParticipantView {
     pub name: String,
     pub transport: LinkTransport,
     pub owner: bool,
+    /// A browser guest (`/v1/live`), as opposed to a native QUIC guest.
+    pub web: bool,
 }
 
 /// A link's record with what the service knows about it now.
@@ -197,6 +212,14 @@ pub struct LinkView {
     pub record: LinkRecord,
     pub status: LinkStatus,
     pub participants: Vec<ParticipantView>,
+    /// The browser listener's loopback address when bound (`127.0.0.1:<port>`), for the
+    /// owner API and a tunnel provider. Never the web secret or URL.
+    pub web_listener: Option<String>,
+    /// Browser publishing state for this record: `off`, `loopback`, `starting`, `ready`
+    /// or `unavailable` (see `web_status_for`).
+    pub web_status: String,
+    /// The tunnel origin when published and ready (`https://<route>.<host>`), else None.
+    pub web_origin: Option<String>,
 }
 
 /// The guest's `Hello`, as the admission rules read it.
@@ -212,8 +235,29 @@ pub struct Hello {
 }
 
 /// A guest's place in a loaded room. Dropping it frees the place.
-struct Seat {
+pub(crate) struct Seat {
     live: Arc<LiveRoom>,
+}
+
+impl Seat {
+    pub(crate) fn live(&self) -> Arc<LiveRoom> {
+        Arc::clone(&self.live)
+    }
+}
+
+/// The persisted policy behind a service room's `RoomIo`: the owner's window `SetAccess`
+/// goes through `ServiceHost::set_access` — the owner API's path — so the store write
+/// (epoch bump / credential rotation) always precedes the room change, and a persistence
+/// error leaves the room untouched (fail closed).
+struct PersistentRoomPolicy {
+    host: Arc<ServiceHost>,
+    link: String,
+}
+
+impl super::serve::RoomPolicy for PersistentRoomPolicy {
+    fn set_access(&self, access: AccessMode) -> Result<(), String> {
+        self.host.set_access(&self.link, access).map(|_| ())
+    }
 }
 
 impl Drop for Seat {
@@ -230,6 +274,28 @@ struct Inner {
     failures: FailureLog,
     /// The task of each loaded room, so `stop` can wait for them to save and release.
     tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// The dedicated browser listener (loopback), bound while any link allows browser
+    /// access; see `web.rs`.
+    web_task: Option<tokio::task::JoinHandle<()>>,
+    web_addr: Option<std::net::SocketAddr>,
+    /// Failed browser handshakes per `(link, remote)`, for the shared rate limit in `web.rs`.
+    web_attempts: HashMap<(String, String), WebStrikes>,
+    /// The running tunnel attachment (milestone C), when a provider is configured and at
+    /// least one serving link opted in to publishing.
+    provider_session: Option<Arc<dyn super::web_provider::ProviderSession>>,
+    /// The last provider start failed; reported as `unavailable` and retried on the next
+    /// refresh (the records recheck), with native sharing unaffected throughout.
+    provider_failed: bool,
+    /// The owner tore the provider profile down; no attachment starts again until a link
+    /// is explicitly (re)published, so a new profile's different origin is never silent.
+    provider_torn_down: bool,
+}
+
+#[derive(Clone, Copy)]
+struct WebStrikes {
+    window_start: Instant,
+    count: u32,
+    blocked_until: Option<Instant>,
 }
 
 /// The service's side of persistent links. Create one with `ServiceHost::new` inside the service's
@@ -245,6 +311,13 @@ pub struct ServiceHost {
     /// Connections being handled right now. Closing the endpoint waits for them to finish, so a
     /// guest being removed still receives why.
     connections: Arc<AtomicUsize>,
+    /// How the browser listener is configured (static folder, allowed public origin, bind).
+    /// Defaults to loopback-only with no static build; the service sets it from its options.
+    web_config: RwLock<super::web::WebConfig>,
+    /// The tunnel provider, when configured (milestone C). Built from the web config unless
+    /// a test injected one.
+    provider: RwLock<Option<Arc<dyn super::web_provider::TunnelProvider>>>,
+    provider_injected: AtomicBool,
 }
 
 /// Counts one connection being handled, from its arrival until it is finished.
@@ -320,6 +393,9 @@ impl ServiceHost {
             inner: Mutex::new(Inner::default()),
             bind: tokio::sync::Mutex::new(()),
             connections: Arc::default(),
+            web_config: RwLock::new(super::web::WebConfig::default()),
+            provider: RwLock::new(None),
+            provider_injected: AtomicBool::new(false),
         })
     }
 
@@ -400,7 +476,255 @@ impl ServiceHost {
                 endpoint.close().await;
             }
         }
+        self.refresh_web_listener(now).await
+    }
+
+    /// Binds the dedicated browser listener (loopback) while any serving link allows browser
+    /// access, and closes it when none does. A provider tunnel attaches to this loopback port;
+    /// see `web.rs` for the interface it must present.
+    async fn refresh_web_listener(self: &Arc<Self>, now: u64) -> Result<(), String> {
+        let links = self.store.list()?.links;
+        let want_web = links
+            .iter()
+            .any(|record| serving(record, now) && record.web_enabled());
+        let want_tunnel = links
+            .iter()
+            .any(|record| serving(record, now) && record.web_enabled() && record.web_tunnel);
+        let have_web = self
+            .inner
+            .lock()
+            .map(|inner| inner.web_task.is_some())
+            .unwrap_or(false);
+        if want_web && !have_web {
+            let config = self
+                .web_config
+                .read()
+                .map(|config| config.clone())
+                .unwrap_or_default();
+            let (addr, task) = super::web::start_web_listener(Arc::clone(self), &config).await?;
+            if let Ok(mut inner) = self.inner.lock() {
+                inner.web_addr = Some(addr);
+                inner.web_task = Some(task);
+            }
+            eprintln!("Crtalo service: browser access listening on http://{addr}/");
+        }
+        // The tunnel attachment, in the only safe order: the listener it points at exists
+        // first; on the way down the attachment detaches before the port is released.
+        let have_session = self
+            .inner
+            .lock()
+            .map(|inner| inner.provider_session.is_some())
+            .unwrap_or(false);
+        let torn_down = self
+            .inner
+            .lock()
+            .map(|inner| inner.provider_torn_down)
+            .unwrap_or(false);
+        if want_tunnel && !have_session && !torn_down {
+            if let (Some(provider), Some(addr)) = (self.provider(), self.web_addr()) {
+                match provider.start(addr).await {
+                    Ok(session) => {
+                        if let Ok(mut inner) = self.inner.lock() {
+                            inner.provider_session = Some(session);
+                            inner.provider_failed = false;
+                        }
+                    }
+                    Err(e) => {
+                        // Reported, never fatal: native sharing and the loopback listener
+                        // carry on, and the next refresh retries the attach.
+                        if let Ok(mut inner) = self.inner.lock() {
+                            inner.provider_failed = true;
+                        }
+                        eprintln!("Crtalo service: browser tunnel unavailable: {e}");
+                    }
+                }
+            }
+        } else if !want_tunnel && have_session {
+            self.stop_provider_session().await;
+        }
+        if !want_web && have_web {
+            let task = self
+                .inner
+                .lock()
+                .map(|mut inner| {
+                    inner.web_addr = None;
+                    inner.web_task.take()
+                })
+                .unwrap_or(None);
+            if let Some(task) = task {
+                task.abort();
+            }
+        }
         Ok(())
+    }
+
+    /// The configured tunnel provider, if any.
+    fn provider(&self) -> Option<Arc<dyn super::web_provider::TunnelProvider>> {
+        self.provider.read().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Injects a provider (tests: the fake). Wins over the config-built provider.
+    #[cfg(test)]
+    pub(crate) fn set_provider_for_test(
+        &self,
+        provider: Arc<dyn super::web_provider::TunnelProvider>,
+    ) {
+        self.provider_injected.store(true, Ordering::SeqCst);
+        if let Ok(mut slot) = self.provider.write() {
+            *slot = Some(provider);
+        }
+    }
+
+    /// Detaches the running tunnel attachment, if any. Logs, never fails the caller.
+    async fn stop_provider_session(self: &Arc<Self>) {
+        let session = self
+            .inner
+            .lock()
+            .ok()
+            .and_then(|mut inner| inner.provider_session.take());
+        if let Some(session) = session
+            && let Err(e) = session.shutdown().await
+        {
+            eprintln!("Crtalo service: browser tunnel did not detach cleanly: {e}");
+        }
+    }
+
+    /// This record's browser publishing status and (when ready) its tunnel origin.
+    fn web_status_for(&self, record: &LinkRecord) -> (String, Option<String>) {
+        if !record.web_enabled() {
+            return ("off".into(), None);
+        }
+        if !record.web_tunnel {
+            return ("loopback".into(), None);
+        }
+        let (session, failed, torn_down) = self
+            .inner
+            .lock()
+            .map(|inner| {
+                (
+                    inner.provider_session.clone(),
+                    inner.provider_failed,
+                    inner.provider_torn_down,
+                )
+            })
+            .unwrap_or((None, false, false));
+        match session {
+            Some(session) => (session.state_label().into(), Some(session.origin())),
+            None if torn_down || failed => ("unavailable".into(), None),
+            None if self.provider().is_none() => ("unavailable".into(), None),
+            None => ("starting".into(), None),
+        }
+    }
+
+    /// How the browser listener should be configured. Stored, then applied by the next
+    /// `refresh` (the periodic recheck picks a folder or origin change up on its own).
+    pub async fn set_web_config(
+        self: &Arc<Self>,
+        config: super::web::WebConfig,
+    ) -> Result<(), String> {
+        config.validate()?;
+        if config.provider == super::web_provider::ProviderKind::OpenTunnel
+            && !self.provider_injected.load(Ordering::SeqCst)
+        {
+            let dir = config
+                .provider_dir
+                .clone()
+                .unwrap_or_else(|| self.store.root().join("opentunnel"));
+            let api = config
+                .provider_api
+                .as_deref()
+                .map(|text| text.parse())
+                .transpose()
+                .map_err(|_| "the web provider API is not a URL".to_owned())?;
+            let provider: Arc<dyn super::web_provider::TunnelProvider> =
+                Arc::new(super::web_provider::OpenTunnelProvider::new(dir, api));
+            if let Ok(mut slot) = self.provider.write() {
+                *slot = Some(provider);
+            }
+        }
+        if let Ok(mut slot) = self.web_config.write() {
+            *slot = config;
+        }
+        // Detach the tunnel first (it points at the old listener), then rebind so the new
+        // static folder / origin applies at once; refresh re-attaches to the new port.
+        self.stop_provider_session().await;
+        let task = self
+            .inner
+            .lock()
+            .map(|mut inner| {
+                inner.web_addr = None;
+                inner.web_task.take()
+            })
+            .unwrap_or(None);
+        if let Some(task) = task {
+            task.abort();
+        }
+        self.refresh().await
+    }
+
+    /// The running tunnel attachment's public origin, when published. The browser
+    /// listener treats it as the exact allowed public origin (see `web::origin_allowed`).
+    pub fn tunnel_origin(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|inner| inner.provider_session.clone())
+            .map(|session| session.origin())
+    }
+
+    /// The loopback address of the browser listener, when bound.
+    pub fn web_addr(&self) -> Option<std::net::SocketAddr> {
+        self.inner.lock().ok().and_then(|inner| inner.web_addr)
+    }
+
+    /// The configured browser listener setup (folder/origin/bind), for the owner API.
+    pub fn web_config(&self) -> super::web::WebConfig {
+        self.web_config
+            .read()
+            .map(|config| config.clone())
+            .unwrap_or_default()
+    }
+
+    /// Failed browser handshakes per `(link, remote)`: five in a minute blocks the pair for
+    /// ten minutes. Returns whether the pair is blocked now.
+    pub(crate) fn web_attempt_blocked(&self, key: &(String, String)) -> bool {
+        let now = Instant::now();
+        let Ok(mut inner) = self.inner.lock() else {
+            return true;
+        };
+        inner.web_attempts.retain(|_, strikes| {
+            strikes.blocked_until.is_some_and(|until| now < until)
+                || now.duration_since(strikes.window_start) <= Duration::from_secs(60)
+        });
+        inner
+            .web_attempts
+            .get(key)
+            .and_then(|strikes| strikes.blocked_until)
+            .is_some_and(|until| now < until)
+    }
+
+    /// Counts one failed browser handshake for `(link, remote)`.
+    pub(crate) fn web_attempt_failed(&self, key: &(String, String)) {
+        let now = Instant::now();
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        if inner.web_attempts.len() > 4096 {
+            inner.web_attempts.clear();
+        }
+        let entry = inner.web_attempts.entry(key.clone()).or_insert(WebStrikes {
+            window_start: now,
+            count: 0,
+            blocked_until: None,
+        });
+        if now.duration_since(entry.window_start) > Duration::from_secs(60) {
+            entry.window_start = now;
+            entry.count = 0;
+        }
+        entry.count += 1;
+        if entry.count >= 5 {
+            entry.blocked_until = Some(now + Duration::from_secs(10 * 60));
+        }
     }
 
     /// The service's endpoint id, the public half of its key. Links name it.
@@ -440,9 +764,13 @@ impl ServiceHost {
             .into_iter()
             .map(|record| {
                 let participants = self.live_room(&record.id).map(|l| l.participants());
+                let (web_status, web_origin) = self.web_status_for(&record);
                 LinkView {
                     status: record.status(now),
                     participants: participants.unwrap_or_default(),
+                    web_listener: self.web_addr().map(|addr| addr.to_string()),
+                    web_status,
+                    web_origin,
                     record,
                 }
             })
@@ -457,9 +785,13 @@ impl ServiceHost {
             .live_room(id)
             .map(|l| l.participants())
             .unwrap_or_default();
+        let (web_status, web_origin) = self.web_status_for(&record);
         Ok(LinkView {
             status: record.status(now),
             participants,
+            web_listener: self.web_addr().map(|addr| addr.to_string()),
+            web_status,
+            web_origin,
             record,
         })
     }
@@ -514,13 +846,168 @@ impl ServiceHost {
         Ok(record)
     }
 
-    /// Changes who may edit. Connected guests hear it at once.
+    /// Changes who may edit. Connected guests hear it at once. When the change escalates
+    /// a browser guest's effective access the stored web credential rotates (see
+    /// `LinkStore::set_access`), and its sessions are ended: editing again needs the
+    /// freshly issued web link, never the previously distributed one.
     pub fn set_access(&self, id: &str, access: AccessMode) -> Result<LinkRecord, String> {
+        let generation_before = self.store.get(id).map(|r| r.web_generation).ok();
         let record = self.store.set_access(id, access)?;
         if let Some(live) = self.live_room(id) {
             serve::set_room_access(&live.io, access);
+            if generation_before.is_some_and(|g| g != record.web_generation) {
+                self.end_web_peers(&live, "Browser access was turned off or rotated");
+            }
         }
         Ok(record)
+    }
+
+    /// Turns browser access on for a link (with a fresh web secret) and returns the record
+    /// and the full browser URL to copy. Already-connected browser guests are ended, as their
+    /// credential has changed. The URL is given out here only; list replies never carry it.
+    pub async fn enable_web(
+        self: &Arc<Self>,
+        id: &str,
+        access: super::links::WebAccess,
+    ) -> Result<(LinkRecord, String), String> {
+        let record = self.store.enable_web(id, access)?;
+        if let Some(live) = self.live_room(id) {
+            self.end_web_peers(&live, "Browser access was turned off or rotated");
+        }
+        self.refresh().await?;
+        Ok((record.clone(), self.web_url(&record)))
+    }
+
+    /// Turns browser access off, ends its guests, and closes the browser listener when no
+    /// link allows it any more. Native guests are unaffected.
+    pub async fn disable_web(self: &Arc<Self>, id: &str) -> Result<LinkRecord, String> {
+        let record = self.store.disable_web(id)?;
+        if let Some(live) = self.live_room(id) {
+            self.end_web_peers(&live, "Browser access turned off");
+        }
+        self.refresh().await?;
+        Ok(record)
+    }
+
+    /// Rotates the browser secret, ends its guests, and returns the record and the new URL.
+    pub async fn rotate_web(self: &Arc<Self>, id: &str) -> Result<(LinkRecord, String), String> {
+        let record = self.store.rotate_web(id)?;
+        if let Some(live) = self.live_room(id) {
+            self.end_web_peers(&live, "Browser access was turned off or rotated");
+        }
+        self.refresh().await?;
+        Ok((record.clone(), self.web_url(&record)))
+    }
+
+    /// Changes the browser permission ceiling. Connected browser guests hear their new
+    /// effective access at once (the translator recomputes it per guest) — subject to the
+    /// milestone-D rule in `LinkStore::set_web_access`: raising the ceiling rotates the
+    /// credential and ends its sessions, so editing needs the fresh web link.
+    pub fn set_web_access(
+        &self,
+        id: &str,
+        access: super::links::WebAccess,
+    ) -> Result<LinkRecord, String> {
+        let generation_before = self.store.get(id).map(|r| r.web_generation).ok();
+        let record = self.store.set_web_access(id, access)?;
+        if let Some(live) = self.live_room(id) {
+            let room_access = serve::room_access(&live.io.room);
+            self.broadcast_web(
+                &live,
+                ControlMsg::AccessChanged {
+                    access: room_access,
+                },
+            );
+            if generation_before.is_some_and(|g| g != record.web_generation) {
+                self.end_web_peers(&live, "Browser access was turned off or rotated");
+            }
+        }
+        Ok(record)
+    }
+
+    /// Publishes (or stops publishing) this link's browser address through the tunnel
+    /// provider. Explicit owner opt-in per link: nothing is published while this is off,
+    /// whatever the service is configured with. Publishing again after a profile teardown
+    /// is the owner's signal that a fresh provider profile is acceptable.
+    pub async fn set_web_tunnel(
+        self: &Arc<Self>,
+        id: &str,
+        on: bool,
+    ) -> Result<LinkRecord, String> {
+        let record = self.store.set_web_tunnel(id, on)?;
+        if on && let Ok(mut inner) = self.inner.lock() {
+            inner.provider_torn_down = false;
+        }
+        self.refresh().await?;
+        Ok(self.store.get(id).unwrap_or(record))
+    }
+
+    /// Tears the tunnel profile down: detaches, deletes the tunnel with the provider and
+    /// removes the local credentials, then refuses to re-attach until a link is explicitly
+    /// republished (a fresh profile means a different origin — never a silent swap).
+    /// With the real provider the server delete needs its API reachable; if that fails the
+    /// local profile is kept and the error is reported. Native links are unaffected.
+    pub async fn teardown_web_profile(self: &Arc<Self>) -> Result<(), String> {
+        self.stop_provider_session().await;
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.provider_torn_down = true;
+            inner.provider_failed = false;
+        }
+        match self.provider() {
+            Some(provider) => provider.remove_profile().await,
+            None => Err("No tunnel provider is configured".into()),
+        }
+    }
+
+    /// The browser URL for a record. A tunnel-published link uses the provider origin when
+    /// the attachment is ready; before that it stays relative (never another origin).
+    /// Otherwise the configured public origin, else this machine's loopback listener.
+    pub fn web_url(&self, record: &LinkRecord) -> String {
+        let fragment = record.web_fragment().unwrap_or_default();
+        if record.web_tunnel {
+            let session = self
+                .inner
+                .lock()
+                .ok()
+                .and_then(|inner| inner.provider_session.clone());
+            if let Some(session) = session {
+                return format!("{}/{fragment}", session.origin());
+            }
+            return format!("/{fragment}");
+        }
+        let config = self.web_config();
+        if let Some(origin) = &config.allowed_origin {
+            format!("{origin}/{fragment}")
+        } else if let Some(addr) = self.web_addr() {
+            format!("http://{addr}/{fragment}")
+        } else {
+            format!("/{fragment}")
+        }
+    }
+
+    /// Ends every browser guest of a room with `reason`; native guests stay connected.
+    fn end_web_peers(&self, live: &LiveRoom, reason: &str) {
+        self.broadcast_web(
+            live,
+            ControlMsg::SessionEnded {
+                reason: reason.into(),
+            },
+        );
+    }
+
+    fn broadcast_web(&self, live: &LiveRoom, msg: ControlMsg) {
+        let web: HashSet<String> = live
+            .web_peers
+            .lock()
+            .map(|set| set.clone())
+            .unwrap_or_default();
+        if let Ok(map) = live.io.peers.lock() {
+            for id in &web {
+                if let Some(tx) = map.get(id) {
+                    let _ = tx.send(msg.clone());
+                }
+            }
+        }
     }
 
     pub fn set_label(&self, id: &str, label: &str) -> Result<LinkRecord, String> {
@@ -542,8 +1029,12 @@ impl ServiceHost {
     }
 
     /// Gives the link a new secret. Connected guests are dropped; the old link stops working.
+    /// Browser access, when on, is rotated with it: both transports are invalidated.
     pub async fn rotate(self: &Arc<Self>, id: &str) -> Result<LinkRecord, String> {
         let record = self.store.rotate(id)?;
+        if record.web_enabled() {
+            let _ = self.store.rotate_web(id);
+        }
         self.end_link(id, REASON_ROTATED);
         self.refresh().await?;
         Ok(record)
@@ -578,13 +1069,15 @@ impl ServiceHost {
     pub async fn stop(self: &Arc<Self>, within: Duration) {
         let deadline = tokio::time::Instant::now() + within;
         // The lock is released before the first await.
-        let (endpoint, accept, rooms, tasks) = {
+        let (endpoint, accept, web_task, provider_session, rooms, tasks) = {
             let Ok(mut inner) = self.inner.lock() else {
                 return;
             };
             (
                 inner.endpoint.take(),
                 inner.accept.take(),
+                inner.web_task.take(),
+                inner.provider_session.take(),
                 inner
                     .rooms
                     .values()
@@ -595,6 +1088,13 @@ impl ServiceHost {
         };
         if let Some(accept) = accept {
             accept.abort();
+        }
+        // Detach the tunnel before releasing the browser listener port it pointed at.
+        if let Some(session) = provider_session {
+            let _ = session.shutdown().await;
+        }
+        if let Some(web_task) = web_task {
+            web_task.abort();
         }
         if let Some(endpoint) = endpoint {
             let _ = tokio::time::timeout_at(deadline, endpoint.close()).await;
@@ -643,10 +1143,39 @@ impl ServiceHost {
     /// Takes a place in the link's room, loading the room if no one is in it. Refused while the
     /// room is closing, and when the owner's window holds the drawing.
     fn seat(self: &Arc<Self>, record: &LinkRecord) -> Result<Seat, String> {
+        self.seat_checked(record, None)
+    }
+
+    /// Takes a place for a browser guest, reserving its slot against the link's guest limit
+    /// under the same lock that hands out places, so a native guest and a browser guest racing
+    /// to join cannot both take the last slot.
+    pub(crate) fn seat_web(self: &Arc<Self>, record: &LinkRecord) -> Result<Seat, String> {
+        self.seat_checked(record, Some(record.max_guests))
+    }
+
+    fn seat_checked(
+        self: &Arc<Self>,
+        record: &LinkRecord,
+        guest_capacity: Option<u32>,
+    ) -> Result<Seat, String> {
         let mut inner = self.inner.lock().map_err(|_| REASON_DRAWING.to_owned())?;
         if let Some(live) = inner.rooms.get(&record.id).cloned() {
             if live.closing.load(Ordering::SeqCst) {
                 return Err(OWNER_EDITING_OFFLINE.into());
+            }
+            if let Some(capacity) = guest_capacity {
+                // `claims` counts every admitted seat (native, browser and owner windows,
+                // including guests still being admitted); owners are not guests.
+                let owners = live
+                    .io
+                    .room
+                    .lock()
+                    .map(|room| room.owners.len())
+                    .unwrap_or(0);
+                let used = live.claims.load(Ordering::SeqCst).saturating_sub(owners) as u64;
+                if used >= u64::from(capacity.max(1)) {
+                    return Err(REASON_FULL.into());
+                }
             }
             live.claims.fetch_add(1, Ordering::SeqCst);
             return Ok(Seat { live });
@@ -663,8 +1192,13 @@ impl ServiceHost {
         let folder = crate::assets::folder_for(&drawing);
         let (events, _no_listener) = mpsc::channel::<HostEvent>();
         let closing = Arc::new(AtomicBool::new(false));
+        // The room's access must be the link's stored access from the first admission, before
+        // any guest registers: a fresh `HostRoom` defaults to editable, which would let the
+        // first guest of a view-only link edit until something corrected it.
+        let mut host_room = HostRoom::new(document, "Host".into());
+        host_room.access = record.access;
         let io = RoomIo {
-            room: Arc::new(Mutex::new(HostRoom::new(document, "Host".into()))),
+            room: Arc::new(Mutex::new(host_room)),
             peers: Arc::default(),
             asset_folders: Arc::new(RwLock::new(vec![
                 folder.clone(),
@@ -674,12 +1208,20 @@ impl ServiceHost {
             events,
             waker: Arc::clone(&self.waker),
             closing: Arc::clone(&closing),
+            // The owner's window routes SetAccess through the same persisted policy path
+            // as the owner API (store epoch/rotation first, then room + broadcast).
+            policy: Some(Arc::new(PersistentRoomPolicy {
+                host: Arc::clone(self),
+                link: record.id.clone(),
+            })),
         };
         let persistence =
             Persistence::start_at_revision(drawing.clone(), bytes, 0, Arc::clone(&self.waker));
         let live = Arc::new(LiveRoom {
             link: record.id.clone(),
             io,
+            instance: format!("room-{}", uuid::Uuid::new_v4().simple()),
+            web_peers: Mutex::new(HashSet::default()),
             expires_unix_ms: AtomicU64::new(record.expires_unix_ms),
             closing,
             claims: AtomicUsize::new(1),

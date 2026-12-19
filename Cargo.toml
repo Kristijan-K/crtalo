@@ -55,7 +55,15 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "594fa750d1bba3fdd0071
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "594fa750d1bba3fdd0071c08f6d51f43c3ac8901", default-features = false, features = ["mermaid", "syntax"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "time", "io-util", "signal"] }
 iroh = "1.7"
-axum = "0.8"
+# `ws` serves the browser guests' WebSocket (`/v1/live`, src/collab/web.rs); the loopback
+# owner API in service.rs uses the same crate without it.
+axum = { version = "0.8", features = ["ws"] }
+# Splits the WebSocket halves in web.rs (already in the lock as an axum dependency).
+futures-util = "0.3"
+# Browser delivery (milestone C): the reviewed OpenTunnel SDK, pinned by revision
+# (docs/next/web-share.md). Its crates.io 0.7.0 sources are identical; the git pin is the
+# reference the design reviewed. Used only when the owner opts in (CRTALO_WEB_PROVIDER).
+opentunnel = { git = "https://github.com/anomalyco/opentunnel", rev = "2a550bf14c1f60ba41fe0ff484d8e3bceb42c5e5" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 wait-timeout = "0.2"
 directories = "6"
@@ -69,6 +77,10 @@ js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 # `js` backs `Uuid::new_v4` with `crypto.getRandomValues` on wasm32 (getrandom's wasm backend).
 uuid = { version = "1", features = ["js"] }
+
+[dev-dependencies]
+# WebSocket client for the browser-guest tests in src/collab/web_tests.rs (same stack axum serves).
+tokio-tungstenite = "0.29"
 
 [profile.dev]
 debug = 0

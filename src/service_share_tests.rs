@@ -281,6 +281,193 @@ async fn the_share_api_refuses_a_bad_access_word_and_a_bad_state() {
     api.host.stop(std::time::Duration::from_secs(3)).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_share_api_manages_browser_access_without_putting_its_secret_in_lists() {
+    let api = start().await;
+    let body = json!({"drawing": api.drawing.to_string_lossy(), "access": "can_edit"}).to_string();
+    let (status, created) = call(
+        &api,
+        "POST",
+        "/share/links".into(),
+        Some(TOKEN),
+        false,
+        body,
+    )
+    .await;
+    assert_eq!(status, 201, "{created}");
+    let id = serde_json::from_str::<Value>(&created).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (status, enabled) = call(
+        &api,
+        "POST",
+        format!("/share/links/{id}/web"),
+        Some(TOKEN),
+        false,
+        r#"{"access":"can_edit"}"#.into(),
+    )
+    .await;
+    assert_eq!(status, 200, "{enabled}");
+    let enabled: Value = serde_json::from_str(&enabled).unwrap();
+    assert_eq!(enabled["web_enabled"], true);
+    assert_eq!(enabled["web_access"], "can_edit");
+    let url = enabled["web_url"].as_str().unwrap().to_owned();
+    assert!(url.contains(&format!("#v1.{id}.")), "{url}");
+    let secret_part = url.rsplit('.').next().unwrap().to_owned();
+    assert!(
+        enabled["web_listener"]
+            .as_str()
+            .is_some_and(|a| a.starts_with("127.0.0.1:")),
+        "the loopback listener a provider attaches to: {enabled}"
+    );
+
+    // Lists show that browser access is on, never the secret or URL.
+    let (status, listed) = call(
+        &api,
+        "GET",
+        "/share/links".into(),
+        Some(TOKEN),
+        false,
+        String::new(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(listed.contains("\"web_enabled\":true"), "{listed}");
+    assert!(
+        !listed.contains(&secret_part),
+        "no web secret in a list: {listed}"
+    );
+    assert!(
+        !listed.contains("web_url"),
+        "no web URL in a list: {listed}"
+    );
+
+    // The ceiling patches without a new credential; rotate replaces it.
+    let (status, patched) = call(
+        &api,
+        "PATCH",
+        format!("/share/links/{id}"),
+        Some(TOKEN),
+        false,
+        r#"{"web_access":"view_only"}"#.into(),
+    )
+    .await;
+    assert_eq!(status, 200, "{patched}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&patched).unwrap()["web_access"],
+        "view_only"
+    );
+    let (status, rotated) = call(
+        &api,
+        "POST",
+        format!("/share/links/{id}/web/rotate"),
+        Some(TOKEN),
+        false,
+        String::new(),
+    )
+    .await;
+    assert_eq!(status, 200, "{rotated}");
+    let rotated_url = serde_json::from_str::<Value>(&rotated).unwrap()["web_url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(rotated_url, url);
+
+    // Disabling is the owner's revoke for browser access; the native link stays.
+    let (status, disabled) = call(
+        &api,
+        "DELETE",
+        format!("/share/links/{id}/web"),
+        Some(TOKEN),
+        false,
+        String::new(),
+    )
+    .await;
+    assert_eq!(status, 200, "{disabled}");
+    let disabled: Value = serde_json::from_str(&disabled).unwrap();
+    assert_eq!(disabled["web_enabled"], false);
+    assert_eq!(disabled["state"], "active", "the native link is unaffected");
+    assert_eq!(
+        call(
+            &api,
+            "POST",
+            format!("/share/links/{id}/web/rotate"),
+            Some(TOKEN),
+            false,
+            String::new(),
+        )
+        .await
+        .0,
+        400,
+        "rotating while off is refused"
+    );
+    api.host.stop(std::time::Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_share_api_publishes_and_tears_down_a_tunnel_only_when_configured() {
+    let api = start().await;
+    let body = json!({"drawing": api.drawing.to_string_lossy()}).to_string();
+    let (status, created) = call(
+        &api,
+        "POST",
+        "/share/links".into(),
+        Some(TOKEN),
+        false,
+        body,
+    )
+    .await;
+    assert_eq!(status, 201, "{created}");
+    let id = serde_json::from_str::<Value>(&created).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, _) = call(
+        &api,
+        "POST",
+        format!("/share/links/{id}/web"),
+        Some(TOKEN),
+        false,
+        r#"{"access":"view_only"}"#.into(),
+    )
+    .await;
+    assert_eq!(status, 200);
+
+    // Publishing with no provider configured reports unavailable, never a fake origin.
+    let (status, patched) = call(
+        &api,
+        "PATCH",
+        format!("/share/links/{id}"),
+        Some(TOKEN),
+        false,
+        r#"{"web_tunnel":true}"#.into(),
+    )
+    .await;
+    assert_eq!(status, 200, "{patched}");
+    let patched: Value = serde_json::from_str(&patched).unwrap();
+    assert_eq!(patched["web_tunnel"], true);
+    assert_eq!(patched["web_status"], "unavailable", "{patched}");
+    assert_eq!(patched["web_origin"], Value::Null);
+
+    // Teardown without a provider is a clear refusal, not a silent no-op.
+    assert_eq!(
+        call(
+            &api,
+            "POST",
+            "/share/web/teardown-profile".into(),
+            Some(TOKEN),
+            false,
+            String::new(),
+        )
+        .await
+        .0,
+        400
+    );
+    api.host.stop(std::time::Duration::from_secs(3)).await;
+}
+
 /// The script surface is where a program can reach the service. No function there creates,
 /// resumes, rotates, renews or widens a link: those stay with the owner's HTTP API, which takes the
 /// service token (decision 6 in docs/next/persistent-share-links.md).
