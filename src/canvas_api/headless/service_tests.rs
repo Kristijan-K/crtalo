@@ -1253,3 +1253,203 @@ fn voices_and_narration_plan_are_service_functions_on_both_engines() {
     });
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn shape_packs_script_api_places_stencils_binds_ports_and_revises_on_both_engines() {
+    let root = scratch("shape-packs-api");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(
+            &s,
+            "return crtalo.open({title: 'Shape packs', size: [900, 600]})",
+        );
+        let id = opened["id"].as_str().expect("drawing id").to_owned();
+        let revision = opened["revision"].as_u64().expect("revision");
+        let placed = r#"
+            const result = canvas.shapes({
+                shapes: [
+                    { id: 'gw', kind: 'shape', stencil: 'bpmn/gateway-exclusive', at: [100, 100], label: 'XOR' },
+                    { id: 'raw', kind: 'shape', at: [100, 300], box: [80, 60], label: 'Raw',
+                      parts: [
+                        { d: 'M0 0 L1 0 L1 1 L0 1 Z', paint: 'outline' },
+                        { d: 'M0 0 L1 1', paint: 'stroke', width: 1.5 }
+                      ],
+                      ports: [ { name: 'in', at: [0, 0.5] }, { name: 'out', at: [1, 0.5] } ] },
+                    { id: 'box', kind: 'rect', at: [500, 100], box: [120, 80], label: 'Box',
+                      ports: [ { name: 'n', at: [0.5, 0] }, { name: 'e', at: [1, 0.5] }, { name: 's', at: [0.5, 1] }, { name: 'w', at: [0, 0.5] } ] }
+                ],
+                arrows: [{ id: 'flow', from: { id: 'gw', port: 'e' }, to: { id: 'box', port: 'w' } }]
+            });
+            const state = canvas.get_state({ detail: 'full', ids: ['gw', 'raw', 'flow'] });
+            return { result, elements: state.full_elements };
+        "#;
+        let (edit, error) = script(&s, json!({"id": id, "revision": revision, "code": placed}));
+        assert!(!error && edit["ok"] == true, "{engine}: {edit}");
+        assert_eq!(
+            edit["revision"].as_u64(),
+            Some(revision + 1),
+            "{engine}: {edit}"
+        );
+        let elements = edit["value"]["elements"].as_array().unwrap();
+        let find = |name: &str| {
+            elements
+                .iter()
+                .find(|e| e["id"] == name)
+                .unwrap_or_else(|| panic!("{engine}: no {name} in {elements:?}"))
+        };
+        let gw = find("gw");
+        assert_eq!(gw["kind"], "shape", "{engine}: {gw}");
+        assert_eq!(gw["w"], 50.0, "{engine}: {gw}");
+        assert_eq!(gw["x"], 100.0, "{engine}: {gw}");
+        assert_eq!(gw["label"], "XOR", "{engine}: {gw}");
+        assert_eq!(gw["stencil"]["pack"], "bpmn", "{engine}: {gw}");
+        assert_eq!(gw["stencil"]["id"], "gateway-exclusive", "{engine}: {gw}");
+        assert!(
+            gw["shape"]["parts"].as_array().unwrap().len() >= 2,
+            "{engine}: {gw}"
+        );
+        assert_eq!(gw["shape"]["label_at"], "below", "{engine}: {gw}");
+        assert!(
+            gw["ports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "e"),
+            "{engine}: {gw}"
+        );
+        assert_eq!(gw["style"]["fill"], "#ffffff", "{engine}: {gw}");
+        assert_eq!(gw["style"]["stroke"], "auto", "{engine}: {gw}");
+        let raw = find("raw");
+        assert_eq!(
+            raw["shape"]["parts"].as_array().unwrap().len(),
+            2,
+            "{engine}: {raw}"
+        );
+        assert_eq!(raw["ports"][0]["name"], "in", "{engine}: {raw}");
+        let flow = find("flow");
+        assert_eq!(flow["bindings"]["start_port"], "e", "{engine}: {flow}");
+        assert_eq!(flow["bindings"]["end_port"], "w", "{engine}: {flow}");
+        let start_at = flow["bindings"]["start_anchor"]["at"].as_array().unwrap();
+        assert_eq!(
+            (start_at[0].as_f64(), start_at[1].as_f64()),
+            (Some(1.0), Some(0.5)),
+            "{engine}: {flow}"
+        );
+        let end_at = flow["bindings"]["end_anchor"]["at"].as_array().unwrap();
+        assert_eq!(
+            (end_at[0].as_f64(), end_at[1].as_f64()),
+            (Some(0.0), Some(0.5)),
+            "{engine}: {flow}"
+        );
+        let revision = edit["revision"].as_u64().unwrap();
+
+        // Reading stencils spends no revision and finds matches from several packs.
+        let lookup = r#"
+            const before = canvas.get_state({}).revision;
+            const gateway = canvas.stencils({ query: 'gateway', pack: 'bpmn', limit: 5 });
+            const databases = canvas.stencils({ query: 'database', limit: 100 });
+            const after = canvas.get_state({}).revision;
+            return { before, after, gateway, databases };
+        "#;
+        let (found, error) = script(&s, json!({"id": id, "revision": revision, "code": lookup}));
+        assert!(!error && found["ok"] == true, "{engine}: {found}");
+        assert_eq!(
+            found["revision"].as_u64(),
+            Some(revision),
+            "{engine}: {found}"
+        );
+        assert_eq!(
+            found["value"]["before"], found["value"]["after"],
+            "{engine}: {found}"
+        );
+        let gateway = found["value"]["gateway"].as_array().unwrap();
+        assert_eq!(gateway.len(), 5, "{engine}: {gateway:?}");
+        assert!(
+            gateway
+                .iter()
+                .all(|s| s["stencil"].as_str().unwrap().starts_with("bpmn/")),
+            "{engine}: {gateway:?}"
+        );
+        let first = &gateway[0];
+        for key in [
+            "stencil", "name", "pack", "category", "type", "size", "ports", "keywords",
+        ] {
+            assert!(
+                first.get(key).is_some(),
+                "{engine}: missing {key} in {first}"
+            );
+        }
+        let packs: std::collections::HashSet<&str> = found["value"]["databases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["pack"].as_str())
+            .collect();
+        assert!(packs.len() >= 2, "{engine}: database packs {packs:?}");
+
+        // A typo names up to five close stencils.
+        let bad = r#"
+            try {
+                canvas.shapes({ shapes: [{ id: 'bad', kind: 'shape', stencil: 'bpmn/gateway-exclusiv', at: [0, 0] }] });
+                return 'ok';
+            } catch (e) { return String(e.message ?? e); }
+        "#;
+        let (bad, error) = script(&s, json!({"id": id, "revision": revision, "code": bad}));
+        assert!(!error && bad["ok"] == true, "{engine}: {bad}");
+        let message = bad["value"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("bpmn/gateway-exclusive"),
+            "{engine}: {message}"
+        );
+
+        // revise sets ports on an allowed element and resyncs a connector bound to them.
+        let ports = r#"
+            const moved = canvas.revise({ ports: [{ ids: ['box'], ports: [{ name: 'w', at: [0.5, 0.5] }, { name: 'e', at: [1, 0.5] }] }] });
+            const flow1 = canvas.get_state({ detail: 'full', ids: ['flow'] }).full_elements[0];
+            canvas.revise({ ids: ['gw'], stencil: 'bpmn/gateway-parallel' });
+            const after = canvas.get_state({ detail: 'full', ids: ['gw', 'flow'] }).full_elements;
+            return { moved, flow1, after };
+        "#;
+        let (revised, error) = script(&s, json!({"id": id, "revision": revision, "code": ports}));
+        assert!(!error && revised["ok"] == true, "{engine}: {revised}");
+        assert!(
+            revised["revision"].as_u64().unwrap() > revision,
+            "{engine}: {revised}"
+        );
+        let moved_at = revised["value"]["flow1"]["bindings"]["end_anchor"]["at"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            (moved_at[0].as_f64(), moved_at[1].as_f64()),
+            (Some(0.5), Some(0.5)),
+            "{engine}: {revised}"
+        );
+        let after = revised["value"]["after"].as_array().unwrap();
+        let gw2 = after.iter().find(|e| e["id"] == "gw").unwrap();
+        assert_eq!(gw2["stencil"]["id"], "gateway-parallel", "{engine}: {gw2}");
+        assert_eq!(gw2["label"], "XOR", "{engine}: {gw2}");
+        let flow2 = after.iter().find(|e| e["id"] == "flow").unwrap();
+        assert_eq!(flow2["bindings"]["start_port"], "e", "{engine}: {flow2}");
+        assert_eq!(flow2["bindings"]["end_port"], "w", "{engine}: {flow2}");
+        let end_at = flow2["bindings"]["end_anchor"]["at"].as_array().unwrap();
+        assert_eq!(
+            (end_at[0].as_f64(), end_at[1].as_f64()),
+            (Some(0.5), Some(0.5)),
+            "{engine}: {flow2}"
+        );
+
+        // crtalo.packs lists the installed packs and their shape counts.
+        let packs = value_of(&s, "return crtalo.packs()");
+        let list = packs["packs"].as_array().expect("packs array");
+        let bpmn = list.iter().find(|p| p["id"] == "bpmn").expect("bpmn pack");
+        assert_eq!(bpmn["name"], "BPMN 2.0", "{engine}: {bpmn}");
+        assert_eq!(bpmn["enabled"], true, "{engine}: {bpmn}");
+        assert!(bpmn["shapes"].as_u64().unwrap() >= 50, "{engine}: {bpmn}");
+        assert!(bpmn["license"]["name"].is_string(), "{engine}: {bpmn}");
+        assert!(
+            list.iter().any(|p| p["id"] == "flowchart"),
+            "{engine}: {packs}"
+        );
+    });
+    let _ = fs::remove_dir_all(&root);
+}

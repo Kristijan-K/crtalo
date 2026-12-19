@@ -83,6 +83,7 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `fill` | headless, editor, live | id + revision | canvas tool |
 | `letter` | headless, editor, live | id + revision | canvas tool |
 | `shapes` | headless, editor, live | id + revision | canvas tool |
+| `stencils` | headless, editor, live | id | canvas tool |
 | `diagram` | headless, editor, live | id + revision | canvas tool |
 | `look` | headless, editor, live | id | canvas tool |
 | `revise` | headless, editor, live | id + revision | canvas tool |

@@ -46,6 +46,15 @@ fn relation() -> Value {
 fn ids() -> Value {
     json!({"type":"array","items":{"type":"string"},"description":"Ids or group names"})
 }
+fn ports_schema() -> Value {
+    json!({
+        "description":"Named connection points: a list of {name, at} box fractions, or \"box\" or \"none\"",
+        "anyOf":[
+            {"type":"string","enum":["box","none"]},
+            {"type":"array","items":object(&["name","at"], json!({"name":text("Port name"),"at":point()}))}
+        ]
+    })
+}
 fn list(items: Value) -> Value {
     json!({"type":"array","items":items})
 }
@@ -217,7 +226,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts in place. ids: element ids/groups. recolor: stamp palette colours. style: fill, fill_style, label, font, font_size, align, text_color, corner_radius, route, dash, fill_angle, flow, head, tail, relation (UML; none clears), start_label, end_label, brush, color, size, hand, opacity, stage, group; smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump route. Duplicate keeps children/groups/bindings; flip mirrors; match copies size; boolean combines closed shapes (op union|intersect|subtract|xor, first subject) -> [{op,results,removed,area}]. Locked: unlock only, in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
+        description: r##"Change parts in place. ids: element ids/groups. recolor: stamp palette colours. style: fill, fill_style, label, font, font_size, align, text_color, corner_radius, route, dash, fill_angle, flow, head, tail, relation (UML; none clears), start_label, end_label, brush, color, size, hand, opacity, stage, group; smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump route. ports sets named connection points; stencil swaps a shape/icon like Change shape, keeping label, group, parent and bindings (ports rebind by name, else nearest). Duplicate keeps children/groups/bindings; flip mirrors; match copies size; boolean combines closed shapes (op union|intersect|subtract|xor, first subject) -> [{op,results,removed,area}]. Locked: unlock only, in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
         schema: object(
             &[],
             json!({
@@ -253,6 +262,8 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
                 }), &[]), &["ids"]),
                 "recolor": step(json!({"ids":ids(),"colors":{"type":"object","description":"Palette name to #rrggbb"}}), &["ids","colors"]),
                 "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"},"at":point(),"box":point(),"pressure":{"type":"array","items":{"type":"number"}},"style":{"type":"object","properties":with(json!({}), &[])}}), &["id"]),
+                "ports": step(json!({"ids":ids(),"ports":ports_schema()}), &["ids","ports"]),
+                "stencil": step(json!({"ids":ids(),"stencil":text("pack/id stencil to replace the shape with"),"look":choice(&["picture","ink"])}), &["ids","stencil"]),
                 "delete": ids(),
                 "duplicate": step(json!({"ids":ids(),"by":point(),"children":{"type":"boolean"},"group":{"type":"string"}}), &["ids"]),
                 "group": step(json!({"ids":ids(),"name":{"type":"string"}}), &["ids"]),
@@ -434,13 +445,13 @@ pub(crate) fn edit_content_tool(_profile: Profile) -> Tool {
 }
 
 pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
-    let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark}; field is a stable ERD field id; mark is a timeline milestone or chart data point id (get_state lists them)","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"}}}]});
+    let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark|port}; field is a stable ERD field id; mark is a timeline milestone or chart data point id (get_state lists them); port is a named connection point","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"},"port":{"type":"string"}}}]});
     Tool {
         name: "shapes",
         title: "Draw shapes and arrows",
         read_only: false,
         destructive: false,
-        description: r##"Shapes and bound arrows. at [x,y], box [w,h]. lane: orientation; parent: lane. database: cylinder; erd_table: fields [{id,name,type,key}]; {id,field} binds a field. ERD ends: 0..1, 1, 0..*, 1..* (one/many legacy). UML: relation presets dash/heads (none clears), start_label/end_label at ends, triangle_open/diamond_open hollow. smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump. Example: {"shapes":[{"id":"t","kind":"erd_table","at":[0,0],"fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"t","to":[100,100]}]}"##,
+        description: r##"Shapes and bound arrows. at [x,y], box [w,h]. shape: stencil 'pack/id' (path shape or icon; canvas.stencils searches) or raw parts; look picture|ink for icons. lane: orientation; parent: lane. database: cylinder; erd_table: fields [{id,name,type,key}]; {id,field} binds a field. ERD ends: 0..1, 1, 0..*, 1..* (one/many legacy). UML: relation presets dash/heads (none clears), start_label/end_label at ends, triangle_open/diamond_open hollow. smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump. Arrow ends {id, port} bind a named ports point. Example: {"shapes":[{"id":"t","kind":"erd_table","at":[0,0],"fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"t","to":[100,100]}]}"##,
         schema: object(
             &[],
             json!({
@@ -465,6 +476,13 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
                     "rotation": number(),
                     "corner_radius": number(),
                     "points": points(),
+                    "stencil": text("pack/id stencil from a shape pack (path shape or icon)"),
+                    "parts": list(object(&["d"], json!({"d":text("Unit-box SVG path: M L H V C Q Z"),"paint":choice(&["outline","stroke","ink","fill"]),"dash":choice(&["dashed","dotted"]),"width":number(),"fill_rule":choice(&["nonzero","evenodd"])}))),
+                    "look": choice(&["picture","ink"]),
+                    "ports": ports_schema(),
+                    "keep_aspect": {"type":"boolean"},
+                    "label_at": choice(&["inside","below","above","right","none"]),
+                    "label_box": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},
                 }))),
                 "on": text("Optional existing parent for the whole call"),
                 "arrows": list(object(&["from", "to"], json!({
@@ -491,6 +509,25 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
                     "via": points(),
                     "flow": flow(),
                 }))),
+            }),
+        ),
+    }
+}
+
+pub(crate) fn stencils_tool(_profile: Profile) -> Tool {
+    Tool {
+        name: "stencils",
+        title: "Find shape stencils",
+        read_only: true,
+        destructive: false,
+        description: r##"Search installed shape packs for path stencils and icons. Answers [{stencil, name, pack, category, type, size, ports, keywords}] where stencil is 'pack/id'. Example: {"query":"gateway"}"##,
+        schema: object(
+            &[],
+            json!({
+                "query": text("Words matching name, keywords, category or pack; empty lists all"),
+                "pack": text("Only this pack id"),
+                "category": text("Only this category id"),
+                "limit": {"type":"integer","minimum":1,"maximum":100,"description":"Most results (default 20, max 100)"},
             }),
         ),
     }
@@ -1681,8 +1718,10 @@ mod tests {
         // diagram_source adds about 850 bytes of schema and description (measured 74,784).
         // diagram_edit adds about 1,300 bytes and place adds diagram/keep (measured 76,881).
         let catalogue_headless = catalogue_size(Profile::Headless);
+        // SP5 shape-pack script API adds canvas.stencils and the shape stencil/parts/look/ports
+        // and revise ports/stencil fields: measured 81,522 bytes.
         assert!(
-            catalogue_headless <= 78_500,
+            catalogue_headless <= 83_000,
             "catalogue (every tool's schema): {catalogue_headless}"
         );
         for tool in super::super::registry::catalogue(Profile::Headless) {
@@ -1906,6 +1945,7 @@ mod tests {
                 "set_mode",
                 "shapes",
                 "stamps",
+                "stencils",
                 "tidy",
                 "timeline_edit",
             ]

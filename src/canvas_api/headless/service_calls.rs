@@ -312,6 +312,7 @@ fn answer(
         "styles.open" => plain(service_styles::open(s, args, client)),
         "styles.set_default" => plain(service_styles::set_default(args)),
         "templates.list" => plain(script_service::templates_list(args)),
+        "packs" => plain(script_service::packs(args)),
         "templates.create" => plain(service_templates::create(s, args, client)),
         "templates.open" => plain(service_templates::open(s, args, client)),
         "templates.delete" => plain(service_templates::delete(s, args)),

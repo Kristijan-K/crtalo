@@ -9,9 +9,8 @@ through the ordinary `shape` element, so the current hand and brush apply to its
 carries its own ports, label placement and default size. Drawings never depend on a pack being
 installed: a placed shape saves its outline, ports and style in the drawing.
 
-This page covers the bundled packs, the pack file format and the `crtalo pack` command line. The
-interactive Shapes panel and the `canvas.stencils` script functions are documented with those
-packages.
+This page covers the bundled packs, the pack file format, the `crtalo pack` command line and the
+script API (`canvas.stencils`, `crtalo.packs`, stencil placement, ports and Change shape).
 
 ## Bundled packs
 
@@ -82,6 +81,30 @@ The SVG importer used for diagrams and Ink handles the SVG that icon sets tend t
 skipped with a warning); gradients and other `url(#…)` paints use the average of the gradient's
 stop colours as a flat fill with one warning; and a root `clip-path` that is exactly the full
 viewBox is ignored.
+
+## Script API
+
+Inside `script`, stencils are looked up and placed through the ordinary drawing tools:
+
+- **Search:** `canvas.stencils({ query?, pack?, category?, limit? })` reads the enabled packs and answers `[{stencil, name, pack, category, type, size, ports, keywords}]`. `stencil` is `pack/id`; `limit` defaults to 20 and is at most 100. The call is read-only and spends no revision. `crtalo.packs()` lists every installed pack with its `id`, `name`, `version`, `license`, `enabled`, `source` and `shapes` count, plus any broken user packs under `broken`.
+- **Place a stencil:** a `canvas.shapes` item with `kind: 'shape'` and `stencil: 'bpmn/gateway-exclusive'` takes its size, style (`paper`, `ink` or a `$token` resolved against the drawing's tokens, else the pack's) and named ports from the pack unless the call gives `box`, `color`, `fill`, `size`, `ports` and so on. `stencil: 'flowchart/process'` is a path shape; an icon pack stencil with `look: 'picture'` becomes an image (with its label as a grouped text element) and `look: 'ink'` becomes a `shape` with the marker wash. Omitting `look` uses the Settings default. Unknown stencils are refused with the five closest `pack/id` matches.
+- **Hand-made shapes:** a `kind: 'shape'` item may instead give `parts` (up to 64 parts, unit-box `M L H V C Q Z` paths, `paint` `outline`/`stroke`/`ink`/`fill`, optional `dash`, `width` and `fill_rule`) for a one-off path shape. `keep_aspect`, `label_at` and `label_box` work on pack and hand-made shapes.
+- **Ports on arrows:** `from: {id, port: 'e'}` and `to: {id, port: 'n'}` bind an arrow end to a named connection point; the binding saves both the port name and its fractional anchor, so it follows resizes.
+- **Change shape and ports:** `canvas.revise({ stencil: [{ ids, stencil, look? }] })` replaces a shape or icon in place, keeping position, size (aspect-fit when the new shape keeps aspect), label, style overrides, group, parent and bindings; each port-bound end is rebound to the same-named new port, else the nearest, else the edge. `canvas.revise({ ports: [{ ids, ports }] })` sets `{name, at}` ports (or `"box"` / `"none"`) on any element kind that allows them and re-syncs bound connectors.
+
+```js
+const gateways = canvas.stencils({ query: 'gateway', pack: 'bpmn', limit: 5 });
+canvas.shapes({
+  shapes: [
+    { id: 'check', kind: 'shape', stencil: 'bpmn/gateway-exclusive', at: [120, 160], label: 'Valid?' },
+    { id: 'ok', kind: 'shape', stencil: 'flowchart/process', at: [360, 160], label: 'Approve' },
+  ],
+  arrows: [{ id: 'yes', from: { id: 'check', port: 'e' }, to: { id: 'ok', port: 'w' }, label: 'yes' }],
+});
+canvas.revise({ stencil: [{ ids: ['check'], stencil: 'bpmn/gateway-parallel' }] });
+```
+
+The skill's `architecture.md` and `diagrams.md` cover when to use stencils and ports, and when to prefer the Ink or Picture look.
 
 ## Pack file format
 

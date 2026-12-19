@@ -10,7 +10,7 @@ export const PROTOCOL_VERSION = 2
 // carries no tools list. Crtalo sends the canonical registry list (src/canvas_api/registry.rs)
 // with every run; a Rust test holds this fallback to the same list.
 export const TOOLS = [
-  "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
+  "draw", "fill", "letter", "shapes", "stencils", "revise", "place", "pins", "scenes", "callouts", "layout_align",
   "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "diagram_edit", "diagram_source", "components", "get_state", "look", "inspect", "stamps",
   "finish", "set_mode", "generate_image",
   // Answered by Crtalo through revise: deletes by ids or by a rectangle.
@@ -31,7 +31,7 @@ export const TOOLS = [
 // crtalo.preview.apply). Crtalo sends the registry's list with every run; a Rust test holds this fallback to it.
 export const SERVICES = [
   "open", "list", "import_copy", "create_drawing", "job", "wait", "export", "voices", "narration_plan", "open_in_editor",
-  "preview.apply", "preview.discard", "stamps", "stamp_add", "skill", "style", "styles.list", "styles.compile", "styles.create", "styles.open", "styles.set_default",
+  "preview.apply", "preview.discard", "stamps", "stamp_add", "packs", "skill", "style", "styles.list", "styles.compile", "styles.create", "styles.open", "styles.set_default",
   "templates.list", "templates.create", "templates.open", "templates.delete",
   "documents.inspect", "documents.status", "documents.prepare", "documents.discard",
   "workspace.begin", "workspace.commit", "workspace.discard", "workspace.list", "workspace.status",

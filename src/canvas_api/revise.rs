@@ -3,6 +3,7 @@ use super::args::{Field, Object, Problems, at};
 use super::draw::{self, LOOK, Look, fields};
 use super::geometry::{self, Point, Rect};
 use super::shapes::{SMART_GRID_FIELDS, SmartGridStyle};
+use super::stencils;
 use super::{Draft, Host, Outcome, ToolResult, review};
 use crate::scene::{Document, Element, Font, detach_deleted};
 use kurbo::Affine;
@@ -159,12 +160,22 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("flip", &["mirror"]),
             ("match", &["match_size", "size_to"]),
             ("boolean", &["combine"]),
+            ("ports", &[]),
+            ("stencil", &[]),
+            ("ids", &["id", "elements"]),
         ],
         &mut problems,
     );
     let mut next = draft.stage();
     let mut touched: Vec<String> = Vec::new();
     let mut stale: Vec<Value> = Vec::new();
+    let mut registry: Option<crate::packs::Registry> = None;
+    let top_ids = if call.has("ids") {
+        let names = call.strings("ids", 2_000, &mut problems);
+        draft.resolve(&names, &call.path("ids"), &mut problems)
+    } else {
+        Vec::new()
+    };
 
     for (i, item) in call.list("replace", 200, &mut problems).iter().enumerate() {
         let path = at("replace", i);
@@ -177,6 +188,8 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("at", &["position"]),
             ("size_wh", &["box"]),
             ("style", &[]),
+            ("stencil", &[]),
+            ("look", &[]),
         ]);
         let mut object = Object::read(item, &path, &own, &mut problems);
         object.flatten("style", LOOK, &mut problems);
@@ -197,6 +210,35 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             }
             continue;
         };
+        if object.has("stencil") {
+            let Some(wanted) = object.text("stencil", 200, &mut problems) else {
+                continue;
+            };
+            let icon_look = if object.has("look") {
+                object.one_of(
+                    "look",
+                    &["picture", "ink"],
+                    |v| match v {
+                        "picture" => Some(crate::ai::IconLook::Picture),
+                        "ink" => Some(crate::ai::IconLook::Ink),
+                        _ => None,
+                    },
+                    &[],
+                    &mut problems,
+                )
+            } else {
+                None
+            };
+            let reg = registry.get_or_insert_with(crate::packs::Registry::load);
+            match stencils::replace_stencil(draft, &mut next, id, &wanted, reg, host, icon_look) {
+                Ok(extra) => {
+                    touched.push(id.clone());
+                    touched.extend(extra);
+                }
+                Err(error) => problems.add(&path, error),
+            }
+            continue;
+        }
         let look = Look::read(&object, &mut problems);
         let line = (object.has("points") || object.has("d"))
             .then(|| draw::read_line(&object, &mut problems))
@@ -620,6 +662,179 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
     }
 
+    // Named ports on any element that allows them.
+    if let Some(ports_value) = call.get("ports") {
+        let is_ops = matches!(ports_value, Value::Array(items) if items.first().is_some_and(|v| {
+            v.get("ports").is_some() || v.get("ids").is_some() || v.get("id").is_some() || v.get("elements").is_some()
+        }));
+        if call.has("ids") && !is_ops {
+            if let Some(ports) =
+                stencils::parse_ports_value(ports_value, &call.path("ports"), &mut problems)
+            {
+                let ids = main_ids(&next, top_ids.clone());
+                if apply_ports(
+                    &mut next,
+                    &ids,
+                    &ports,
+                    &call.path("ports"),
+                    &mut problems,
+                    &mut touched,
+                ) {
+                    crate::ports::refresh(&mut next);
+                }
+            }
+        } else {
+            let entries: Vec<Value> = match ports_value {
+                Value::Array(list) => list.clone(),
+                Value::Object(_) => vec![ports_value.clone()],
+                _ => {
+                    problems.add(
+                        call.path("ports"),
+                        "expected a list of {ids, ports} entries",
+                    );
+                    Vec::new()
+                }
+            };
+            if entries.len() > 200 {
+                problems.add(
+                    call.path("ports"),
+                    format!("has {} entries; send at most 200 per call", entries.len()),
+                );
+            }
+            for (i, entry) in entries.iter().take(200).enumerate() {
+                let path = at("ports", i);
+                let object = Object::read(
+                    entry,
+                    &path,
+                    &[("ids", &["id", "elements"]), ("ports", &[])],
+                    &mut problems,
+                );
+                let ids = if object.has("ids") {
+                    target(draft, &object, &mut problems)
+                } else if call.has("ids") {
+                    top_ids.clone()
+                } else {
+                    object.require("ids", "element ids or group names", &mut problems);
+                    Vec::new()
+                };
+                let Some(ports) = object.get("ports").and_then(|value| {
+                    stencils::parse_ports_value(value, &object.path("ports"), &mut problems)
+                }) else {
+                    object.require(
+                        "ports",
+                        "a list of {name, at} ports, \"box\" or \"none\"",
+                        &mut problems,
+                    );
+                    continue;
+                };
+                let ids = main_ids(&next, ids);
+                if apply_ports(&mut next, &ids, &ports, &path, &mut problems, &mut touched) {
+                    crate::ports::refresh(&mut next);
+                }
+            }
+        }
+    }
+    // Replacing a shape or icon with another stencil (Change shape...).
+    if let Some(stencil_value) = call.get("stencil") {
+        let mut ops: Vec<(String, Vec<String>, String, Option<crate::ai::IconLook>)> = Vec::new();
+        if let Value::String(text) = stencil_value {
+            if call.has("ids") {
+                ops.push((call.path("stencil"), top_ids.clone(), text.clone(), None));
+            } else {
+                problems.add(
+                    call.path("stencil"),
+                    "give ids with stencil, or a list of {ids, stencil} entries",
+                );
+            }
+        } else {
+            let entries: Vec<Value> = match stencil_value {
+                Value::Array(list) => list.clone(),
+                Value::Object(_) => vec![stencil_value.clone()],
+                _ => {
+                    problems.add(
+                        call.path("stencil"),
+                        "expected a stencil 'pack/id', or a list of {ids, stencil} entries",
+                    );
+                    Vec::new()
+                }
+            };
+            if entries.len() > 200 {
+                problems.add(
+                    call.path("stencil"),
+                    format!("has {} entries; send at most 200 per call", entries.len()),
+                );
+            }
+            for (i, entry) in entries.iter().take(200).enumerate() {
+                let path = at("stencil", i);
+                let object = Object::read(
+                    entry,
+                    &path,
+                    &[
+                        ("ids", &["id", "elements"]),
+                        ("stencil", &[]),
+                        ("look", &["icon_look"]),
+                    ],
+                    &mut problems,
+                );
+                let ids = if object.has("ids") {
+                    target(draft, &object, &mut problems)
+                } else if call.has("ids") {
+                    top_ids.clone()
+                } else {
+                    object.require("ids", "element ids or group names", &mut problems);
+                    Vec::new()
+                };
+                let Some(wanted) = object.text("stencil", 200, &mut problems) else {
+                    object.require("stencil", "a stencil 'pack/id'", &mut problems);
+                    continue;
+                };
+                let icon_look = if object.has("look") {
+                    object.one_of(
+                        "look",
+                        &["picture", "ink"],
+                        |v| match v {
+                            "picture" => Some(crate::ai::IconLook::Picture),
+                            "ink" => Some(crate::ai::IconLook::Ink),
+                            _ => None,
+                        },
+                        &[],
+                        &mut problems,
+                    )
+                } else {
+                    None
+                };
+                ops.push((path, ids, wanted, icon_look));
+            }
+        }
+        for (path, ids, wanted, icon_look) in ops {
+            if ids.is_empty() {
+                continue;
+            }
+            let reg = registry.get_or_insert_with(crate::packs::Registry::load);
+            for id in main_ids(&next, ids) {
+                if !next.elements.iter().any(|e| e.id == id) {
+                    continue;
+                }
+                if !draft.may_edit(&id) {
+                    problems.add(
+                        &path,
+                        format!("{id} is outside what this request may change"),
+                    );
+                    continue;
+                }
+                match stencils::replace_stencil(
+                    draft, &mut next, &id, &wanted, reg, host, icon_look,
+                ) {
+                    Ok(extra) => {
+                        touched.push(id);
+                        touched.extend(extra);
+                    }
+                    Err(error) => problems.add(&path, error),
+                }
+            }
+        }
+    }
+
     let mut duplicated: Vec<(String, String)> = Vec::new();
     super::objects::actions(
         &call,
@@ -806,13 +1021,15 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         "front",
         "back",
         "boolean",
+        "ports",
+        "stencil",
     ]
     .iter()
     .any(|name| call.has(name));
     if problems.is_empty() && !acted && touched.is_empty() && gone.is_empty() {
         problems.add(
             "arguments",
-            "nothing to do: give move, scale, rotate, style, recolor, replace, delete, duplicate, group, ungroup, lock, unlock, hide, show, flip, match, forward, backward, front, back or boolean",
+            "nothing to do: give move, scale, rotate, style, recolor, replace, delete, duplicate, group, ungroup, lock, unlock, hide, show, flip, match, forward, backward, front, back, boolean, ports or stencil",
         );
     }
     problems.check()?;
@@ -840,6 +1057,61 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
     }
     Ok(result)
+}
+
+/// Drops a picture icon's grouped label text when its group also names the main icon.
+fn main_ids(next: &Document, ids: Vec<String>) -> Vec<String> {
+    let icon_groups: HashSet<String> = ids
+        .iter()
+        .filter_map(|id| {
+            next.elements
+                .iter()
+                .find(|e| &e.id == id)
+                .and_then(|e| e.group.clone())
+                .filter(|group| group.starts_with("icon-"))
+        })
+        .collect();
+    ids.into_iter()
+        .filter(|id| {
+            !next.elements.iter().any(|e| {
+                &e.id == id
+                    && e.kind == "text"
+                    && e.group
+                        .as_deref()
+                        .is_some_and(|group| icon_groups.contains(group))
+            })
+        })
+        .collect()
+}
+
+fn apply_ports(
+    next: &mut Document,
+    ids: &[String],
+    ports: &[crate::scene::Port],
+    path: &str,
+    problems: &mut Problems,
+    touched: &mut Vec<String>,
+) -> bool {
+    let mut changed = false;
+    for id in ids {
+        let Some(index) = next.elements.iter().position(|e| &e.id == id) else {
+            continue;
+        };
+        let kind = next.elements[index].kind.clone();
+        if !stencils::supports_ports(&kind) {
+            problems.add(
+                path,
+                format!(
+                    "{id} is a {kind}; ports are allowed on shape, image, rect, ellipse, diamond, database, sticky, frame and uml_* elements"
+                ),
+            );
+            continue;
+        }
+        next.elements[index].ports = ports.to_vec();
+        touched.push(id.clone());
+        changed = true;
+    }
+    changed
 }
 
 fn target(draft: &Draft, object: &Object, problems: &mut Problems) -> Vec<String> {

@@ -19,6 +19,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `fill` | tool | `canvas.fill` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `letter` | tool | `canvas.letter` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `shapes` | tool | `canvas.shapes` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
+| `stencils` | tool | `canvas.stencils` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
 | `diagram` | tool | `canvas.diagram` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `look` | tool | `canvas.look` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
 | `revise` | tool | `canvas.revise` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
@@ -56,7 +57,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze`, `crtalo.help`, `crtalo.progress` | see each function's section | see each function's section |
+| `script` | service | `crtalo.packs`, `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze`, `crtalo.help`, `crtalo.progress` | see each function's section | see each function's section |
 
 ## canvas: drawing tools
 
@@ -120,6 +121,18 @@ Shapes and bound arrows.
 canvas.shapes({ shapes: [{ id: 'web', kind: 'rect', at: [40, 200], box: [120, 60], label: 'Web' }, { id: 'api', kind: 'rect', at: [220, 200], box: [120, 60], label: 'API' }, { id: 'db', kind: 'rect', at: [400, 200], box: [120, 60], label: 'DB' }], arrows: [{ id: 'web-api', from: 'web', to: 'api', flow: { look: 'comet' } }, { id: 'api-db', from: 'api', to: 'db', flow: { look: 'comet', scenes: ['s2'] } }] }); canvas.scenes({ set: [{ id: 's2', at: [0, 0], box: [600, 400], label: 'Part 2' }] }); return canvas.ids()
 ```
 
+### `canvas.stencils`
+
+Search installed shape packs for path stencils and icons.
+
+- Arguments: `category` (string), `limit` (integer), `pack` (string), `query` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: read
+
+```js
+return canvas.stencils({ query: 'gateway', pack: 'bpmn', limit: 5 }).length
+```
+
 ### `canvas.diagram`
 
 Edit ERD fields, lane membership and swimlane order atomically.
@@ -150,7 +163,7 @@ _Run on a drawing draft by the test suite: Its picture is rendered by the render
 
 Change parts in place.
 
-- Arguments: `back` (array), `backward` (array), `boolean` (array), `delete` (array), `duplicate` (array), `flip` (array), `forward` (array), `front` (array), `group` (array), `hide` (array), `lock` (array), `match` (array), `move` (array), `recolor` (array), `replace` (array), `rotate` (array), `scale` (array), `show` (array), `style` (array), `ungroup` (array), `unlock` (array)
+- Arguments: `back` (array), `backward` (array), `boolean` (array), `delete` (array), `duplicate` (array), `flip` (array), `forward` (array), `front` (array), `group` (array), `hide` (array), `lock` (array), `match` (array), `move` (array), `ports` (array), `recolor` (array), `replace` (array), `rotate` (array), `scale` (array), `show` (array), `stencil` (array), `style` (array), `ungroup` (array), `unlock` (array)
 - Works in: headless drawing runs; editor agent runs; live window runs (every mode)
 - Effect: edit
 
@@ -886,6 +899,18 @@ List the saved stamps by name, size, kind (image, shape or drawing), detail and 
 
 ```js
 return crtalo.stamps()
+```
+
+### `crtalo.packs`
+
+Installed shape packs: each pack's id, name, version, licence, whether it is enabled and its shape count, plus any broken user packs with the reason.
+
+- Arguments: none
+- Works in: service-level runs, headless drawing runs, and editor and live window runs
+- Effect: read
+
+```js
+return crtalo.packs().packs.length
 ```
 
 ### `crtalo.stamp_add`
