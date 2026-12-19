@@ -51,6 +51,10 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "kubernetes",
         include_str!("../../assets/packs/kubernetes.crtalo-pack.json"),
     ),
+    (
+        "aws",
+        include_str!("../../assets/packs/aws.crtalo-pack.json"),
+    ),
 ];
 
 /// The default UML relationship declared by a bundled shape, used when a connector is started
