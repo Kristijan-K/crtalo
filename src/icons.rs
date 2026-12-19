@@ -20,6 +20,9 @@ use uuid::Uuid;
 
 /// The stroke width a new ink icon takes when the caller gives none.
 pub const DEFAULT_STROKE_WIDTH: f32 = 2.0;
+/// Alpha byte of the marker wash saved on an Ink icon: translucent enough that the icon's
+/// internal glyphs stay legible on both light and dark paper.
+pub const MARKER_WASH_ALPHA: u8 = 0x80;
 
 /// The style inputs for placing an icon. The caller supplies the drawing's current defaults.
 #[derive(Clone, Debug)]
@@ -190,7 +193,7 @@ fn ink_element(
     label: Option<&str>,
     style: &IconStyle,
 ) -> Result<Element, String> {
-    let mut data = ink_shape(svg)?;
+    let mut data = ink_shape_for(svg, [w, h], shape.keep_aspect, style.stroke_width)?;
     data.keep_aspect = shape.keep_aspect;
     data.label_at = shape.label.at;
     data.label_box = shape.label.label_box;
@@ -209,7 +212,7 @@ fn ink_element(
     e.hand = style.hand.filter(|hand| *hand != Hand::Clean);
     e.style = Style {
         stroke: style.stroke.clone(),
-        fill: dominant_colour(svg).unwrap_or_else(|| "transparent".into()),
+        fill: marker_wash(svg).unwrap_or_else(|| "transparent".into()),
         stroke_width: style.stroke_width.clamp(0.0, 100.0),
         corner_radius: 0.0,
         opacity: style.opacity.clamp(0.0, 1.0),
@@ -337,9 +340,47 @@ pub fn dominant_colour(svg: &str) -> Option<String> {
     None
 }
 
+/// The marker wash for an icon: its dominant colour with a translucent alpha so the stroke
+/// glyphs drawn over the wash stay readable on light and dark paper. `None` for a grey icon.
+pub fn marker_wash(svg: &str) -> Option<String> {
+    let colour = dominant_colour(svg)?;
+    let digits = colour.strip_prefix('#')?;
+    if digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("#{digits}{MARKER_WASH_ALPHA:02x}"))
+    } else {
+        Some(colour)
+    }
+}
+
 /// Converts an SVG icon into the unit-box `shape` data of the Ink look: every path becomes a
 /// part, the largest closed path is the outline and the rest are strokes.
 pub fn ink_shape(svg: &str) -> Result<ShapeData, String> {
+    ink_shape_with(svg, 1.0, DEFAULT_STROKE_WIDTH)
+}
+
+/// The ink shape for an icon placed at `box`, preserving the SVG's relative stroke weights at
+/// that size for the element's stroke width. `box` is the element's own `[w, h]`.
+fn ink_shape_for(
+    svg: &str,
+    box_size: [f32; 2],
+    keep_aspect: bool,
+    stroke_width: f32,
+) -> Result<ShapeData, String> {
+    let (_, natural) = crate::assets::sniff(svg.as_bytes())
+        .map_err(|e| format!("Cannot read the icon's SVG: {e}"))?;
+    let (nw, nh) = (natural[0].max(1e-6), natural[1].max(1e-6));
+    let sx = box_size[0].max(0.0) / nw;
+    let sy = box_size[1].max(0.0) / nh;
+    let scale = if keep_aspect {
+        sx.min(sy)
+    } else {
+        (sx + sy) / 2.0
+    }
+    .max(1e-6);
+    ink_shape_with(svg, scale, stroke_width.max(0.01))
+}
+
+fn ink_shape_with(svg: &str, scale: f32, stroke_width: f32) -> Result<ShapeData, String> {
     let (extension, natural) = crate::assets::sniff(svg.as_bytes())
         .map_err(|e| format!("Cannot read the icon's SVG: {e}"))?;
     if extension != "svg" {
@@ -347,15 +388,21 @@ pub fn ink_shape(svg: &str) -> Result<ShapeData, String> {
     }
     let (nw, nh) = (natural[0].max(1e-6), natural[1].max(1e-6));
     let canvas = crate::import::svg::import(svg, Hand::Clean)?;
-    let mut paths: Vec<(String, bool, f64)> = Vec::new();
+    let mut paths: Vec<InkPath> = Vec::new();
     for e in &canvas.elements {
         if e.kind == "text" {
             continue;
         }
-        let Some((d, closed, area)) = normalized_path(e, nw, nh)? else {
+        let Some(path) = normalized_path(e, nw, nh)? else {
             continue;
         };
-        paths.push((d, closed, area));
+        let part_width = path
+            .source_width
+            .map(|width| (width * scale / stroke_width).clamp(0.5, 6.0));
+        paths.push(InkPath {
+            width: part_width,
+            ..path
+        });
     }
     if paths.is_empty() {
         return Err("The icon has no paths to draw as ink".into());
@@ -367,31 +414,33 @@ pub fn ink_shape(svg: &str) -> Result<ShapeData, String> {
             crate::shape::MAX_PARTS
         ));
     }
-    let total_chars: usize = paths.iter().map(|(d, _, _)| d.chars().count()).sum();
+    let total_chars: usize = paths.iter().map(|path| path.d.chars().count()).sum();
     if total_chars > crate::shape::MAX_PATH_CHARS {
         return Err("The icon's paths are too long to draw as ink".into());
     }
     let outline = paths
         .iter()
         .enumerate()
-        .filter(|(_, (_, closed, _))| *closed)
-        .max_by(|a, b| a.1.2.total_cmp(&b.1.2))
+        .filter(|(_, path)| path.closed)
+        .max_by(|a, b| a.1.area.total_cmp(&b.1.area))
         .map(|(i, _)| i);
     let mut parts = Vec::with_capacity(paths.len());
     if let Some(i) = outline {
         parts.push(ShapePart {
-            d: paths[i].0.clone(),
+            d: paths[i].d.clone(),
             paint: PartPaint::Outline,
+            width: paths[i].width,
             ..ShapePart::default()
         });
     }
-    for (i, (d, _, _)) in paths.into_iter().enumerate() {
+    for (i, path) in paths.into_iter().enumerate() {
         if Some(i) == outline {
             continue;
         }
         parts.push(ShapePart {
-            d,
+            d: path.d,
             paint: PartPaint::Stroke,
+            width: path.width,
             ..ShapePart::default()
         });
     }
@@ -403,9 +452,21 @@ pub fn ink_shape(svg: &str) -> Result<ShapeData, String> {
     })
 }
 
+/// One imported SVG element as a unit-box path and what the Ink conversion needs to know about it.
+struct InkPath {
+    d: String,
+    closed: bool,
+    /// Filled area, for picking the outline.
+    area: f64,
+    /// The SVG element's own stroke width when it is visible, kept to preserve glyph weight.
+    source_width: Option<f32>,
+    /// Multiplier relative to the shape's stroke width, filled in once the box is known.
+    width: Option<f32>,
+}
+
 /// One imported SVG element as a unit-box path string, whether it is closed, and its filled area
 /// (for picking the outline). `None` for an element with no geometry.
-fn normalized_path(e: &Element, nw: f32, nh: f32) -> Result<Option<(String, bool, f64)>, String> {
+fn normalized_path(e: &Element, nw: f32, nh: f32) -> Result<Option<InkPath>, String> {
     let scale = Affine::scale_non_uniform(1.0 / f64::from(nw), 1.0 / f64::from(nh));
     let to_abs = Affine::translate((f64::from(e.x), f64::from(e.y)));
     let mut closed = false;
@@ -489,7 +550,17 @@ fn normalized_path(e: &Element, nw: f32, nh: f32) -> Result<Option<(String, bool
     if d.is_empty() {
         return Ok(None);
     }
-    Ok(Some((d, closed, area)))
+    let stroke_visible =
+        crate::import::colour::rgba(&e.style.stroke).is_some_and(|[_, _, _, alpha]| alpha > 0);
+    let source_width =
+        (stroke_visible && e.style.stroke_width > 0.0).then_some(e.style.stroke_width);
+    Ok(Some(InkPath {
+        d,
+        closed,
+        area,
+        source_width,
+        width: None,
+    }))
 }
 
 /// A minimal SVG for an ink shape's own parts, used by Change look when the source pack is not
@@ -656,10 +727,6 @@ pub fn convert_look(
                     }
                 }
             }
-            let mut data = ink_shape(&svg)?;
-            data.keep_aspect = true;
-            data.label_at = placement.0;
-            data.label_box = placement.1;
             let mut ink_style = style.clone();
             ink_style.opacity = old.style.opacity;
             if let Some(label_style) = &label_style {
@@ -668,6 +735,10 @@ pub fn convert_look(
                 ink_style.text_color = label_style.text_color.clone().or(ink_style.text_color);
                 ink_style.align = label_style.align.or(ink_style.align);
             }
+            let mut data = ink_shape_for(&svg, [old.w, old.h], true, ink_style.stroke_width)?;
+            data.keep_aspect = true;
+            data.label_at = placement.0;
+            data.label_box = placement.1;
             let mut e = old.clone();
             e.kind = "shape".into();
             e.image = None;
@@ -676,7 +747,7 @@ pub fn convert_look(
             e.hand = ink_style.hand.filter(|hand| *hand != Hand::Clean);
             e.style = Style {
                 stroke: ink_style.stroke.clone(),
-                fill: dominant_colour(&svg).unwrap_or_else(|| "transparent".into()),
+                fill: marker_wash(&svg).unwrap_or_else(|| "transparent".into()),
                 stroke_width: ink_style.stroke_width.clamp(0.0, 100.0),
                 corner_radius: 0.0,
                 opacity: old.style.opacity.clamp(0.0, 1.0),
@@ -849,6 +920,42 @@ mod tests {
     }
 
     #[test]
+    fn ink_wash_is_translucent_and_keeps_glyphs_readable_on_light_and_dark_paper() {
+        let wash = marker_wash(&sample_icon_svg()).unwrap();
+        assert_eq!(wash, "#1d4ed880");
+        let component = |v: u8| {
+            let c = f32::from(v) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let luminance = |[r, g, b]: [u8; 3]| {
+            0.2126 * component(r) + 0.7152 * component(g) + 0.0722 * component(b)
+        };
+        let [wr, wg, wb, wa] = crate::import::colour::rgba(&wash).unwrap();
+        let a = f32::from(wa) / 255.0;
+        for (name, paper, ink) in [
+            ("light", [249u8, 248, 253], [40u8, 40, 57]),
+            ("dark", [24u8, 22, 31], [240u8, 238, 248]),
+        ] {
+            let blend = |w: u8, p: u8| (f32::from(w) * a + f32::from(p) * (1.0 - a)).round() as u8;
+            let background = [
+                blend(wr, paper[0]),
+                blend(wg, paper[1]),
+                blend(wb, paper[2]),
+            ];
+            let (l1, l2) = (luminance(ink), luminance(background));
+            let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
+            assert!(
+                ratio >= 4.5,
+                "ink glyph on the {name} wash has contrast {ratio:.2}"
+            );
+        }
+    }
+
+    #[test]
     fn place_picture_and_ink_both_carry_stencil_ports_and_the_label() {
         let assets = Assets::untitled();
         let shape = sample_shape();
@@ -906,7 +1013,7 @@ mod tests {
         assert_eq!(e.label.as_deref(), Some("Cloud"));
         assert_eq!(e.hand, Some(Hand::Sketch));
         assert_eq!(e.style.fill_style, FillStyle::Marker);
-        assert_eq!(e.style.fill, "#1d4ed8");
+        assert_eq!(e.style.fill, "#1d4ed880");
         assert_eq!(e.style.stroke, "#111827");
         assert_eq!(e.ports.len(), 4);
         assert_eq!(e.shape.as_ref().unwrap().label_at, LabelAt::Below);

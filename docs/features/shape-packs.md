@@ -61,9 +61,10 @@ SVG in the Picture look, or the converted outline parts in the Ink look.
   grouped with it (group id `icon-<uuid>`). Recolour and picture edits work as on any SVG picture.
 - **Ink** converts the SVG once with the importer into one `shape` element: every path becomes a
   part, the largest closed path is the outline and the rest are strokes, all in the drawing's
-  current stroke colour and width, with the icon's dominant non-grey colour as a `marker` fill
-  wash. The drawing's current hand applies, so an icon can be sketched like the rest of a
-  hand-drawn diagram.
+  current stroke colour and width (internal glyphs keep their relative stroke weights from the
+  SVG), with the icon's dominant non-grey colour as a translucent `marker` fill wash so the
+  glyphs stay readable on light and dark paper. The drawing's current hand applies, so an icon
+  can be sketched like the rest of a hand-drawn diagram.
 - **Change look** in the right-click menu (also a command-palette action) switches a selected
   icon between Picture and Ink in place, keeping its id, size, label, ports, bindings and group
   as one undo step. Insertion chooses the default look from the Settings `icon_look` setting.

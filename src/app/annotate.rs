@@ -2063,7 +2063,7 @@ mod tests {
         assert_eq!((ink.x, ink.y, ink.w, ink.h), (68.0, 68.0, 64.0, 64.0));
         assert_eq!(ink.label.as_deref(), Some("Service"));
         assert_eq!(ink.style.fill_style, FillStyle::Marker);
-        assert_eq!(ink.style.fill, "#2563eb");
+        assert_eq!(ink.style.fill, "#2563eb80");
         assert_eq!(ink.style.stroke, "#111827");
         assert_eq!(ink.style.stroke_width, 2.5);
         assert_eq!(ink.hand, Some(crate::scene::Hand::Sketch));
