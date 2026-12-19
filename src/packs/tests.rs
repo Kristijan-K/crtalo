@@ -1127,3 +1127,41 @@ fn uml_pack_is_bundled_and_searchable() {
         "search actor -> {actors:?}"
     );
 }
+
+#[test]
+fn kubernetes_pack_is_bundled_and_searchable() {
+    let root = temp_root("k8s-search");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (pack, shape) = registry
+        .shape("kubernetes", "pod")
+        .expect("bundled Kubernetes pod");
+    assert_eq!(pack.meta.name, "Kubernetes");
+    assert_eq!(pack.source, PackSource::Bundled);
+    assert_eq!(
+        pack.meta.tokens.get("k8s").map(String::as_str),
+        Some("#dcebfa")
+    );
+    assert_eq!(shape.ports.list().len(), 4);
+    assert_eq!(shape.style.as_ref().map(|s| s.fill.as_str()), Some("$k8s"));
+    let only = Filter::pack("kubernetes");
+    let cron = registry.search("cronjob", &only, 10);
+    assert!(
+        cron.iter()
+            .any(|(p, s, _)| p.meta.id == "kubernetes" && s.id == "cron-job"),
+        "search cronjob -> {cron:?}"
+    );
+    let storage = registry.search("autoscaler", &only, 10);
+    assert!(
+        storage
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "kubernetes" && s.id == "hpa"),
+        "search autoscaler -> {storage:?}"
+    );
+    let frames = registry.search("namespace", &only, 10);
+    assert!(
+        frames
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "kubernetes" && s.id == "namespace"),
+        "search namespace -> {frames:?}"
+    );
+}
