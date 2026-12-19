@@ -38,7 +38,7 @@ pub enum Projection {
     #[default]
     Brief,
     /// The element exactly as stored, plus scene_id when it belongs to a scene, world lines
-    /// when asked, and chart_summary for charts.
+    /// when asked, chart_summary for charts, and diagram counts and warnings for diagram blocks.
     Full,
 }
 
@@ -657,7 +657,57 @@ pub fn full_element(
             value["chart_summary"] = crate::chart::summary(&chart, shown);
         }
     }
+    if let Some(summary) = diagram_summary(e) {
+        if let Some(map) = value.get_mut("diagram").and_then(Value::as_object_mut) {
+            if let Some(extra) = summary.as_object() {
+                for (key, item) in extra {
+                    map.insert(key.clone(), item.clone());
+                }
+            }
+        } else {
+            value["diagram"] = summary;
+        }
+    }
     value
+}
+
+/// The parsed summary of a diagram block: its language, node and edge counts and any parse
+/// warnings (or the parse error as the one warning when the source currently does not parse).
+pub(crate) fn diagram_summary(e: &Element) -> Option<Value> {
+    let data = e.diagram.as_ref()?;
+    let mut warnings = Vec::new();
+    let (nodes, edges) = match crate::diagram::parse(data.lang, &data.text) {
+        Ok((model, parsed)) => {
+            warnings = parsed;
+            match model {
+                crate::diagram::Model::Graph(graph) => (graph.nodes.len(), graph.edges.len()),
+                crate::diagram::Model::Sequence(sequence) => {
+                    let edges = sequence
+                        .events
+                        .iter()
+                        .filter(|event| {
+                            matches!(event, crate::import::mermaid::sequence::Event::Message(_))
+                        })
+                        .count();
+                    (sequence.people.len(), edges)
+                }
+                crate::diagram::Model::Chart(dsl) => match crate::chart::parse(&dsl) {
+                    Ok(chart) => (chart.categories.len(), chart.series.len()),
+                    Err(_) => (0, 0),
+                },
+            }
+        }
+        Err(err) => {
+            warnings.push(err.full());
+            (0, 0)
+        }
+    };
+    Some(json!({
+        "lang": data.lang.name(),
+        "nodes": nodes,
+        "edges": edges,
+        "warnings": warnings,
+    }))
 }
 
 fn project(
