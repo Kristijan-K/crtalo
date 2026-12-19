@@ -1113,16 +1113,18 @@ fn round_idx(v: f64, step: f64) -> i64 {
 
 fn choose_grid(win: Ltrb, base_step: f64) -> Grid {
     let base = base_step.max(0.01);
-    let mut mult: i64 = 1;
+    // Keep global indices representable even for extreme world coordinates.
+    let extent = win.iter().copied().map(f64::abs).fold(0.0, f64::max);
+    let mut mult = (extent / base / 1e12).ceil().max(1.0);
     loop {
-        let step = base * mult as f64;
+        let step = base * mult;
         let gx0 = floor_idx(win[0], step);
         let gx1 = ceil_idx(win[2], step);
         let gy0 = floor_idx(win[1], step);
         let gy1 = ceil_idx(win[3], step);
-        let nx_f = (gx1 - gx0 + 1) as f64;
-        let ny_f = (gy1 - gy0 + 1) as f64;
-        if nx_f * ny_f <= MAX_GRID_NODES as f64 || mult >= 1_000_000 {
+        let nx_f = (gx1 - gx0 + 1).max(2) as f64;
+        let ny_f = (gy1 - gy0 + 1).max(2) as f64;
+        if nx_f * ny_f <= MAX_GRID_NODES as f64 {
             let nx = (gx1 - gx0 + 1).max(2) as usize;
             let ny = (gy1 - gy0 + 1).max(2) as usize;
             return Grid {
@@ -1134,8 +1136,15 @@ fn choose_grid(win: Ltrb, base_step: f64) -> Grid {
             };
         }
         let ratio = (nx_f * ny_f / MAX_GRID_NODES as f64).sqrt();
-        let next = ((mult as f64) * ratio).ceil() as i64;
-        mult = next.max(mult + 1).min(1_000_000);
+        mult = (mult * ratio.max(1.01)).ceil();
+    }
+}
+
+#[test]
+fn large_windows_respect_the_search_budget() {
+    for window in [[-1e12, 0., 1e12, 1.], [-1e28, -1e28, 1e28, 1e28]] {
+        let grid = choose_grid(window, 0.05);
+        assert!(grid.nx * grid.ny <= MAX_GRID_NODES);
     }
 }
 
