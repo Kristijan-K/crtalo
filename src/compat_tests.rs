@@ -52,6 +52,7 @@ fn kitchen_sink() -> Document {
             arrow_end: Some(Arrowhead::Triangle),
             arrow_size: Some(8.0),
             font: Some(Font::Mono),
+            bold: true,
             font_size: Some(14.0),
             align: Some(Align::Right),
             text_color: Some("#101010".into()),

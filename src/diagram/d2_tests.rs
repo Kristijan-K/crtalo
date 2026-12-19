@@ -561,19 +561,152 @@ fn d2_source_edit_relayouts_and_refuses_bound_node_removal() {
 }
 
 #[test]
-fn d2_direction_override_and_container_direction_conflict_warn() {
+fn d2_root_and_container_directions_are_scoped_and_preserve_root_layout() {
     let g = graph_of("direction: left\na -> b\n");
     assert_eq!(g.direction, Direction::Left);
+
     let (model, warnings) =
-        d2::parse("g: {\n  direction: right\n  a -> b\n}\nh: {\n  direction: down\n  c -> d\n}\n")
+        d2::parse("direction: down\nx -> y\ng: {\n  direction: right\n  a -> b\n}\ny -> a\n")
             .unwrap();
-    assert!(matches!(model, Model::Graph(_)));
-    assert!(
-        warnings
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let Model::Graph(g) = &model else {
+        panic!("graph expected");
+    };
+    assert_eq!(g.direction, Direction::Down, "root direction is preserved");
+    let group = g.clusters.iter().find(|c| c.title == "g").unwrap();
+    assert_eq!(group.direction, Some(Direction::Right));
+    let placed = layout(&model, None);
+    let rect = |id: &str| {
+        placed
+            .nodes
             .iter()
-            .any(|w| w.contains("per-container direction")),
-        "{warnings:?}"
+            .find(|n| n.id == id)
+            .map(|n| n.rect)
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    let centre = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    // Root nodes stay top-to-bottom because the root direction is down.
+    let (x, y) = (centre(rect("x")), centre(rect("y")));
+    assert!(y[1] > x[1] + 20.0, "root should stay down: x={x:?} y={y:?}");
+    // Nodes inside the container run left-to-right.
+    let (a, b) = (centre(rect("g.a")), centre(rect("g.b")));
+    assert!(
+        b[0] > a[0] + 20.0,
+        "container should be right: a={a:?} b={b:?}"
     );
+    assert!(
+        (b[1] - a[1]).abs() < 2.0,
+        "container should be level: a={a:?} b={b:?}"
+    );
+
+    // A root that runs right stays horizontal while its container runs down, and a nested
+    // container with its own direction overrides the inherited one only for its own contents.
+    let (model, warnings) = d2::parse(
+        "direction: right\np -> q\nbox: {\n  direction: down\n  a -> b\n  inner: {\n    direction: left\n    c -> d\n  }\n}\n",
+    )
+    .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let placed = layout(&model, None);
+    let rect = |id: &str| {
+        placed
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| n.rect)
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    let centre = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    let (p, q) = (centre(rect("p")), centre(rect("q")));
+    assert!(
+        q[0] > p[0] + 20.0,
+        "root should stay right: p={p:?} q={q:?}"
+    );
+    let (a, b) = (centre(rect("box.a")), centre(rect("box.b")));
+    assert!(b[1] > a[1] + 20.0, "box should run down: a={a:?} b={b:?}");
+    assert!(
+        (b[0] - a[0]).abs() < 2.0,
+        "box should stay level: a={a:?} b={b:?}"
+    );
+    let (c, d) = (centre(rect("box.inner.c")), centre(rect("box.inner.d")));
+    assert!(d[0] < c[0] - 20.0, "inner should run left: c={c:?} d={d:?}");
+    assert!(
+        (d[1] - c[1]).abs() < 2.0,
+        "inner should be level: c={c:?} d={d:?}"
+    );
+}
+
+#[test]
+fn d2_crossing_edge_still_ends_at_the_inner_node() {
+    let e = block(
+        "cross",
+        "direction: down\noutside: Out\nbox: {\n  direction: right\n  a: A\n  b: B\n  a -> b\n}\noutside -> box.b: arrives\n",
+    );
+    let ctx = Ctx::new(None, false);
+    let children = expand(&e, &ctx, None).unwrap();
+    let inner = children
+        .iter()
+        .find(|c| c.id == "cross/n/box.b")
+        .expect("inner node");
+    let arrow = children
+        .iter()
+        .find(|c| c.kind == "arrow" && c.label.as_deref() == Some("arrives"))
+        .expect("crossing arrow");
+    let points: Vec<[f32; 2]> = arrow
+        .points
+        .iter()
+        .map(|p| [arrow.x + p[0], arrow.y + p[1]])
+        .collect();
+    let end = *points.last().unwrap();
+    let pad = 2.0;
+    assert!(
+        end[0] >= inner.x - pad
+            && end[0] <= inner.x + inner.w + pad
+            && end[1] >= inner.y - pad
+            && end[1] <= inner.y + inner.h + pad,
+        "arrow ends at {end:?}, node box is {:?}",
+        [inner.x, inner.y, inner.w, inner.h]
+    );
+}
+
+#[test]
+fn d2_style_bold_sets_bold_on_nodes_edges_and_text_weight() {
+    let (model, warnings) = d2::parse(
+        "classes: { strong: { style.bold: true } }\na: Label {\n  style.bold: true\n}\nb: Strong\nb.class: strong\nc: Light {\n  class: strong\n  style.bold: false\n}\na -> b: edge {\n  style.bold: true\n}\n",
+    )
+    .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let Model::Graph(g) = model else {
+        panic!("graph expected");
+    };
+    let node = |id: &str| g.nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(node("a").paint.bold, Some(true));
+    assert_eq!(node("b").paint.bold, Some(true));
+    assert_eq!(
+        node("c").paint.bold,
+        Some(false),
+        "direct false overrides class"
+    );
+    assert_eq!(g.edges[0].paint.bold, Some(true));
+    let canvas = build::build(&g, Hand::Clean);
+    let label = |text: &str| {
+        canvas
+            .elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("missing label {text}"))
+    };
+    let bold = crate::render::text::place(label("Label")).unwrap();
+    let plain = crate::render::text::place(label("Light")).unwrap();
+    assert_eq!(bold.look.weight, 700.0);
+    assert_eq!(plain.look.weight, 550.0);
+    let edge_label = canvas
+        .elements
+        .iter()
+        .find(|e| e.kind == "arrow" && e.label.as_deref() == Some("edge"))
+        .expect("edge label");
+    assert!(edge_label.style.bold);
+    assert!(label("Label").style.bold);
+    assert!(!label("Light").style.bold);
 }
 
 #[test]

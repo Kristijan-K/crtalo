@@ -92,6 +92,7 @@ elements[].style.arrow_end baseline
 elements[].style.arrow_size baseline
 elements[].style.arrow_start baseline
 elements[].style.avoid_crossings connector-smart-grid
+elements[].style.bold baseline
 elements[].style.clearance connector-smart-grid
 elements[].style.corner_radius baseline
 elements[].style.dash baseline

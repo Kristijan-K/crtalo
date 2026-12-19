@@ -1028,7 +1028,7 @@ fn connector_label(ctx: &mut Ctx, i: usize, e: &Element, content: &str, centre: 
     let look = Type {
         font: crate::geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),
-        weight: 500.0,
+        weight: text::weight(e, 500.0),
     };
     let width = 180.0_f32.max(look.size * 8.0);
     // The renderer centres a connector label on the midpoint *along the
