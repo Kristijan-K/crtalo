@@ -33,6 +33,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `layout_align` | tool | `canvas.layout_align` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
 | `tidy` | tool | `canvas.tidy` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
 | `inspect` | tool | `canvas.inspect` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
+| `diagram_source` | tool | `canvas.diagram_source` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
 | `timeline_edit` | tool | `canvas.timeline_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `chart_edit` | tool | `canvas.chart_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `components` | tool | `canvas.components` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
@@ -272,6 +273,18 @@ Deterministic quality check: clipped or awkward text, overlapping shapes and lab
 
 ```js
 return canvas.inspect({ min_severity: 'blocking' }).summary
+```
+
+### `canvas.diagram_source`
+
+Print the source text of a diagram block or loose shapes as Mermaid or D2, without changing the drawing.
+
+- Arguments: `element_id` (string), `ids` (array), `lang` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: read
+
+```js
+return canvas.diagram_source({ ids: ['left', 'right'], lang: 'd2' }).text
 ```
 
 ### `canvas.timeline_edit`
