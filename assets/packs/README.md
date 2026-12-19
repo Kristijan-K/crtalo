@@ -6,11 +6,11 @@ depend on a pack being installed. Packs are local files: Crtalo never downloads 
 
 The bundled packs are written for Crtalo under MIT and compiled into the binary. SP1 ships
 `test.crtalo-pack.json` as the tiny format fixture; the bundled Flowchart, BPMN, C4, Network,
-Cloud, UML, Kubernetes and AWS packs live here too. The Kubernetes and AWS packs are built from
-`src/kubernetes.toml` and `src/aws.toml` plus the shared `src/pictograms.svgpaths` glyph library
-with `python3 src/generate_platform.py`; those glyphs are original Crtalo artwork drawn from each
-service's concept, never copied or traced from vendor icons. Dashed frames may scale a library
-glyph into a corner `emblem` with `emblem_box`.
+Cloud, UML, Kubernetes, AWS and Azure packs live here too. The Kubernetes, AWS and Azure packs are
+built from `src/kubernetes.toml`, `src/aws.toml` and `src/azure.toml` plus the shared
+`src/pictograms.svgpaths` glyph library with `python3 src/generate_platform.py`; those glyphs are
+original Crtalo artwork drawn from each service's concept, never copied or traced from vendor
+icons. Dashed frames may scale a library glyph into a corner `emblem` with `emblem_box`.
 
 ## Format
 
