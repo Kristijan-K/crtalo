@@ -320,7 +320,7 @@ impl Scope {
     ) -> Result<bool, String> {
         self.check_commit(base, patch)?;
         self.check_region(&store.document, patch)?;
-        store.patch_rebased(patch, base)
+        super::auto_recompute::commit_rebased(self, store, base, patch)
     }
 
     pub fn describe(&self) -> String {
@@ -1080,6 +1080,14 @@ impl Draft {
             return Ok(Change::default());
         }
         next.version = VERSION;
+        // Smart-grid connectors follow edits (moves, creates, style changes, ERD updates) in
+        // the same accepted change, restricted to what this draft's scope may change.
+        super::auto_recompute::recompute_for_draft_edit(
+            &mut next,
+            &self.base,
+            &self.document,
+            &self.scope,
+        );
         // Both diffs up front (they change nothing): against the base for the patch the
         // run will commit, against the current document for the change being accepted.
         // The second also names every element whose stored form changed, which is what

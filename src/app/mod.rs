@@ -1267,6 +1267,17 @@ impl AppState {
         }
         // Scenes that are added or removed keep their numbers in order. See scene_edit.rs.
         scene_edit::settle(&self.store.document, &mut document);
+        // Smart-grid connectors follow edits in the same undo step, without touching elements
+        // a claim, lease or merge review owns. A no-op edit changes nothing, and drawings with
+        // smart grid off pay only the cheap enabled scan.
+        if crate::canvas_api::auto_recompute::enabled(&document)
+            && document != self.store.document
+        {
+            crate::canvas_api::auto_recompute::recompute_for_claims(
+                &mut document,
+                &self.claims,
+            );
+        }
         // A person's edit may not change what an AI job owns or is working on. See jobs.rs.
         if let Some(message) = self.claim_refusal(&self.store.document, &document) {
             self.error = Some(message);
