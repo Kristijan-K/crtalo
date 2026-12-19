@@ -64,6 +64,8 @@ pub(super) const EDITING_TOOLS: &[&str] = &[
     "timeline_edit",
     "chart_edit",
     "diagram_edit",
+    "uml_edit",
+    "sequence_edit",
     // Mutating ops only: the read-only components ops (list, get, export_library)
     // refuse preview:true in drawing_preview, like other read-only tools.
     "components",

@@ -26515,6 +26515,8 @@ var TOOLS = [
   "timeline_edit",
   "chart_edit",
   "diagram_edit",
+  "uml_edit",
+  "sequence_edit",
   "diagram_source",
   "components",
   "get_state",

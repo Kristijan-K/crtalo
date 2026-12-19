@@ -30,6 +30,7 @@ pub const KINDS: &[&str] = &[
     "ui_modal",
     "ui_navbar",
     "shape",
+    "uml_class",
 ];
 
 const SHAPE: &[Field] = &[
@@ -52,6 +53,7 @@ const SHAPE: &[Field] = &[
     ("parent", &[]),
     ("orientation", &[]),
     ("fields", &[]),
+    ("uml", &[]),
     ("stencil", &[]),
     ("parts", &[]),
     ("look", &["icon_look"]),
@@ -702,6 +704,30 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 made_shape.ports = ports;
                 made_shape
             }
+        } else if kind == "uml_class" {
+            let Some(value) = object.get("uml") else {
+                problems.add(
+                    &path,
+                    "kind uml_class needs uml { name, kind, stereotypes, attributes, operations }",
+                );
+                continue;
+            };
+            let before = problems.len();
+            let nested = Object::read(
+                value,
+                &object.path("uml"),
+                super::uml_edit::UML_FIELDS,
+                &mut problems,
+            );
+            let data = super::uml_edit::read_uml_data(&nested, label.as_deref(), &mut problems);
+            if problems.len() > before {
+                continue;
+            }
+            let Some(data) = data else { continue };
+            let mut made_class = Element::new("uml_class", 0.0, 0.0);
+            made_class.uml_class = Some(data);
+            crate::uml::class::sync_height(&mut made_class);
+            made_class
         } else if kind == "lane" {
             crate::architecture::lane(0.0, 0.0, orientation, label.as_deref().unwrap_or("Lane"))
         } else if kind == "erd_table" {
@@ -734,6 +760,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         if kind != "erd_table" && object.has("fields") {
             problems.add(object.path("fields"), "fields are only for erd_table");
         }
+        if kind != "uml_class" && object.has("uml") {
+            problems.add(object.path("uml"), "uml is only for uml_class");
+        }
         if kind != "shape" && object.has("ports") {
             if !stencils::supports_ports(kind) {
                 problems.add(
@@ -764,6 +793,10 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         if let Some([w, h]) = size {
             (e.w, e.h) = (w, h);
         }
+        if kind == "uml_class" {
+            // The height follows the members; a supplied width is the person's.
+            crate::uml::class::sync_height(&mut e);
+        }
         if let Some([x, y]) = corner {
             (e.x, e.y) = (x, y);
         }
@@ -780,7 +813,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         };
         // A frame is labelled "Frame" by default in the editor; from this tool it has a label only when
         // one is given, so a slide shows no tag unless the caller asks for one.
-        if !is_picture_icon && (kind == "frame" || (label.is_some() && kind != "erd_table")) {
+        if !is_picture_icon
+            && (kind == "frame" || (label.is_some() && kind != "erd_table" && kind != "uml_class"))
+        {
             e.label = label.filter(|l| !l.is_empty());
         }
         e.author = Some(Author::Ai);
@@ -1129,7 +1164,20 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     if let Some(overlap) = overlapping(draft, &ids) {
         warnings.push(overlap);
     }
-    Ok(receipt(draft, &ids, warnings))
+    let mut result = receipt(draft, &ids, warnings);
+    let mut member_ids = serde_json::Map::new();
+    for e in draft
+        .document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id) && e.kind == "uml_class")
+    {
+        member_ids.extend(super::uml_edit::member_ids_map(e));
+    }
+    if !member_ids.is_empty() {
+        result.value["ids"] = Value::Object(member_ids);
+    }
+    Ok(result)
 }
 
 /// The named connection points of an element made by this call or already on the canvas.

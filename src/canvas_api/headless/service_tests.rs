@@ -1453,3 +1453,96 @@ fn shape_packs_script_api_places_stencils_binds_ports_and_revises_on_both_engine
     });
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn uml_script_api_places_edits_and_binds_on_both_engines() {
+    let root = scratch("uml-script");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(
+            &s,
+            "return crtalo.open({title: 'UML script', mode: 'diagram'})",
+        );
+        let id = opened["id"].as_str().unwrap().to_owned();
+        let revision = opened["revision"].as_u64().unwrap();
+        let code = r#"
+            const made = canvas.shapes({
+                shapes: [
+                    { id: 'Base', kind: 'uml_class', at: [40, 80], uml: { name: 'Base', kind: 'abstract', operations: ['+ draw(): void {abstract}'] } },
+                    { id: 'Order', kind: 'uml_class', at: [360, 80], uml: { name: 'Order', kind: 'class', attributes: ['- id: OrderId'], operations: ['+ place(): void'] } }
+                ],
+                arrows: [
+                    { id: 'inherits', from: 'Order', to: 'Base', relation: 'generalization' },
+                    { id: 'calls', from: 'Base', to: { id: 'Order', field: 'place' }, relation: 'dependency', start_label: '1', end_label: '0..*' }
+                ]
+            });
+            const edited = canvas.uml_edit({ element_id: 'Order', add_attribute: '- total: Money', add_operation: '+ cancel(): void {abstract}' });
+            const whole = canvas.uml_edit({ element_id: 'Order', text: 'Order\n--\n#1 - id: OrderId\n#2 - total: Money\n- note: text\n--\n#3 + place(): void\n#4 + cancel(): void {abstract}\n' });
+            const removed = canvas.uml_edit({ element_id: 'Order', remove: 'note' });
+            let umlRefused = '';
+            try { canvas.uml_edit({ element_id: 'Order', remove: 'place' }); } catch (e) { umlRefused = String(e.message ?? e); }
+            const seq = canvas.place({ uml_sequence: 'sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello', at: [40, 460], element_id: 'flow' });
+            canvas.shapes({ arrows: [{ id: 'points_at_message', from: 'Order', to: { id: 'flow', mark: 'm:1' } }] });
+            const seqEdit = canvas.sequence_edit({ element_id: 'flow', add_message: { from: 'B', to: 'A', label: 'Hi', kind: 'reply' } });
+            let seqRefused = '';
+            try { canvas.sequence_edit({ element_id: 'flow', text: 'sequenceDiagram\nparticipant A as Alice\n' }); } catch (e) { seqRefused = String(e.message ?? e); }
+            const order = canvas.get_state({ detail: 'full', ids: ['Order'] }).full_elements[0];
+            return { made: made.ids, edited: edited.ids, whole: whole.ids, removed: removed.ids, umlRefused, seq: seq.ids, seqEdit: seqEdit.sequence, seqRefused, order };
+        "#;
+        let (answer, error) = script(&s, json!({"id": id, "revision": revision, "code": code}));
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        let value = &answer["value"];
+        let place_id = value["made"]["Order.place"].as_str().unwrap();
+        assert!(place_id.starts_with("m_"), "{engine}: {value}");
+        assert_eq!(
+            value["whole"]["Order.place"], place_id,
+            "{engine}: text edit keeps the member id"
+        );
+        assert!(
+            value["removed"].get("Order.note").is_none(),
+            "{engine}: {value}"
+        );
+        let uml_refused = value["umlRefused"].as_str().unwrap_or("");
+        assert!(
+            uml_refused.contains("calls") && uml_refused.contains(place_id),
+            "{engine}: removing a bound member names the arrow: {uml_refused}"
+        );
+        assert_eq!(value["seq"], json!(["flow"]), "{engine}: {value}");
+        assert_eq!(value["seqEdit"]["messages"], 2, "{engine}: {value}");
+        let seq_refused = value["seqRefused"].as_str().unwrap_or("");
+        assert!(
+            seq_refused.contains("points_at_message") && seq_refused.contains("m:1"),
+            "{engine}: removing a bound message names the arrow: {seq_refused}"
+        );
+        let order = &value["order"];
+        assert_eq!(order["uml_class"]["name"], "Order", "{engine}: {order}");
+        assert_eq!(
+            order["uml_class"]["attributes"].as_array().unwrap().len(),
+            2,
+            "{engine}: {order}"
+        );
+        assert_eq!(
+            order["uml_class"]["attributes"][0]["id"].as_str(),
+            Some(value["made"]["Order.id"].as_str().unwrap()),
+            "{engine}: removed member does not disturb the rest"
+        );
+        let arrow = canvas_arrow(
+            &s,
+            &id,
+            answer["revision"].as_u64().unwrap(),
+            "calls",
+            engine,
+        );
+        assert_eq!(arrow["style"]["arrow_end"], "arrow", "{engine}: {arrow}");
+    });
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn canvas_arrow(s: &Service, id: &str, revision: u64, arrow: &str, engine: &str) -> Value {
+    let (state, error) = script(
+        s,
+        json!({"id": id, "revision": revision, "code": format!("return canvas.get_state({{ detail: 'full', ids: ['{arrow}'] }}).full_elements[0]")}),
+    );
+    assert!(!error && state["ok"] == true, "{engine}: {state}");
+    state["value"].clone()
+}
