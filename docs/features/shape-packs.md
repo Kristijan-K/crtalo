@@ -18,6 +18,7 @@ packages.
 |---|---|---|
 | **Flowchart** (`flowchart`) | 28 | Process, alternate process, decision, terminator, data, manual input, manual operation, preparation, delay, display, card, document, multi-document, predefined process, internal storage, database, direct data (drum), stored data, punched tape, off-page and on-page connectors, merge, extract, sort, collate, summing junction, or, comment. |
 | **BPMN 2.0** (`bpmn`) | 60 | Start, intermediate catch, intermediate throw, end and boundary events with the BPMN markers (message, timer, error, escalation, signal, conditional, link, compensation, terminate; generated combinations), task and its seven type markers (user, service, script, manual, send, receive, business rule), collapsed sub-process, call activity, transaction, the five gateways (exclusive, parallel, inclusive, event-based, complex), data object, data input/output, data store, group and text annotation. |
+| **UML** (`uml`) | 30 | Use case, structure, state and activity notation: actor, use case, system boundary, collaboration, note, package, component, node, artifact, interface lollipop, required interface, port, initial/final state, state, choice, junction, fork/join, shallow/deep history, terminate, action, decision/merge, activity fork/join, object node, send signal, accept event, time event, activity final and flow final. Shapes carry named ports and default relationship presets (an actor defaults to association, a state to transition, a note to dependency). |
 | **C4 model** (`c4`) | 9 | Person, external person, software system, external system, container, container database, container queue, component and dashed boundary, with C4 colour tokens and label boxes laid out for *Name / [Technology] / Description*. |
 | **Network** (`network`) | 26 | Line-icon devices and infrastructure: server, rack, desktop, laptop, phone, tablet, printer, router, switch, firewall, load balancer, wireless access point, cloud, internet globe, database, storage, users, user, lock, key, mail, API, browser window, terminal, container and virtual machine. |
 | **Cloud (generic)** (`cloud`) | 22 | Vendor-neutral cloud architecture: compute, function, container service, Kubernetes cluster, queue, topic/stream, object bucket, block storage, CDN, DNS, API gateway, cache, SQL database, NoSQL database, data warehouse, identity, secrets, monitoring, logs, VPC/network boundary, region boundary and zone boundary. |
@@ -104,14 +105,15 @@ fetch vendor artwork; the bundled packs are Crtalo's own drawings.
 
 ## Generator and review sheets
 
-The bundled packs are maintained as source rather than hand-edited JSON:
+The Flowchart, BPMN, C4, Network and Cloud packs are maintained as source rather than hand-edited
+JSON, while the UML pack ships as its own JSON file:
 
 - `assets/packs/src/packlib.py` provides the unit-box path helpers (rectangles, ellipses, arcs,
   dashed frames), ports, labels and styles.
 - `assets/packs/src/flowchart.py`, `bpmn.py`, `c4.py`, `network.py` and `cloud.py` describe the
   shapes. The BPMN event combinations (start, intermediate catch/throw, end and boundary events
   with markers) are generated from the tables in `bpmn.py`.
-- `python3 assets/packs/src/generate.py` writes `assets/packs/<id>.crtalo-pack.json` for all five
+- `python3 assets/packs/src/generate.py` writes `assets/packs/<id>.crtalo-pack.json` for those five
   packs; `--only bpmn` builds one, and `--check` verifies the checked-in JSON is current.
 
 Pack tests check that every bundled shape validates, carries ports unless it declares `none`, has
@@ -122,7 +124,9 @@ committing:
 
 ```bash
 CRTALO_UPDATE_GOLDENS=1 cargo test --locked --test pack_goldens -- --ignored
+CRTALO_UPDATE_GOLDEN=1 cargo test --locked --test pack_golden -- --ignored
 cargo test --locked --test pack_goldens
+cargo test --locked --test pack_golden
 ```
 
 Packs and `pack build` are local only: Crtalo makes no network requests for them.
