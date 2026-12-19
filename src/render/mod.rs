@@ -1315,6 +1315,7 @@ fn expanded_parts(
             paper: None,
             palette: Vec::new(),
             slides: None,
+            narration: None,
         },
         viewport: Viewport::default(),
         elements: children.to_vec(),

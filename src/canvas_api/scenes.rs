@@ -5,7 +5,9 @@
 use super::args::{self, Field, Object, Problems};
 use super::geometry::{self, Rect};
 use super::{Draft, Host, Outcome, ToolResult};
-use crate::scene::{Author, Document, Element, PresentControls, SceneSettings, Transition};
+use crate::scene::{
+    Author, Document, Element, NarrationSettings, PresentControls, SceneSettings, Transition,
+};
 use crate::scenes::{self as replay_scenes, Scene};
 use serde_json::{Value, json};
 
@@ -39,6 +41,7 @@ const SET_FIELDS: &[Field] = &[
     ("order", &["number"]),
     ("show_for", &[]),
     ("notes", &["note", "speaker_notes"]),
+    ("narration", &["voiceover", "voice_over"]),
 ];
 const SLIDES_FIELDS: &[Field] = &[
     ("show_for", &[]),
@@ -50,6 +53,13 @@ const SLIDES_FIELDS: &[Field] = &[
     ("intro_pencil", &[]),
     ("intro_duration", &[]),
     ("show_notes", &[]),
+    ("narration", &[]),
+];
+const NARRATION_FIELDS: &[Field] = &[
+    ("voice", &[]),
+    ("rate", &[]),
+    ("lead_in", &[]),
+    ("tail", &[]),
 ];
 
 /// What `suggest` asked for.
@@ -75,6 +85,8 @@ struct Wanted {
     show_for: Option<f32>,
     /// Speaker notes as given: Some("") clears them, None leaves them alone.
     notes: Option<String>,
+    /// Spoken narration as given: Some("") clears it, None leaves it alone.
+    narration: Option<String>,
 }
 
 /// Runs the `scenes` tool: creates, updates, orders and deletes scenes, and suggests new ones.
@@ -122,6 +134,32 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         intro_duration: slides.number("intro_duration", 0.5..=12.0, &mut problems),
         show_notes: slides.flag("show_notes", &mut problems),
     };
+    let narration_value = slides.get("narration").cloned().unwrap_or(Value::Null);
+    let narration_object = Object::read(
+        &narration_value,
+        "slides.narration",
+        NARRATION_FIELDS,
+        &mut problems,
+    );
+    let narration_settings = NarrationWanted {
+        voice: narration_object
+            .text("voice", crate::scene::MAX_SCENE_NARRATION, &mut problems)
+            .map(|text| {
+                let trimmed = text.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }),
+        rate: narration_object.number(
+            "rate",
+            crate::scene::MIN_NARRATION_RATE..=crate::scene::MAX_NARRATION_RATE,
+            &mut problems,
+        ),
+        lead_in: narration_object.number(
+            "lead_in",
+            0.0..=crate::scene::MAX_NARRATION_PAD,
+            &mut problems,
+        ),
+        tail: narration_object.number("tail", 0.0..=crate::scene::MAX_NARRATION_PAD, &mut problems),
+    };
     let has_slides = slide_settings.show_for.is_some()
         || slide_settings.auto_advance.is_some()
         || slide_settings.looping.is_some()
@@ -131,7 +169,8 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         || slide_settings.intro_speed.is_some()
         || slide_settings.intro_pencil.is_some()
         || slide_settings.intro_duration.is_some()
-        || slide_settings.show_notes.is_some();
+        || slide_settings.show_notes.is_some()
+        || !narration_settings.is_empty();
     let mut wanted = Vec::new();
     for (i, item) in items.iter().enumerate() {
         wanted.extend(read_scene(item, i, &mut problems));
@@ -151,7 +190,7 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         apply_set(draft, &mut next, item, &mut problems);
     }
     if has_slides {
-        apply_slides(&mut next, &slide_settings);
+        apply_slides(&mut next, &slide_settings, &narration_settings);
     }
     for id in unique(&delete) {
         delete_scene(draft, &mut next, &id, &mut problems);
@@ -245,6 +284,24 @@ fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted>
         }
         None => None,
     };
+    let narration = match object.text("narration", crate::scene::MAX_SCENE_NARRATION, problems) {
+        Some(text) => {
+            if text.chars().count() > crate::scene::MAX_SCENE_NARRATION {
+                problems.add(
+                    object.path("narration"),
+                    format!(
+                        "must be at most {} characters",
+                        crate::scene::MAX_SCENE_NARRATION
+                    ),
+                );
+                ok = false;
+                None
+            } else {
+                Some(text.trim().to_owned())
+            }
+        }
+        None => None,
+    };
     (ok && problems.len() == before).then_some(Wanted {
         show_for,
         path,
@@ -257,6 +314,7 @@ fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted>
         transition,
         order: order.map(|n| n.round() as u32),
         notes,
+        narration,
     })
 }
 
@@ -292,8 +350,22 @@ fn controls_name(controls: PresentControls) -> &'static str {
     }
 }
 
+struct NarrationWanted {
+    /// None leaves the voice alone; Some(None) clears it; Some(Some(v)) sets it.
+    voice: Option<Option<String>>,
+    rate: Option<f32>,
+    lead_in: Option<f32>,
+    tail: Option<f32>,
+}
+
+impl NarrationWanted {
+    fn is_empty(&self) -> bool {
+        self.voice.is_none() && self.rate.is_none() && self.lead_in.is_none() && self.tail.is_none()
+    }
+}
+
 /// Writes the drawing's slide settings to `meta.slides`.
-fn apply_slides(next: &mut Document, wanted: &SlideWanted) {
+fn apply_slides(next: &mut Document, wanted: &SlideWanted, narration: &NarrationWanted) {
     let slides = next.meta.slides.get_or_insert_with(Default::default);
     if let Some(show_for) = wanted.show_for {
         slides.show_for = Some(show_for);
@@ -321,6 +393,25 @@ fn apply_slides(next: &mut Document, wanted: &SlideWanted) {
     }
     if let Some(show_notes) = wanted.show_notes {
         slides.show_notes = show_notes;
+    }
+    if !narration.is_empty() {
+        let current = next.meta.narration.clone().unwrap_or_default();
+        let mut updated = current.clone();
+        if let Some(voice) = &narration.voice {
+            updated.voice = voice.clone();
+        }
+        if let Some(rate) = narration.rate {
+            updated.rate = rate;
+        }
+        if let Some(lead_in) = narration.lead_in {
+            updated.lead_in = lead_in;
+        }
+        if let Some(tail) = narration.tail {
+            updated.tail = tail;
+        }
+        if updated != current {
+            next.meta.narration = (updated != NarrationSettings::default()).then_some(updated);
+        }
     }
 }
 
@@ -376,6 +467,10 @@ fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &m
         if let Some(notes) = &item.notes {
             settings.notes = (!notes.trim().is_empty()).then(|| notes.trim().to_owned());
         }
+        if let Some(narration) = &item.narration {
+            settings.narration =
+                (!narration.trim().is_empty()).then(|| narration.trim().to_owned());
+        }
         return;
     }
     let (Some([x, y]), Some([w, h])) = (item.at, item.size) else {
@@ -400,6 +495,7 @@ fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &m
         transition: item.transition.unwrap_or_default(),
         show_for: item.show_for,
         notes: item.notes.clone().filter(|n| !n.trim().is_empty()),
+        narration: item.narration.clone().filter(|n| !n.trim().is_empty()),
     });
     next.elements.push(e);
 }
@@ -481,6 +577,7 @@ fn append_suggested(draft: &mut Draft, next: &mut Document, rects: &[Rect]) {
             transition: Transition::Glide,
             show_for: None,
             notes: None,
+            narration: None,
         });
         next.elements.push(e);
     }
@@ -566,6 +663,7 @@ pub fn listing(document: &Document) -> Vec<Value> {
                 "transition": transition_name(s.transition),
                 "show_for": geometry::round(s.effective_show_for(None, default)),
                 "notes": s.notes,
+                "narration": s.narration,
                 "author": s.author,
                 "members": placed.members[i],
             })
@@ -576,6 +674,7 @@ pub fn listing(document: &Document) -> Vec<Value> {
 /// The drawing's slide settings as the tools report them, with the defaults filled in.
 pub(super) fn slides_json(document: &Document) -> Value {
     let slides = document.meta.slides.clone().unwrap_or_default();
+    let narration = document.meta.narration.clone().unwrap_or_default();
     json!({
         "show_for": geometry::round(replay_scenes::slide_seconds(None, None, slides.show_for)),
         "auto_advance": slides.auto_advance,
@@ -586,6 +685,12 @@ pub(super) fn slides_json(document: &Document) -> Value {
         "intro_pencil": slides.intro_pencil,
         "intro_duration": slides.intro_duration,
         "show_notes": slides.show_notes,
+        "narration": {
+            "voice": narration.voice,
+            "rate": geometry::round(narration.rate),
+            "lead_in": geometry::round(narration.lead_in),
+            "tail": geometry::round(narration.tail),
+        },
     })
 }
 
@@ -802,6 +907,149 @@ mod tests {
             "scenes",
             json!({"set": [{"id": "a", "notes": "x".repeat(4001)}]}),
         );
+    }
+
+    #[test]
+    fn narration_is_set_listed_aliased_and_cleared() {
+        let mut d = tour();
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "narration": "  Hello there  "}]}),
+        );
+        assert_eq!(value["scenes"][0]["narration"], "Hello there");
+        assert_eq!(
+            d.element("a")
+                .unwrap()
+                .scene
+                .as_ref()
+                .unwrap()
+                .narration
+                .as_deref(),
+            Some("Hello there")
+        );
+        // Changing another field keeps the narration.
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "label": "Ink"}]}),
+        );
+        assert_eq!(
+            d.element("a")
+                .unwrap()
+                .scene
+                .as_ref()
+                .unwrap()
+                .narration
+                .as_deref(),
+            Some("Hello there")
+        );
+        // Both aliases set it.
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "b", "voiceover": "Second voice"}]}),
+        );
+        assert_eq!(value["scenes"][1]["narration"], "Second voice");
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "b", "voice_over": "Renamed voice"}]}),
+        );
+        assert_eq!(value["scenes"][1]["narration"], "Renamed voice");
+        // Empty clears; leaving it out keeps it.
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "narration": ""}]}),
+        );
+        assert_eq!(value["scenes"][0]["narration"], serde_json::Value::Null);
+        assert_eq!(
+            d.element("a").unwrap().scene.as_ref().unwrap().narration,
+            None
+        );
+        assert!(
+            !fails(
+                &mut d,
+                "scenes",
+                json!({"set": [{"id": "a", "narration": "x".repeat(4001)}]}),
+            )
+            .is_empty()
+        );
+        // A new scene accepts narration too.
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"at": [0, 300], "box": [100, 80], "narration": "Fresh"}]}),
+        );
+        assert_eq!(value["scenes"][2]["narration"], "Fresh");
+    }
+
+    #[test]
+    fn slide_narration_settings_are_set_listed_and_refused_out_of_range() {
+        let mut d = tour();
+        let close = |value: &Value, want: f64| (value.as_f64().unwrap() - want).abs() < 1e-4;
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "label": "Ink"}]}),
+        );
+        assert_eq!(
+            value["slides"]["narration"]["voice"],
+            serde_json::Value::Null
+        );
+        assert!(close(&value["slides"]["narration"]["rate"], 1.0));
+        assert!(close(&value["slides"]["narration"]["lead_in"], 0.4));
+        assert!(close(&value["slides"]["narration"]["tail"], 0.6));
+
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"slides": {"narration": {
+                "voice": "af_heart", "rate": 1.15, "lead_in": 0.5, "tail": 0.7
+            }}}),
+        );
+        assert_eq!(value["slides"]["narration"]["voice"], "af_heart");
+        assert!(close(&value["slides"]["narration"]["rate"], 1.15));
+        assert!(close(&value["slides"]["narration"]["lead_in"], 0.5));
+        assert!(close(&value["slides"]["narration"]["tail"], 0.7));
+        let saved = d.document.meta.narration.clone().unwrap();
+        assert_eq!(saved.voice.as_deref(), Some("af_heart"));
+        assert!((saved.rate - 1.15).abs() < 1e-4);
+        assert!((saved.lead_in - 0.5).abs() < 1e-4);
+        assert!((saved.tail - 0.7).abs() < 1e-4);
+
+        // Partial update keeps the other values; empty voice clears it.
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"slides": {"narration": {"rate": 0.9}}}),
+        );
+        assert_eq!(value["slides"]["narration"]["voice"], "af_heart");
+        assert!(close(&value["slides"]["narration"]["rate"], 0.9));
+        assert!(close(&value["slides"]["narration"]["lead_in"], 0.5));
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"slides": {"narration": {"voice": ""}}}),
+        );
+        assert_eq!(
+            value["slides"]["narration"]["voice"],
+            serde_json::Value::Null
+        );
+        assert_eq!(d.document.meta.narration.as_ref().unwrap().voice, None);
+
+        let before = d.document.clone();
+        for args in [
+            json!({"slides": {"narration": {"rate": 0.4}}}),
+            json!({"slides": {"narration": {"rate": 2.1}}}),
+            json!({"slides": {"narration": {"lead_in": -0.1}}}),
+            json!({"slides": {"narration": {"tail": 5.1}}}),
+            json!({"slides": {"narration": {"bogus": 1}}}),
+        ] {
+            assert!(!fails(&mut d, "scenes", args).is_empty());
+        }
+        assert_eq!(d.document, before);
     }
 
     #[test]

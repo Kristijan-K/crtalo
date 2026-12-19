@@ -88,6 +88,7 @@ fn kitchen_sink() -> Document {
             transition: Transition::Cut,
             show_for: Some(6.5),
             notes: None,
+            narration: Some("Welcome to the kitchen sink.".into()),
         }),
         brush: Some(Brush::Marker),
         hand: Some(Hand::Mine),
@@ -187,6 +188,12 @@ fn kitchen_sink() -> Document {
                 looping: true,
                 controls: Default::default(),
                 ..Default::default()
+            }),
+            narration: Some(crate::scene::NarrationSettings {
+                voice: Some("af_heart".into()),
+                rate: 1.15,
+                lead_in: 0.5,
+                tail: 0.7,
             }),
         },
         viewport: Viewport {

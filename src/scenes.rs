@@ -47,6 +47,8 @@ pub struct Scene {
     pub show_for: Option<f32>,
     /// The presenter's private speaker notes for this scene, when it has any. Never painted.
     pub notes: Option<String>,
+    /// Words spoken over this scene in a narrated video, when it has any. Exported.
+    pub narration: Option<String>,
     /// Who made the scene element (user, ai or import), when the file says.
     pub author: Option<String>,
     /// True when the scene is a frame used as a scene because the drawing has no scene elements.
@@ -128,6 +130,7 @@ pub fn scenes(doc: &Document) -> Vec<Scene> {
                     transition: Transition::Glide,
                     show_for: None,
                     notes: None,
+                    narration: None,
                 };
                 (order, index, scene_of(e, settings, true))
             })
@@ -148,6 +151,7 @@ fn scene_of(e: &Element, settings: SceneSettings, from_frame: bool) -> Scene {
         transition: settings.transition,
         show_for: settings.show_for,
         notes: settings.notes.clone().filter(|n| !n.trim().is_empty()),
+        narration: settings.narration.clone().filter(|n| !n.trim().is_empty()),
         author: e.author.map(|a| {
             match a {
                 crate::scene::Author::User => "user",
@@ -418,6 +422,7 @@ mod tests {
             transition: Transition::Glide,
             show_for: None,
             notes: None,
+            narration: None,
         });
         e
     }
@@ -768,6 +773,7 @@ mod tests {
             transition: Transition::Glide,
             show_for,
             notes: None,
+            narration: None,
             author: None,
             from_frame: false,
         }
@@ -804,6 +810,37 @@ mod tests {
         assert_eq!(slide_default(&d), Some(4.0));
         d.meta.slides = Some(Default::default());
         assert_eq!(slide_default(&d), None);
+    }
+
+    #[test]
+    fn narration_is_carried_and_blank_narration_is_dropped() {
+        let mut spoken = element("spoken", "scene", 0.0, 0.0, 300.0, 200.0);
+        spoken.scene = Some(SceneSettings {
+            order: 1,
+            narration: Some("Hello there".into()),
+            ..Default::default()
+        });
+        let mut blank = element("blank", "scene", 400.0, 0.0, 300.0, 200.0);
+        blank.scene = Some(SceneSettings {
+            order: 2,
+            narration: Some("   ".into()),
+            ..Default::default()
+        });
+        let d = Document {
+            elements: vec![spoken, blank],
+            ..Default::default()
+        };
+        let found = scenes(&d);
+        assert_eq!(found[0].narration.as_deref(), Some("Hello there"));
+        assert_eq!(found[1].narration, None);
+        // A frame standing in for a scene has no narration.
+        let mut frame = element("f", "frame", 0.0, 0.0, 300.0, 200.0);
+        frame.scene = None;
+        let frames = Document {
+            elements: vec![frame],
+            ..Default::default()
+        };
+        assert_eq!(scenes(&frames)[0].narration, None);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::command::Tool;
 use super::{AppState, Modal};
 use crate::canvas_api::tidy::ids_in;
 use crate::geometry::Point;
-use crate::scene::{Document, Element, SceneSettings, Transition};
+use crate::scene::{Document, Element, NarrationSettings, SceneSettings, Transition};
 use crate::scenes::{self, DEFAULT_HOLD};
 use std::collections::HashSet;
 
@@ -22,6 +22,23 @@ pub const MAX_HOLD: f32 = 30.0;
 pub const SPEEDS: [f32; 7] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
 /// A drag shorter than this many screen points is a click, which makes no scene.
 const MIN_DRAG: f32 = 8.0;
+
+/// Window-only text buffers for narration in Presentation settings.
+pub struct NarrationEdits {
+    /// The scene narration text being typed, by scene id.
+    pub scene: Option<(String, rune::TextEdit)>,
+    /// The drawing-level voice id field.
+    pub voice: rune::TextEdit,
+}
+
+impl NarrationEdits {
+    pub fn new() -> Self {
+        Self {
+            scene: None,
+            voice: rune::TextEdit::new(""),
+        }
+    }
+}
 
 /// Whether an element can be hit, selected, marqueed, snapped to or erased: every element, except
 /// a scene while the Scenes layer is off.
@@ -55,6 +72,7 @@ pub fn new_scene(order: u32, rect: [f32; 4]) -> Element {
         transition: Transition::Glide,
         show_for: None,
         notes: None,
+        narration: None,
     });
     e
 }
@@ -503,6 +521,119 @@ impl AppState {
             .filter(|n| !n.trim().is_empty())
     }
 
+    /// Sets (or clears, with blank text) one scene's narration as one undo step. Narration is
+    /// spoken in narrated videos and exported, unlike speaker notes.
+    pub fn set_scene_narration(&mut self, id: &str, narration: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let trimmed = narration.trim();
+        let value = (!trimmed.is_empty()).then(|| {
+            trimmed
+                .chars()
+                .take(crate::scene::MAX_SCENE_NARRATION)
+                .collect::<String>()
+        });
+        let mut next = self.store.document.clone();
+        let Some(e) = next
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id && e.kind == "scene")
+        else {
+            return;
+        };
+        let settings = e.scene.get_or_insert_with(SceneSettings::default);
+        if settings.narration == value {
+            return;
+        }
+        settings.narration = value;
+        self.commit(next);
+    }
+
+    /// The narration a scene currently holds, when any.
+    pub fn scene_narration(&self, id: &str) -> Option<String> {
+        self.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.scene.as_ref())
+            .and_then(|s| s.narration.clone())
+            .filter(|n| !n.trim().is_empty())
+    }
+
+    /// The drawing's narration settings, with defaults filled in.
+    pub fn narration_settings(&self) -> NarrationSettings {
+        self.store
+            .document
+            .meta
+            .narration
+            .clone()
+            .unwrap_or_default()
+    }
+
+    /// Sets the drawing's voice id as one undo step; blank clears it to the engine default.
+    pub fn set_narration_voice(&mut self, voice: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let trimmed = voice.trim();
+        let value = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        let current = self
+            .store
+            .document
+            .meta
+            .narration
+            .as_ref()
+            .and_then(|n| n.voice.clone());
+        if current == value {
+            self.narration_edits.voice = rune::TextEdit::new(trimmed);
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let settings = next
+            .meta
+            .narration
+            .get_or_insert_with(NarrationSettings::default);
+        settings.voice = value;
+        if next.meta.narration.as_ref() == Some(&NarrationSettings::default()) {
+            next.meta.narration = None;
+        }
+        self.commit(next);
+        self.narration_edits.voice = rune::TextEdit::new(trimmed);
+    }
+
+    /// Sets the drawing's speaking rate as one undo step, kept within 0.5–2.0.
+    pub fn set_narration_rate(&mut self, rate: f32) {
+        if self.gesture.is_some() || self.modal != Modal::None || !rate.is_finite() {
+            return;
+        }
+        let rate = rate.clamp(
+            crate::scene::MIN_NARRATION_RATE,
+            crate::scene::MAX_NARRATION_RATE,
+        );
+        let current = self
+            .store
+            .document
+            .meta
+            .narration
+            .as_ref()
+            .map_or(crate::scene::DEFAULT_NARRATION_RATE, |n| n.rate);
+        if (current - rate).abs() < 1e-6 {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let settings = next
+            .meta
+            .narration
+            .get_or_insert_with(NarrationSettings::default);
+        settings.rate = rate;
+        if next.meta.narration.as_ref() == Some(&NarrationSettings::default()) {
+            next.meta.narration = None;
+        }
+        self.commit(next);
+    }
+
     /// Opens Presentation settings previewing the selected scene when there is one, else the
     /// first, and starts its notes field. Window state only.
     pub fn open_presentation_settings(&mut self) {
@@ -527,9 +658,24 @@ impl AppState {
             None => {
                 self.presentation_preview = None;
                 self.scene_notes_edit = None;
+                self.narration_edits.scene = None;
+                self.sync_narration_voice_edit();
                 self.popover = Some(super::Popover::PresentationSettings);
             }
         }
+    }
+
+    /// Loads the drawing-level voice field from the document.
+    fn sync_narration_voice_edit(&mut self) {
+        let voice = self
+            .store
+            .document
+            .meta
+            .narration
+            .as_ref()
+            .and_then(|n| n.voice.clone())
+            .unwrap_or_default();
+        self.narration_edits.voice = rune::TextEdit::new(voice);
     }
 
     /// Shows a scene in the Presentation settings live preview (without changing the popover).
@@ -538,6 +684,8 @@ impl AppState {
         self.presentation_preview = Some(id.to_owned());
         let notes = self.scene_notes(id).unwrap_or_default();
         self.scene_notes_edit = Some((id.to_owned(), rune::TextEdit::new(notes)));
+        let narration = self.scene_narration(id).unwrap_or_default();
+        self.narration_edits.scene = Some((id.to_owned(), rune::TextEdit::new(narration)));
     }
 
     /// Saves the speaker-notes text currently being typed for its scene, as one undo step.
@@ -548,6 +696,56 @@ impl AppState {
         }
     }
 
+    /// Saves the narration text currently being typed for its scene, as one undo step.
+    pub fn save_scene_narration_edit(&mut self) {
+        if let Some((id, edit)) = self.narration_edits.scene.as_ref() {
+            let (id, text) = (id.clone(), edit.text.clone());
+            self.set_scene_narration(&id, &text);
+        }
+    }
+
+    /// Saves the drawing-level voice field as one undo step.
+    pub fn save_narration_voice_edit(&mut self) {
+        let text = self.narration_edits.voice.text.clone();
+        self.set_narration_voice(&text);
+    }
+
+    /// Copies a scene's speaker notes into its narration as one undo step. An explicit action:
+    /// notes are never spoken implicitly.
+    pub fn copy_notes_to_narration(&mut self, id: &str) {
+        let Some(notes) = self.scene_notes(id) else {
+            return;
+        };
+        self.set_scene_narration(id, &notes);
+        let text: String = notes
+            .trim()
+            .chars()
+            .take(crate::scene::MAX_SCENE_NARRATION)
+            .collect();
+        if self.presentation_preview.as_deref() == Some(id)
+            || self
+                .narration_edits
+                .scene
+                .as_ref()
+                .is_some_and(|(eid, _)| eid == id)
+        {
+            self.narration_edits.scene = Some((id.to_owned(), rune::TextEdit::new(text)));
+        }
+    }
+
+    /// Speaks the first narrated scene. Voice engines arrive with narrated export; until one is
+    /// configured this reports what is missing instead of pretending to speak.
+    pub fn preview_narration_voice(&mut self) {
+        let has_narration = scenes::scenes(&self.store.document)
+            .iter()
+            .any(|scene| scene.narration.is_some());
+        self.status = if has_narration {
+            "Voice preview needs a configured voice engine.".into()
+        } else {
+            "Add narration to a scene before previewing the voice.".into()
+        };
+    }
+
     /// Opens the Presentation settings popover previewing the given scene, and starts its notes
     /// field from what the scene holds. Window state only.
     pub fn preview_scene_in_presentation(&mut self, id: &str) {
@@ -555,6 +753,9 @@ impl AppState {
         self.presentation_preview = Some(id.to_owned());
         let notes = self.scene_notes(id).unwrap_or_default();
         self.scene_notes_edit = Some((id.to_owned(), rune::TextEdit::new(notes)));
+        let narration = self.scene_narration(id).unwrap_or_default();
+        self.narration_edits.scene = Some((id.to_owned(), rune::TextEdit::new(narration)));
+        self.sync_narration_voice_edit();
         self.popover = Some(super::Popover::PresentationSettings);
     }
 
@@ -855,6 +1056,78 @@ mod tests {
         s.suggest_scenes();
         assert!(s.scene_suggestions.is_none());
         assert_eq!(s.status, "Everything is already in a scene");
+    }
+
+    #[test]
+    fn narration_is_explicit_and_copy_from_notes_is_one_undo_step() {
+        let mut s = state();
+        let mut e = scene("a", 1, 0.0, 0.0);
+        e.scene.as_mut().unwrap().notes = Some("Opening line".into());
+        s.store.document.elements.push(e);
+        s.open_presentation_settings();
+        // Notes are never spoken implicitly.
+        assert_eq!(s.scene_narration("a"), None);
+        assert_eq!(
+            s.narration_edits.scene.as_ref().map(|(id, _)| id.as_str()),
+            Some("a")
+        );
+        s.narration_edits.scene.as_mut().unwrap().1 = rune::TextEdit::new("  Spoken line  ");
+        s.save_scene_narration_edit();
+        assert_eq!(s.scene_narration("a").as_deref(), Some("Spoken line"));
+        s.run(crate::app::Command::Undo, &mut rune::Tx::default());
+        assert_eq!(s.scene_narration("a"), None);
+        s.run(crate::app::Command::Redo, &mut rune::Tx::default());
+        assert_eq!(s.scene_narration("a").as_deref(), Some("Spoken line"));
+        // Copy from notes is one explicit undo step.
+        s.copy_notes_to_narration("a");
+        assert_eq!(s.scene_narration("a").as_deref(), Some("Opening line"));
+        assert_eq!(
+            s.narration_edits.scene.as_ref().unwrap().1.text,
+            "Opening line"
+        );
+        s.run(crate::app::Command::Undo, &mut rune::Tx::default());
+        assert_eq!(s.scene_narration("a").as_deref(), Some("Spoken line"));
+        s.set_scene_narration("a", "   ");
+        assert_eq!(s.scene_narration("a"), None);
+        // A scene without notes copies nothing.
+        s.set_scene_notes("a", "");
+        s.set_scene_narration("a", "Keep this");
+        s.copy_notes_to_narration("a");
+        assert_eq!(s.scene_narration("a").as_deref(), Some("Keep this"));
+    }
+
+    #[test]
+    fn narration_voice_and_rate_are_one_undo_step_each() {
+        let mut s = state();
+        s.store.document.elements.push(scene("a", 1, 0.0, 0.0));
+        s.open_presentation_settings();
+        assert_eq!(s.narration_settings(), NarrationSettings::default());
+        s.set_narration_voice("  af_heart  ");
+        assert_eq!(s.narration_settings().voice.as_deref(), Some("af_heart"));
+        assert_eq!(s.narration_edits.voice.text, "af_heart");
+        s.run(crate::app::Command::Undo, &mut rune::Tx::default());
+        assert_eq!(s.narration_settings().voice, None);
+        assert!(s.store.document.meta.narration.is_none());
+        s.run(crate::app::Command::Redo, &mut rune::Tx::default());
+        assert_eq!(s.narration_settings().voice.as_deref(), Some("af_heart"));
+
+        s.set_narration_rate(1.15);
+        assert!((s.narration_settings().rate - 1.15).abs() < 1e-5);
+        s.run(crate::app::Command::Undo, &mut rune::Tx::default());
+        assert_eq!(s.narration_settings().rate, 1.0);
+        assert_eq!(s.narration_settings().voice.as_deref(), Some("af_heart"));
+        // Out-of-range rates are clamped, not stored.
+        s.set_narration_rate(99.0);
+        assert_eq!(s.narration_settings().rate, 2.0);
+        s.set_narration_voice("");
+        assert_eq!(s.narration_settings().voice, None);
+        assert_eq!(s.narration_settings().rate, 2.0);
+        // The preview reports the missing engine rather than pretending to speak.
+        s.preview_narration_voice();
+        assert!(s.status.contains("Add narration"), "{}", s.status);
+        s.set_scene_narration("a", "Hello");
+        s.preview_narration_voice();
+        assert!(s.status.contains("voice engine"), "{}", s.status);
     }
 
     #[test]

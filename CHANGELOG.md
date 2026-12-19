@@ -17,14 +17,12 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Added
 
 - **Connector flow foundation.** Connectors can save and validate animated flow settings (dots, dashes, comet or pulse, speed, spacing, direction, colour, size, scenes and delay), backed by a pure particle engine for the editor and replays.
+- **Scene narration data and editing.** Each scene can carry narration text (separate from private speaker notes) and the drawing can set narration voice, rate, lead-in and tail; editable in Presentation settings and via `canvas.scenes` (`set[].narration`, aliases `voiceover`/`voice_over`; `slides.narration`).
+- **Shape pack format and registry.** `crtalo pack validate|install|remove|list|build` validates, installs, lists and builds local shape packs from SVG folders; search ranks shapes across bundled and user packs.
 
 ### Changed
 
 - **Source elements share one registry.** Timeline and chart rendering, export, replay, inspection, query, search and marking now route through a single source-element dispatcher, so forthcoming diagram blocks and UML kinds plug into the same paths without adding branches; existing drawings look unchanged.
-
-### Added
-
-- **Shape pack format and registry.** `crtalo pack validate|install|remove|list|build` validates, installs, lists and builds local shape packs from SVG folders; search ranks shapes across bundled and user packs.
 
 ## [0.16.2] - 2026-12-18
 

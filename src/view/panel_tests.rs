@@ -1728,6 +1728,7 @@ fn scene_at(id: &str, order: u32, x: f32, y: f32, w: f32, h: f32) -> crate::scen
         transition: crate::scene::Transition::Glide,
         show_for: None,
         notes: None,
+        narration: None,
     });
     e
 }
@@ -2007,6 +2008,65 @@ fn presentation_settings_show_a_scene_notes_field_and_save_it() {
     assert_eq!(rt.state.scene_notes("s").as_deref(), Some("New point"));
     click(&mut rt, "presentation-notes-clear");
     assert_eq!(rt.state.scene_notes("s"), None);
+}
+
+#[test]
+fn presentation_settings_edit_scene_narration_and_drawing_voice_and_rate() {
+    let mut s = state();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    let mut e = scene_at("s", 1, 0.0, 0.0, 300.0, 200.0);
+    e.scene.as_mut().unwrap().notes = Some("Opening notes".into());
+    s.store.document.elements.push(e);
+    let mut rt = rt_sized(s, 1440.0, 1600.0);
+    click(&mut rt, "scene-notes-1");
+    for key in [
+        "presentation-narration-input",
+        "presentation-narration-save",
+        "presentation-narration-from-notes",
+        "presentation-narration-voice",
+        "presentation-narration-voice-save",
+        "presentation-narration-rate-0.9",
+        "presentation-narration-rate-1.0",
+        "presentation-narration-rate-1.15",
+        "presentation-narration-preview",
+    ] {
+        assert!(has(&rt, key), "missing {key}");
+    }
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Spoken in narrated videos \u{b7} exported")),
+        "the narration status line is shown"
+    );
+    // Notes are not spoken implicitly.
+    assert_eq!(rt.state.scene_narration("s"), None);
+    rt.state.narration_edits.scene.as_mut().unwrap().1 =
+        rune::TextEdit::new("Hello from narration");
+    click(&mut rt, "presentation-narration-save");
+    assert_eq!(
+        rt.state.scene_narration("s").as_deref(),
+        Some("Hello from narration")
+    );
+    click(&mut rt, "presentation-narration-from-notes");
+    assert_eq!(
+        rt.state.scene_narration("s").as_deref(),
+        Some("Opening notes")
+    );
+    assert_eq!(
+        rt.state.narration_edits.scene.as_ref().unwrap().1.text,
+        "Opening notes"
+    );
+    rt.state.narration_edits.voice = rune::TextEdit::new("af_heart");
+    click(&mut rt, "presentation-narration-voice-save");
+    assert_eq!(
+        rt.state.narration_settings().voice.as_deref(),
+        Some("af_heart")
+    );
+    click(&mut rt, "presentation-narration-rate-1.15");
+    assert!((rt.state.narration_settings().rate - 1.15).abs() < 1e-4);
+    click(&mut rt, "presentation-narration-clear");
+    assert_eq!(rt.state.scene_narration("s"), None);
 }
 
 #[test]
@@ -3299,8 +3359,8 @@ fn the_pages_presenter_bar_shows_only_slide_navigation_and_the_cycle_button() {
 fn replay_motion_starts_the_inline_preview_of_the_previewed_slide() {
     let mut s = long_label_deck();
     s.open_presentation_settings();
-    // Tall enough for the slides list to sit inside the panel's scroll fold.
-    let mut rt = rt_sized(s, 1400.0, 1150.0);
+    // Tall enough for the slides list to sit inside the panel's scroll fold below narration.
+    let mut rt = rt_sized(s, 1400.0, 1550.0);
     rt.frame(0.02);
     assert!(
         has(&rt, "scene-thumb-s1"),
