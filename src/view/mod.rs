@@ -874,6 +874,7 @@ const MENU: &[(&str, Command)] = &[
     ("Detach component", Command::DetachComponent),
     ("Components", Command::ComponentLibrary),
     ("Stop tracing", Command::StopTracing),
+    ("Change look", Command::ChangeIconLook),
     ("Release pinned segment", Command::UnpinSegment),
     ("Renumber pins", Command::RenumberPins),
     ("Edit pin note", Command::EditPinNote),

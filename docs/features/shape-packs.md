@@ -44,6 +44,31 @@ The C4 pack defines tokens that its styles reference:
 External people and external systems have dashed outlines. Queue and database containers use
 their own shapes (a pill and a cylinder) so they read differently from a plain container.
 
+## Icon packs and two looks
+
+A pack can hold SVG icons as well as path shapes. Build one from a folder of SVG files with
+`crtalo pack build`; icon shapes keep their aspect ratio, default to a four-point box of ports
+and carry their SVG inline. A placed icon saves everything it needs in the drawing: the embedded
+SVG in the Picture look, or the converted outline parts in the Ink look.
+
+- **Picture** is the faithful SVG, drawn as a picture with its label as a separate text element
+  grouped with it (group id `icon-<uuid>`). Recolour and picture edits work as on any SVG picture.
+- **Ink** converts the SVG once with the importer into one `shape` element: every path becomes a
+  part, the largest closed path is the outline and the rest are strokes, all in the drawing's
+  current stroke colour and width, with the icon's dominant non-grey colour as a `marker` fill
+  wash. The drawing's current hand applies, so an icon can be sketched like the rest of a
+  hand-drawn diagram.
+- **Change look** in the right-click menu (also a command-palette action) switches a selected
+  icon between Picture and Ink in place, keeping its id, size, label, ports, bindings and group
+  as one undo step. Insertion chooses the default look from the Settings `icon_look` setting.
+
+The SVG importer used for diagrams and Ink handles the SVG that icon sets tend to use: local
+`<symbol>`/`<use>` references (and `xlink:href`) are resolved with their transforms, nesting up to
+8 with cycles refused; simple `.class { fill: … }` style sheets apply (other selectors are
+skipped with a warning); gradients and other `url(#…)` paints use the average of the gradient's
+stop colours as a flat fill with one warning; and a root `clip-path` that is exactly the full
+viewBox is ignored.
+
 ## Pack file format
 
 A pack is one JSON file (`*.crtalo-pack.json`) with `"format": "crtalo-pack/1"`. It carries an
