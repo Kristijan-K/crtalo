@@ -12,7 +12,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Highlights
 
-- Development in progress after `0.16.2`.
+- Smart grid routing for elbow connectors. Adjust grid spacing, clearance and corner radius, pin a segment and distinguish crossings with bridges or gaps. Existing drawings keep their routing until you enable Smart grid.
 
 ## [0.16.2] - 2026-12-18
 
