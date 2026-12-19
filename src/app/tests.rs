@@ -58,6 +58,7 @@ pub(crate) fn state() -> AppState {
         presentation_motion: None,
         scene_notes_edit: None,
         narration_edits: Box::new(crate::app::scene_edit::NarrationEdits::new()),
+        voice_ui: Box::new(crate::app::voice_ui::VoiceUi::new()),
         style_more: false,
         paste_intent: PasteIntent::default(),
         paste_seq: 0,

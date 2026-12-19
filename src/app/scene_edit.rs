@@ -661,6 +661,7 @@ impl AppState {
                 self.narration_edits.scene = None;
                 self.sync_narration_voice_edit();
                 self.popover = Some(super::Popover::PresentationSettings);
+                self.refresh_presentation_voices();
             }
         }
     }
@@ -733,17 +734,10 @@ impl AppState {
         }
     }
 
-    /// Speaks the first narrated scene. Voice engines arrive with narrated export; until one is
-    /// configured this reports what is missing instead of pretending to speak.
+    /// Speaks the first narrated scene asynchronously through the configured voice engine, then
+    /// plays the cached WAV with ffplay when it is installed (otherwise the status names the WAV).
     pub fn preview_narration_voice(&mut self) {
-        let has_narration = scenes::scenes(&self.store.document)
-            .iter()
-            .any(|scene| scene.narration.is_some());
-        self.status = if has_narration {
-            "Voice preview needs a configured voice engine.".into()
-        } else {
-            "Add narration to a scene before previewing the voice.".into()
-        };
+        self.start_narration_preview();
     }
 
     /// Opens the Presentation settings popover previewing the given scene, and starts its notes
@@ -757,6 +751,7 @@ impl AppState {
         self.narration_edits.scene = Some((id.to_owned(), rune::TextEdit::new(narration)));
         self.sync_narration_voice_edit();
         self.popover = Some(super::Popover::PresentationSettings);
+        self.refresh_presentation_voices();
     }
 
     /// Deletes a scene. The scenes after it move up one number.
