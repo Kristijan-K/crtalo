@@ -23,6 +23,27 @@ canvas.shapes({ shapes: [
 ], arrows: [{ id: 'write', from: 'browser', to: 'orders_db', label: 'writes' }] });
 ```
 
+## Animated flow
+
+- Use flow on the arrows that carry the story: request paths, data pipelines, money or hand-offs. Keep it to the few arrows that matter; animating every connector makes a diagram restless. `comet` suits a request or data path, `dots` is the quiet default, `dashes` reads as a continuous stream, and `pulse` as one periodic job. Use `direction: 'reverse'` for a response and `both` for a two-way exchange.
+- Set it on arrows in `canvas.shapes`, or on existing lines and arrows with `canvas.revise` `style`. `flow: true` gives the defaults (dots, forward, speed 90, spacing 36, size 2.2, colour the stroke); `flow: false` removes it; an object takes `look` (`dots`, `dashes`, `comet` or `pulse`), `speed` (5–1000 world units per second), `spacing` (8–2000; `pulse` ignores it), `direction` (`forward`, `reverse` or `both`), `color` (`#rrggbb` or a `$token`), `size` (1–6 times the stroke width), `scenes` (up to 64 scene ids) and `delay` (0–60 seconds). It is refused on anything that is not a line or arrow.
+- A flow with `scenes` runs only during those scenes in presentations, scene replays and slideshow videos, starting `delay` seconds after the scene's cue; without `scenes` it runs for the whole show after its delay. A document replay starts each connector's flow after its pen reveal finishes, plus `delay`. In the editor flows always animate and ignore `scenes` and `delay`.
+- `canvas.look` and every still export never draw particles, so check flow with `canvas.query({has_flow: true})`, `canvas.get_state` (reports `flow`), or a replay/MP4 video, not with a look picture. `crtalo.export` takes `flow: false` to turn particles off in `mp4` and `gif`. Turn one connector's flow off with `canvas.revise({style: [{ids: ['web-api'], flow: false}]})`; in `revise`, leaving `flow` out keeps the existing flow.
+
+```js
+canvas.shapes({
+  shapes: [
+    { id: 'web', kind: 'rect', at: [40, 200], box: [120, 60], label: 'Web' },
+    { id: 'api', kind: 'rect', at: [220, 200], box: [120, 60], label: 'API' },
+    { id: 'db', kind: 'rect', at: [400, 200], box: [120, 60], label: 'DB' },
+  ],
+  arrows: [
+    { id: 'web-api', from: 'web', to: 'api', flow: { look: 'comet' } },
+    { id: 'api-db', from: 'api', to: 'db', flow: { look: 'comet', scenes: ['s2'], delay: 0.5 } },
+  ],
+});
+```
+
 ## Database
 
 `kind: 'database'` draws a cylinder. It takes `label`, `box`, `color`, `fill` and `parent` like any other shape, and arrows bind to it the same way:

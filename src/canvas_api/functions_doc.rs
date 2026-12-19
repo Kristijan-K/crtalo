@@ -150,6 +150,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         "canvas.place({ chart: { type: 'bar', categories: ['A', 'B'], series: [{ name: 'Sales', values: [3, 5] }] }, at: [40, 200], box: [400, 300], element_id: 'chart' }); canvas.chart_edit({ element_id: 'chart', ops: [{ op: 'set_value', series: 'Sales', category: 'A', value: 4 }] }); return canvas.ids()",
     ),
     (
+        "canvas.diagram_source",
+        "return canvas.diagram_source({ ids: ['left', 'right'], lang: 'd2' }).text",
+    ),
+    (
         "canvas.components",
         "return canvas.components({ op: 'list' })",
     ),

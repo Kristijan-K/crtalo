@@ -33,6 +33,22 @@ canvas.scenes({ set: [
 - Slide intros are off by default and stay off unless the presenter asked for a draw-in: `slides.intro`, with `intro_duration` (default 3), `intro_speed` (default 1) and `intro_pencil` (default true), effective length clamped to 0.35–12 s. An intro plays only that scene's elements. Configure with `canvas.scenes({slides: {...}})` in a program, or in the app's Presentation settings panel (below).
 - `hold` (0–30 s) paces a drawing replay; `show_for` paces a presentation and a slideshow. Do not set both expecting them to add up — see `export-and-replay.md`.
 
+## Sequencing flows by scene
+
+Connector flow is a style property of an arrow or line: moving `dots` (default), short `dashes`, a `comet` with a trailing tail, or a one-dot `pulse` that pauses at the end. Use it on the few connectors that carry the story, not on every arrow. Set it on `canvas.shapes` arrows or with `canvas.revise` `style` (see `architecture.md` and `function-reference.md` for all fields).
+
+- **Scene cues.** A flow with `scenes: ['s2']` runs only while one of those scenes is the current slide in a presentation, or on screen in a scene replay or slideshow video. It starts `delay` seconds after the slide lands (a glide lands before the delay starts; a `cut` lands at once). A flow without `scenes` runs for the whole presentation or video after its `delay`, regardless of the current slide.
+- **Order on one stage.** Give the first arrow a flow on the first slide and the next arrow a flow on the next scene with a short delay, so A→B is seen before B→C. Keep `delay` short (0.5–1.5 s) and make sure `show_for` (or the slideshow slide time) leaves time for the flow during the slide.
+- **Preview.** The editor animates every flow and ignores `scenes` and `delay`, and `canvas.look` never draws particles. Check cues in Present mode or in a slideshow MP4/GIF, and use `canvas.query({has_flow: true})` or `canvas.get_state` to confirm which connectors have flow.
+- **Stills vs video.** PNG, SVG and PDF (including deck PDFs) never draw particles. Slideshow MP4/GIF animate flows on their cues; pass `flow: false` to `crtalo.export` for a still-looking video.
+
+```js
+canvas.revise({ style: [
+  { ids: ['web-api'], flow: { look: 'comet', scenes: ['s1'] } },
+  { ids: ['api-db'], flow: { look: 'comet', scenes: ['s2'], delay: 0.5 } },
+] });
+```
+
 ## The Presentation settings panel and speaker notes
 
 In the app, all slide controls live in one **Presentation settings** panel — **File → Presentation settings…**, the Scenes panel's **Settings** button, or **Speaker notes** on a scene row. It shows a live, real miniature of the chosen slide (`presentation-live-preview`) that repaints after edits, a **Replay motion** preview of that slide's transition and intro at the saved timings, and a slides list with a miniature thumbnail, name, transition, time, author (by you, by AI or imported) and whether the slide has notes, with reorder and present-from-here. The same panel carries the drawing's default slide time, auto-advance and loop, the presenter bar a presentation starts with (Full, Pages or Hidden; `H` still cycles it live, unsaved), the intro settings, the previewed slide's transition, and the notes editor. Every change is one undo step saved in the drawing; Esc or clicking outside closes the panel. The miniatures are real renderings of each scene's assigned elements only — they are never saved, painted or exported, and never show speaker notes.

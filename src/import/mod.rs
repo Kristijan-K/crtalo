@@ -21,7 +21,8 @@ mod svg;
 pub(crate) mod table;
 pub(crate) mod text;
 mod timeline;
-mod to_mermaid;
+pub(crate) mod to_d2;
+pub(crate) mod to_mermaid;
 
 use crate::scene::{Author, Document, Element, Hand, SourceData};
 use std::collections::HashMap;
@@ -370,6 +371,10 @@ fn find_fence(text: &str) -> Option<(Option<&str>, &str)> {
 
 pub fn to_mermaid(elements: &[Element]) -> String {
     to_mermaid::convert(elements)
+}
+
+pub fn to_d2(elements: &[Element]) -> String {
+    to_d2::convert(elements)
 }
 
 #[cfg(test)]

@@ -151,6 +151,12 @@ pub enum UiAction {
     OpenExternal,
     LiveConnections,
     StopAllLiveLinks,
+    /// Copy the selected diagram block or loose shapes as Mermaid source.
+    CopyAsMermaid,
+    /// Copy the selected diagram block or loose shapes as D2 source.
+    CopyAsD2,
+    /// Replace the selected loose shapes with one editable diagram block.
+    DiagramBlockFromSelection,
 }
 
 /// Adds or replaces an action by id. The registration hook other features call when they build
@@ -286,6 +292,30 @@ pub fn extension_actions() -> Vec<Action> {
             "unlink instance keep shapes",
             Some("Ctrl+Alt+Shift+D"),
             C(Command::DetachComponent),
+        ),
+        Action::plain(
+            "diagram.copy-mermaid",
+            "Copy as Mermaid",
+            "Diagram",
+            "source text mermaid copy diagram block shapes selection",
+            None,
+            ActionKind::Ui(UiAction::CopyAsMermaid),
+        ),
+        Action::plain(
+            "diagram.copy-d2",
+            "Copy as D2",
+            "Diagram",
+            "source text d2 copy diagram block shapes selection",
+            None,
+            ActionKind::Ui(UiAction::CopyAsD2),
+        ),
+        Action::plain(
+            "diagram.make-block",
+            "Make diagram block from selection",
+            "Diagram",
+            "convert shapes selection into mermaid source block diagram editable",
+            None,
+            ActionKind::Ui(UiAction::DiagramBlockFromSelection),
         ),
     ]
 }
@@ -1627,6 +1657,22 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
         UiAction::NextImage | UiAction::PreviousImage if s.image_count() < 2 => {
             Err("Only one image open".into())
         }
+        UiAction::CopyAsMermaid | UiAction::CopyAsD2 => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else {
+                crate::diagram::print::can_copy_as(s)
+            }
+        }
+        UiAction::DiagramBlockFromSelection => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if let Some(message) = crate::scene::read_only_refusal(&s.store.document) {
+                Err(message)
+            } else {
+                crate::diagram::print::can_make_block(s)
+            }
+        }
         UiAction::ToggleImages
         | UiAction::NextImage
         | UiAction::PreviousImage
@@ -2124,6 +2170,11 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::CompareDrawing => s.merge_drawing(tx, true),
         UiAction::LiveConnections => s.open_live_connections(),
         UiAction::StopAllLiveLinks => s.share_links_run(crate::app::share_links::LinkOp::StopAll),
+        UiAction::CopyAsMermaid => crate::diagram::print::copy_as_mermaid(s, tx),
+        UiAction::CopyAsD2 => crate::diagram::print::copy_as_d2(s, tx),
+        UiAction::DiagramBlockFromSelection => {
+            crate::diagram::print::make_block_from_selection(s, crate::scene::DiagramLang::Mermaid);
+        }
         UiAction::Save => s.save_drawing(),
         UiAction::SaveAs => s.save_as(tx),
         UiAction::Export => s.open_export(crate::app::ExportFormat::Png),
@@ -2465,5 +2516,158 @@ mod cf2_flow_tests {
         assert_eq!(s.settings.animate_flow, !starting);
         s.run(Command::ToggleAnimateFlow, &mut Tx::default());
         assert_eq!(s.settings.animate_flow, starting);
+    }
+}
+
+#[cfg(test)]
+mod diagram_out_tests {
+    use super::*;
+    use crate::app::tests::state;
+    use crate::scene::{Bindings, Element};
+    use rune::{Key, KeyEvent, Mods, TextEdit};
+
+    fn shape(id: &str, kind: &str, x: f32, y: f32, label: &str) -> Element {
+        let mut e = Element::new(kind, x, y);
+        e.id = id.into();
+        (e.x, e.y, e.w, e.h) = (x, y, 120.0, 70.0);
+        e.label = Some(label.into());
+        e
+    }
+
+    fn action(id: &str) -> Action {
+        let s = state();
+        all_actions(&s)
+            .into_iter()
+            .find(|a| a.id == id)
+            .unwrap_or_else(|| panic!("missing action {id}"))
+    }
+
+    #[test]
+    fn diagram_text_out_actions_are_listed_with_reasons() {
+        let mut s = state();
+        for (id, title) in [
+            ("diagram.copy-mermaid", "Copy as Mermaid"),
+            ("diagram.copy-d2", "Copy as D2"),
+            ("diagram.make-block", "Make diagram block from selection"),
+        ] {
+            let a = all_actions(&s).into_iter().find(|a| a.id == id).unwrap();
+            assert_eq!(a.title, title);
+            assert!(
+                availability(&s, &a).is_err(),
+                "{id} available with nothing selected"
+            );
+        }
+        let mut a = shape("a", "rect", 100.0, 100.0, "Alpha");
+        a.locked = true;
+        s.store.document.elements.push(a);
+        s.selected = vec!["a".into()];
+        let copy = action("diagram.copy-mermaid");
+        let reason = availability(&s, &copy).unwrap_err();
+        assert!(reason.contains("Unlock"), "{reason}");
+        s.store.document.elements[0].locked = false;
+        assert!(availability(&s, &copy).is_ok());
+        let make = action("diagram.make-block");
+        assert!(availability(&s, &make).is_ok());
+        // An unlabelled shape cannot become a diagram node.
+        let mut bare = shape("b", "rect", 300.0, 100.0, "");
+        bare.label = None;
+        s.store.document.elements.push(bare);
+        s.selected = vec!["b".into()];
+        assert!(availability(&s, &make).is_err());
+    }
+
+    #[test]
+    fn make_diagram_block_command_is_one_undo_step_and_selects_the_block() {
+        let mut s = state();
+        let a = shape("a", "rect", 100.0, 100.0, "Alpha");
+        let b = shape("b", "diamond", 400.0, 300.0, "Beta");
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "e1".into();
+        arrow.bindings = Some(Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Bindings::default()
+        });
+        s.store.document.elements.extend([a, b, arrow]);
+        s.selected = vec!["a".into(), "b".into(), "e1".into()];
+        let make = all_actions(&s)
+            .into_iter()
+            .find(|a| a.id == "diagram.make-block")
+            .unwrap();
+        let before = s.store.revision;
+        let mut tx = Tx::default();
+        execute(&mut s, &make, &mut tx);
+        assert_eq!(s.store.revision, before + 1, "one undo step");
+        assert_eq!(s.store.document.elements.len(), 1);
+        let block = &s.store.document.elements[0];
+        assert_eq!(block.kind, "diagram");
+        assert_eq!(s.selected, vec![block.id.clone()]);
+        let data = block.diagram.as_ref().unwrap();
+        assert!(
+            data.text.contains("Alpha") && data.text.contains("Beta"),
+            "{}",
+            data.text
+        );
+        assert_eq!(data.placed.len(), 2);
+        assert!(s.store.undo());
+        assert_eq!(s.store.document.elements.len(), 3);
+        assert_eq!(s.store.document.elements[0].id, "a");
+    }
+
+    #[test]
+    fn copy_as_commands_write_mermaid_and_d2_to_the_clipboard_through_the_palette() {
+        for (id, query, needle) in [
+            ("diagram.copy-mermaid", "copy as mermaid", "flowchart"),
+            ("diagram.copy-d2", "copy as d2", "direction:"),
+        ] {
+            let clipboard = rune::clipboard::memory();
+            let mut s = state();
+            let a = shape("a", "rect", 100.0, 100.0, "Alpha");
+            let b = shape("b", "rect", 400.0, 100.0, "Beta");
+            let mut arrow = Element::new("arrow", 0.0, 0.0);
+            arrow.id = "e1".into();
+            arrow.bindings = Some(Bindings {
+                start_id: Some("a".into()),
+                end_id: Some("b".into()),
+                ..Bindings::default()
+            });
+            s.store.document.elements.extend([a, b, arrow]);
+            s.selected = vec!["a".into(), "b".into(), "e1".into()];
+            let revision = s.store.revision;
+            let mut rt = crate::app::tests::rt_for(s);
+            rt.use_clipboard(&clipboard);
+            rt.key(KeyEvent {
+                key: Key::Command('p'),
+                mods: Mods {
+                    shift: true,
+                    cmd: true,
+                    ..Mods::default()
+                },
+            });
+            rt.frame(0.01);
+            assert_eq!(rt.state.modal, Modal::CommandPalette);
+            rt.state.command_palette.query = TextEdit::new(query);
+            rt.state.command_palette.selected = 0;
+            let rows = rt.state.palette_rows();
+            assert_eq!(
+                rows.first().map(|r| r.action.id.as_str()),
+                Some(id),
+                "query {query} should find {id}: {:?}",
+                rows.iter().map(|r| &r.action.id).collect::<Vec<_>>()
+            );
+            rt.key(KeyEvent {
+                key: Key::Enter,
+                mods: Mods::default(),
+            });
+            rt.frame(0.02);
+            let copied = clipboard.text().expect("copy wrote text");
+            let copied = copied.as_str();
+            assert!(copied.contains(needle), "{id}: {copied}");
+            assert!(
+                copied.contains("Alpha") && copied.contains("Beta"),
+                "{id}: {copied}"
+            );
+            assert_eq!(rt.state.store.revision, revision, "{id} is read-only");
+        }
     }
 }
