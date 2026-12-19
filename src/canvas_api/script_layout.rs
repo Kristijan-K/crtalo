@@ -1011,6 +1011,7 @@ fn measure_text(args: &[Value]) -> Result<Value, String> {
         font,
         size: size as f32,
         weight: weight as f32,
+        italic: false,
     };
     let wrapped = wrap(&text, look, width, 1000);
     let widest = wrapped

@@ -919,21 +919,32 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                         problems.add(object.path(name), "field anchor needs an element id");
                         return None;
                     };
-                    let table =
+                    let target =
                         lookup(id, &made, &made_by_id, &draft.document.elements, &doc_by_id);
-                    let row = table
+                    let row = target
                         .and_then(|e| e.table.as_ref())
                         .and_then(|t| t.row_ids.iter().position(|f| f == field));
-                    let Some(row) = row else {
+                    if let Some(row) = row {
+                        let mut value = v.clone();
+                        if let Some(map) = value.as_object_mut() {
+                            map.remove("field");
+                            map.insert("row".into(), json!(row));
+                        }
+                        args::end(&value, &object.path(name), &mut problems)
+                    } else if let Some(member) = target
+                        .and_then(|e| e.uml_class.as_ref())
+                        .and_then(|d| crate::uml::class::member_by_name(d, field))
+                    {
+                        let mut value = v.clone();
+                        if let Some(map) = value.as_object_mut() {
+                            map.remove("field");
+                            map.insert("mark".into(), json!(member.id));
+                        }
+                        args::end(&value, &object.path(name), &mut problems)
+                    } else {
                         problems.add(object.path(name), format!("no field {field:?} on {id:?}"));
-                        return None;
-                    };
-                    let mut value = v.clone();
-                    if let Some(map) = value.as_object_mut() {
-                        map.remove("field");
-                        map.insert("row".into(), json!(row));
+                        None
                     }
-                    args::end(&value, &object.path(name), &mut problems)
                 } else {
                     args::end(v, &object.path(name), &mut problems)
                 }

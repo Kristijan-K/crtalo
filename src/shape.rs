@@ -186,6 +186,7 @@ fn label_child(e: &Element, shape: &ShapeData) -> Option<Element> {
         font: crate::geometry::font(e),
         size: crate::geometry::font_size(e),
         weight: 550.0,
+        italic: crate::render::text::italic(e),
     };
     let (x, y, w, h, align) = match shape.label_at {
         LabelAt::Inside => {

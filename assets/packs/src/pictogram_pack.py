@@ -39,6 +39,8 @@ A `<pack>.toml` holds:
     pictogram = "pod"           # glyph in pictograms.svgpaths (omit for kind = "frame")
     keywords = ["pod", "workload", "container group"]
     # optional: kind = "frame" (dashed boundary), size = [320, 200], label_box = [...]
+    # optional for frames: emblem = "glyph-id", emblem_box = [x, y, w, h] (fractions of the
+    # frame; the glyph is scaled into that box as a corner mark)
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ from packlib import (
     circle,
     dashed_frame_parts,
     label,
+    n,
     outline,
     pack,
     part,
@@ -128,6 +131,61 @@ def parse_glyphs(path: Path = GLYPHS_PATH) -> dict[str, list[dict]]:
     return glyphs
 
 
+PATH_TOKEN_RE = re.compile(r"[MLHVCQZmlhvcqz]|-?(?:\d+\.?\d*|\.\d+)")
+
+
+def transform_path(d: str, x0: float, y0: float, sx: float, sy: float) -> str:
+    """Scale and translate absolute M/L/H/V/C/Q/Z path data into a box."""
+    tokens = PATH_TOKEN_RE.findall(d)
+    out: list[str] = []
+    cmd = ""
+    i = 0
+
+    def take() -> float:
+        nonlocal i
+        if i >= len(tokens) or tokens[i].isalpha():
+            raise PackSourceError(f"malformed emblem path {d!r}")
+        value = float(tokens[i])
+        i += 1
+        return value
+
+    def point(x: float, y: float) -> str:
+        return f"{n(x0 + x * sx)} {n(y0 + y * sy)}"
+
+    while i < len(tokens):
+        token = tokens[i]
+        if token.isalpha():
+            if token.islower():
+                raise PackSourceError("emblem glyphs must use absolute path commands")
+            cmd = token
+            out.append(cmd)
+            i += 1
+            continue
+        if cmd in ("M", "L"):
+            out.append(point(take(), take()))
+        elif cmd == "H":
+            out.append(n(x0 + take() * sx))
+        elif cmd == "V":
+            out.append(n(y0 + take() * sy))
+        elif cmd == "C":
+            coords = [take() for _ in range(6)]
+            out.append(" ".join([point(coords[0], coords[1]), point(coords[2], coords[3]), point(coords[4], coords[5])]))
+        elif cmd == "Q":
+            coords = [take() for _ in range(4)]
+            out.append(" ".join([point(coords[0], coords[1]), point(coords[2], coords[3])]))
+        elif cmd == "Z":
+            pass
+        else:
+            raise PackSourceError(f"unsupported emblem path command {cmd!r}")
+    return " ".join(out)
+
+
+def transform_part(part_data: dict, x0: float, y0: float, sx: float, sy: float) -> dict:
+    out = dict(part_data)
+    out["d"] = transform_path(str(part_data["d"]), x0, y0, sx, sy)
+    return out
+
+
 def badge_outline(kind: str) -> str:
     if kind == "rounded":
         return rounded_rect(0.06, 0.06, 0.94, 0.94, 0.17)
@@ -193,6 +251,27 @@ def build_pack(toml_path: Path, glyphs: dict[str, list[dict]]) -> dict:
         if kind == "frame":
             size = entry.get("size", [320, 200])
             label_box = entry.get("label_box", [0.05, 0.05, 0.9, 0.14])
+            frame_parts = dashed_frame_parts(0, 0, 1, 1, 0.03, on=0.045, off=0.03)
+            emblem = entry.get("emblem")
+            if emblem is not None:
+                if emblem not in glyphs:
+                    raise PackSourceError(
+                        f"{toml_path}: shape {shape_id!r} uses unknown emblem glyph {emblem!r}"
+                    )
+                box = entry.get("emblem_box", [0.79, 0.04, 0.19, 0.36])
+                if not isinstance(box, list) or len(box) != 4:
+                    raise PackSourceError(
+                        f"{toml_path}: shape {shape_id!r} emblem_box must be [x, y, w, h]"
+                    )
+                ex, ey, ew, eh = (float(v) for v in box)
+                if ew <= 0 or eh <= 0:
+                    raise PackSourceError(
+                        f"{toml_path}: shape {shape_id!r} emblem_box needs positive size"
+                    )
+                frame_parts = frame_parts + [
+                    transform_part(part_data, ex, ey, ew, eh)
+                    for part_data in glyphs[emblem]
+                ]
             shapes.append(
                 shape(
                     shape_id,
@@ -201,7 +280,7 @@ def build_pack(toml_path: Path, glyphs: dict[str, list[dict]]) -> dict:
                     keywords=keywords,
                     size=size,
                     keep_aspect=False,
-                    parts=dashed_frame_parts(0, 0, 1, 1, 0.03, on=0.045, off=0.03),
+                    parts=frame_parts,
                     label_spec=label("inside", label_box),
                     port_spec=entry.get("ports", "box"),
                     style_spec=shape_style,

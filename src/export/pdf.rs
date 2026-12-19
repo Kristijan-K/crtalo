@@ -737,9 +737,16 @@ fn page_from_svg(svg: &str) -> Result<(Page, f32, f32), String> {
                     page.paint((r, g, b), alpha, "rg");
                     if let Some(index) = bundled {
                         let glyphs = page.glyph_string(index, piece);
+                        // The bundled Inter faces are upright; a synthetic oblique text matrix
+                        // slants italic lines when WinAnsi falls back to the bundled face.
+                        let matrix = if face.italic {
+                            "1 0 0.21256 -1"
+                        } else {
+                            "1 0 0 -1"
+                        };
                         let _ = writeln!(
                             page.content,
-                            "BT /FE{} {size} Tf 1 0 0 -1 {at:.3} {:.3} Tm {glyphs} Tj ET",
+                            "BT /FE{} {size} Tf {matrix} {at:.3} {:.3} Tm {glyphs} Tj ET",
                             index + 1,
                             y + size * 0.35
                         );

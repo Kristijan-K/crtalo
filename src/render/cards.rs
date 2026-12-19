@@ -114,6 +114,7 @@ pub(crate) fn frame_title_place(e: &Element, content: &str) -> Placed {
         font: geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0).min(FRAME_TITLE - 4.0),
         weight: 600.0,
+        italic: text::italic(e),
     };
     Placed {
         lines: text::wrap(content, look, width, 1).lines,
@@ -154,6 +155,7 @@ pub(crate) fn lane_title_place(e: &Element, content: &str) -> Placed {
         font: geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),
         weight: 600.0,
+        italic: text::italic(e),
     };
     let width = (bw - 20.0).max(1.0);
     let lines = text::wrap(content, look, width, 3).lines;
@@ -326,6 +328,7 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
                     size
                 },
                 weight: if heading { 600.0 } else { 450.0 },
+                italic: text::italic(e),
             };
             let color = theme.table_cell_text(e, heading, header);
             let spanning = r < header_rows && spans_all(row, &layout);
@@ -795,6 +798,7 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
             font: Font::Sans,
             size: 11.0,
             weight: 450.0,
+            italic: false,
         };
         let caption_width = if caption.is_empty() || e.w < 200.0 {
             0.0

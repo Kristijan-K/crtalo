@@ -1491,6 +1491,17 @@ impl AppState {
                 return;
             }
             if drag.clicks >= 2 {
+                if let Some(member) = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id && e.kind == "uml_class")
+                    .and_then(|e| crate::uml::class::member_at(e, point))
+                {
+                    self.begin_uml_member_edit(&id, &member);
+                    return;
+                }
                 // A double-click on a chart's title or an axis title edits it inline; on a
                 // legend entry, it opens the series the entry names in the Series panel.
                 match self.chart_double_click_at(&id, point) {
