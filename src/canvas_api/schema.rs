@@ -4,8 +4,8 @@ use super::registry::ToolDef;
 
 type Tool = ToolDef;
 use crate::scene::{
-    Align, Arrowhead, Brush, Dash, DiagramLang, FillStyle, Font, Hand, MAX_OBSCURE, MIN_OBSCURE,
-    Relation, Route, Stage,
+    Align, Arrowhead, Brush, ClassKind, Dash, DiagramLang, FillStyle, Font, Hand, MAX_OBSCURE,
+    MIN_OBSCURE, Relation, Route, Stage,
 };
 use serde_json::{Value, json};
 
@@ -445,13 +445,13 @@ pub(crate) fn edit_content_tool(_profile: Profile) -> Tool {
 }
 
 pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
-    let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark|port}; field is a stable ERD field id; mark is a timeline milestone or chart data point id (get_state lists them); port is a named connection point","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"},"port":{"type":"string"}}}]});
+    let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark|port}; field is a stable ERD field id or UML class member name/id; mark is a timeline milestone, chart data point or UML participant/message mark (get_state lists them); port is a named connection point","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"},"port":{"type":"string"}}}]});
     Tool {
         name: "shapes",
         title: "Draw shapes and arrows",
         read_only: false,
         destructive: false,
-        description: r##"Shapes and bound arrows. at [x,y], box [w,h]. shape: stencil 'pack/id' (path shape or icon; canvas.stencils searches) or raw parts; look picture|ink for icons. lane: orientation; parent: lane. database: cylinder; erd_table: fields [{id,name,type,key}]; {id,field} binds a field. ERD ends: 0..1, 1, 0..*, 1..* (one/many legacy). UML: relation presets dash/heads (none clears), start_label/end_label at ends, triangle_open/diamond_open hollow. smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump. Arrow ends {id, port} bind a named ports point. Example: {"shapes":[{"id":"t","kind":"erd_table","at":[0,0],"fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"t","to":[100,100]}]}"##,
+        description: r##"Shapes and bound arrows. at [x,y], box [w,h]. shape: stencil 'pack/id' (path shape or icon; canvas.stencils searches) or raw parts; look picture|ink for icons. lane: orientation; parent: lane. database: cylinder; erd_table: fields [{id,name,type,key}]; {id,field} binds a field. uml_class: structured UML class with uml {name, kind, stereotypes, attributes, operations}; member ids come back in ids as "<class>.<member>"; {id,field} binds a class member by name. ERD ends: 0..1, 1, 0..*, 1..* (one/many legacy). UML: relation presets dash/heads (none clears), start_label/end_label at ends, triangle_open/diamond_open hollow. smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump. Arrow ends {id, port} bind a named ports point. Example: {"shapes":[{"id":"t","kind":"erd_table","at":[0,0],"fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"t","to":[100,100]}]}"##,
         schema: object(
             &[],
             json!({
@@ -464,6 +464,7 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
                     "parent": text("Lane id; the shape moves with that lane"),
                     "orientation": choice(&["horizontal","vertical"]),
                     "fields": erd_fields(),
+                    "uml": {"type":"object","description":"UML class data for kind uml_class: name, kind (class, abstract, interface, enum, record), stereotypes, attributes, operations, literals (lists of member text such as '- id: OrderId'; {static}/{abstract} flags allowed) and hide_empty","properties":{"name":{"type":"string"},"kind":choice(ClassKind::NAMES),"stereotypes":{"type":"array","items":{"type":"string"}},"attributes":{"type":"array","items":{"type":"string"}},"operations":{"type":"array","items":{"type":"string"}},"literals":{"type":"array","items":{"type":"string"}},"hide_empty":{"type":"boolean"}}},
                     "color": text("Outline #rrggbb"),
                     "fill": text("#rrggbb or transparent"),
                     "fill_style": choice(FillStyle::NAMES),
@@ -650,9 +651,9 @@ pub(crate) fn chart_edit_tool(profile: Profile) -> Tool {
 pub(crate) fn place_tool(profile: Profile) -> Tool {
     let headless = profile == Profile::Headless;
     let description = if headless {
-        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). A diagram block keeps Mermaid or D2 source editable: diagram {lang, text}, or mermaid with keep:true. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block, native UML sequence or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). uml_sequence keeps Mermaid sequenceDiagram source as one native UML sequence element. A diagram block keeps Mermaid or D2 source editable: diagram {lang, text}, or mermaid with keep:true. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). A diagram block keeps Mermaid or D2 source editable: diagram {lang, text}, or mermaid with keep:true. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block, native UML sequence or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). uml_sequence keeps Mermaid sequenceDiagram source as one native UML sequence element. A diagram block keeps Mermaid or D2 source editable: diagram {lang, text}, or mermaid with keep:true. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
     // Headless calls take the drawing id as id, so the element id is element_id there; editor calls use id.
     let element_key = if headless { "element_id" } else { "id" };
@@ -674,6 +675,7 @@ pub(crate) fn place_tool(profile: Profile) -> Tool {
             "table": text("CSV or Markdown table"),
             "timeline": {"type":"string"},
             "chart": {"anyOf":[{"type":"string"},{"type":"object"}],"description":"Chart source text, or JSON: type, title, subtitle, x/y/y2 ({title,min,max,log,format,from,to,step}), categories, series ([{name,values,colour,dash,fill,trace,axis,hidden}]), stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay, look, data_from; plot: functions, points"},
+            "uml_sequence": {"type":"string","description":"Mermaid sequenceDiagram source for one native UML sequence element (source kept editable; participants and messages are marks)"},
             "compose": {"type":"string"},
             "openapi": {"type":"string"},
             "excalidraw": {"type":"string"},
@@ -880,6 +882,70 @@ pub(crate) fn diagram_edit_tool(profile: Profile) -> Tool {
     Tool {
         name: "diagram_edit",
         title: "Edit a diagram block",
+        read_only: false,
+        destructive: false,
+        description,
+        schema: object(&[target], props),
+    }
+}
+
+pub(crate) fn uml_edit_tool(profile: Profile) -> Tool {
+    let headless = profile == Profile::Headless;
+    let target = if headless { "element_id" } else { "id" };
+    let description = if headless {
+        r##"Edit a UML class in place: add attributes or operations, remove members, rename the class, change its kind, or replace its whole editor text (#n markers keep member ids). Removing a member an arrow or pin is bound to is refused with its id. Headless calls take the drawing as id and the class as element_id. Example: {"id":"<drawing id>","revision":3,"element_id":"Order","add_attribute":"- total: Money"}"##
+    } else {
+        r##"Edit a UML class in place: add attributes or operations, remove members, rename the class, change its kind, or replace its whole editor text (#n markers keep member ids). Removing a member an arrow or pin is bound to is refused with its id. Example: {"id":"Order","add_attribute":"- total: Money"}"##
+    };
+    let members = |what: &str| -> Value {
+        json!({
+            "anyOf":[
+                {"type":"string"},
+                {"type":"array","items":{"type":"string"},"maxItems":500}
+            ],
+            "description": what
+        })
+    };
+    let mut props = json!({
+        "add_attribute": members("Attribute text to add, such as '- total: Money' (or a list); {static}/{abstract} flags allowed"),
+        "add_operation": members("Operation text to add, such as '+ cancel(): void' (or a list); {abstract} allowed"),
+        "remove": members("Member id or name to remove (or a list); a bound member is refused"),
+        "rename": text("New class name"),
+        "kind": choice(ClassKind::NAMES),
+        "text": text("Whole class text in the editor format (#n markers keep member ids); instead of the other edits"),
+    });
+    props[target] = text("UML class id");
+    Tool {
+        name: "uml_edit",
+        title: "Edit a UML class in place",
+        read_only: false,
+        destructive: false,
+        description,
+        schema: object(&[target], props),
+    }
+}
+
+pub(crate) fn sequence_edit_tool(profile: Profile) -> Tool {
+    let headless = profile == Profile::Headless;
+    let target = if headless { "element_id" } else { "id" };
+    let description = if headless {
+        r##"Edit a UML sequence in place: replace its whole Mermaid sequenceDiagram source, or append one message. Keeps its id, box, style and attached arrows/pins; a source edit refuses removing a bound participant or message mark. Headless calls take the drawing as id and the sequence as element_id. Example: {"id":"<drawing id>","revision":3,"element_id":"seq1","add_message":{"from":"B","to":"A","label":"Hi","kind":"reply"}}"##
+    } else {
+        r##"Edit a UML sequence in place: replace its whole Mermaid sequenceDiagram source, or append one message. Keeps its id, box, style and attached arrows/pins; a source edit refuses removing a bound participant or message mark. Example: {"id":"seq1","add_message":{"from":"B","to":"A","label":"Hi","kind":"reply"}}"##
+    };
+    let mut props = json!({
+        "text": text("Whole new Mermaid sequenceDiagram source; instead of add_message"),
+        "add_message": object(&["from", "to"], json!({
+            "from": text("Sender participant id"),
+            "to": text("Recipient participant id"),
+            "label": text("Message label"),
+            "kind": choice(&["sync", "reply", "async", "lost"]),
+        })),
+    });
+    props[target] = text("UML sequence id");
+    Tool {
+        name: "sequence_edit",
+        title: "Edit a UML sequence in place",
         read_only: false,
         destructive: false,
         description,
@@ -1347,7 +1413,7 @@ fn script_tool_scoped() -> Tool {
         title: "Run a scoped script on this draft",
         read_only: false,
         destructive: false,
-        description: r##"Run a JavaScript program against this draft in one call, staying inside this run's scope (selection, region and locks). The program calls every drawing tool as a function on canvas with the same arguments as the tool (canvas.draw, canvas.fill, canvas.letter, canvas.shapes, canvas.diagram, canvas.revise, canvas.edit_content, canvas.place, canvas.picture, canvas.pins, canvas.callouts, canvas.scenes, canvas.stamps, canvas.layout_align, canvas.tidy, canvas.auto_layout, canvas.timeline_edit, canvas.chart_edit, canvas.components, canvas.get_state, canvas.look, canvas.inspect, canvas.set_mode; canvas.generate_image makes a picture in the editor run only), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.query(filters), canvas.ids() and canvas.erase({ids} or {in:[x,y,w,h]}). canvas.finish({summary}) ends the run and must be the last call; crtalo.skill('file') reads a reference file of the skill. layout.* geometry helpers draw nothing and spend no revision. console.log lines come back in logs; return a value to get it back. A failed program rolls back everything it did unless on_error is keep; check kept versus rolled_back and use the returned revision. Memory and a helper library stay in this job only and are never saved with the drawing. Scripts cannot read files by path, export, open or finish another drawing, or call script itself. Changes preview like any other call and reach the canvas as the run's one undo step at finish. No timers, fetch or imports; 20 s, 2000 calls. Example: canvas.shapes({shapes:[{id:'b1',kind:'rect',at:[0,0],box:[100,60],label:'Step 1'}]}); return canvas.state().summary"##,
+        description: r##"Run a JavaScript program against this draft in one call, staying inside this run's scope (selection, region and locks). The program calls every drawing tool as a function on canvas with the same arguments as the tool (canvas.draw, canvas.fill, canvas.letter, canvas.shapes, canvas.diagram, canvas.revise, canvas.edit_content, canvas.place, canvas.picture, canvas.pins, canvas.callouts, canvas.scenes, canvas.stamps, canvas.layout_align, canvas.tidy, canvas.auto_layout, canvas.timeline_edit, canvas.chart_edit, canvas.diagram_edit, canvas.uml_edit, canvas.sequence_edit, canvas.components, canvas.get_state, canvas.look, canvas.inspect, canvas.set_mode; canvas.generate_image makes a picture in the editor run only), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.query(filters), canvas.ids() and canvas.erase({ids} or {in:[x,y,w,h]}). canvas.finish({summary}) ends the run and must be the last call; crtalo.skill('file') reads a reference file of the skill. layout.* geometry helpers draw nothing and spend no revision. console.log lines come back in logs; return a value to get it back. A failed program rolls back everything it did unless on_error is keep; check kept versus rolled_back and use the returned revision. Memory and a helper library stay in this job only and are never saved with the drawing. Scripts cannot read files by path, export, open or finish another drawing, or call script itself. Changes preview like any other call and reach the canvas as the run's one undo step at finish. No timers, fetch or imports; 20 s, 2000 calls. Example: canvas.shapes({shapes:[{id:'b1',kind:'rect',at:[0,0],box:[100,60],label:'Step 1'}]}); return canvas.state().summary"##,
         schema: object(
             &[],
             json!({
@@ -1425,7 +1491,7 @@ State: you work on a frozen copy of the canvas. canvas.state() gives its revisio
 
 Priority when sources disagree: the person's request first; then the style they name (read it with crtalo.style('<slug>') before drawing); when editing existing art, match that art; otherwise the default style.
 
-References: read only what the task needs with crtalo.skill('<file>'): hand-drawing.md for sketches, diagrams.md and architecture.md for diagrams, annotate.md over pictures, charts.md, timeline.md and function-reference.md for tool arguments. If a result says next_offset, read on with crtalo.skill({file, offset}).
+References: read only what the task needs with crtalo.skill('<file>'): hand-drawing.md for sketches, diagrams.md, architecture.md and uml.md for diagrams, annotate.md over pictures, charts.md, timeline.md and function-reference.md for tool arguments. If a result says next_offset, read on with crtalo.skill({file, offset}).
 
 Work in stages (contour, detail, colour, then fixes), look between stages with canvas.look or canvas.inspect, and fix what the look shows with another program. Finish: canvas.finish({summary}) is the terminal call; do not call script after it.";
 
@@ -1720,8 +1786,10 @@ mod tests {
         let catalogue_headless = catalogue_size(Profile::Headless);
         // SP5 shape-pack script API adds canvas.stencils and the shape stencil/parts/look/ports
         // and revise ports/stencil fields: measured 81,522 bytes.
+        // U6 UML script API adds uml_edit, sequence_edit, shapes uml_class/uml and place uml_sequence:
+        // measured 85,816 bytes.
         assert!(
-            catalogue_headless <= 83_000,
+            catalogue_headless <= 87_000,
             "catalogue (every tool's schema): {catalogue_headless}"
         );
         for tool in super::super::registry::catalogue(Profile::Headless) {
@@ -1942,12 +2010,14 @@ mod tests {
                 "revise",
                 "scenes",
                 "script",
+                "sequence_edit",
                 "set_mode",
                 "shapes",
                 "stamps",
                 "stencils",
                 "tidy",
                 "timeline_edit",
+                "uml_edit",
             ]
         );
         // Capability parity: going script-first loses nothing. Every editor tool is
@@ -2204,7 +2274,12 @@ mod tests {
                     if profile == Profile::Headless
                         && matches!(
                             name,
-                            "timeline_edit" | "chart_edit" | "diagram_edit" | "components"
+                            "timeline_edit"
+                                | "chart_edit"
+                                | "diagram_edit"
+                                | "uml_edit"
+                                | "sequence_edit"
+                                | "components"
                         )
                     {
                         // The headless service takes the drawing id and revision and passes the rest on.
@@ -2312,6 +2387,28 @@ mod tests {
                             data.text = "flowchart LR\n  A[Start] --> B[End]\n".into();
                         }
                         draft.document_mut().elements.push(block);
+                    }
+                    if name == "uml_edit" {
+                        // The example edits a UML class, so the drawing it runs against has Order.
+                        let mut class = crate::scene::Element::new("uml_class", 0.0, 0.0);
+                        class.id = "Order".into();
+                        if let Some(data) = class.uml_class.as_mut() {
+                            data.name = "Order".into();
+                            data.attributes = Vec::new();
+                            data.operations = Vec::new();
+                        }
+                        crate::uml::class::sync_height(&mut class);
+                        draft.document_mut().elements.push(class);
+                    }
+                    if name == "sequence_edit" {
+                        // The example edits a sequence, so the drawing it runs against has seq1.
+                        let mut seq = crate::scene::Element::new("uml_sequence", 0.0, 0.0);
+                        seq.id = "seq1".into();
+                        if let Some(data) = seq.uml_sequence.as_mut() {
+                            data.text = "sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello\n".into();
+                        }
+                        crate::uml::sequence::sync_size(&mut seq);
+                        draft.document_mut().elements.push(seq);
                     }
                     if name == "diagram" && args.get("lanes").is_some() {
                         // The lane-order example edits swimlanes, so this drawing has two.

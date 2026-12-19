@@ -59,6 +59,7 @@ pub(crate) mod script_service;
 mod script_spec;
 pub(crate) mod script_ts;
 pub mod segments;
+mod sequence_edit;
 mod shapes;
 pub(crate) mod skill;
 mod stamp;
@@ -66,6 +67,7 @@ mod state;
 mod stencils;
 pub mod tidy;
 mod timeline_edit;
+mod uml_edit;
 mod work_mode;
 
 pub use args::Problems;

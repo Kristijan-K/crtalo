@@ -1,6 +1,6 @@
 ---
 name: crtalo
-description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, the local drawing app, through its crtalo-headless MCP tool `script`. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a chart (bar, line, area, pie, donut, scatter, function plot) or timeline, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to organise scenes for a feature tour or full-screen presentation, to export a drawing as PNG, SVG or PDF, to make a replay video (mp4) or GIF (with speed or scene camera controls), or to continue or edit an existing Crtalo drawing. Also use it whenever Crtalo, crtalo.open, canvas.draw, canvas.shapes, canvas.look or canvas.finish is mentioned.
+description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, the local drawing app, through its crtalo-headless MCP tool `script`. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane, UML (class, sequence, use case, state, activity) or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a chart (bar, line, area, pie, donut, scatter, function plot) or timeline, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to organise scenes for a feature tour or full-screen presentation, to export a drawing as PNG, SVG or PDF, to make a replay video (mp4) or GIF (with speed or scene camera controls), or to continue or edit an existing Crtalo drawing. Also use it whenever Crtalo, crtalo.open, canvas.draw, canvas.shapes, canvas.look or canvas.finish is mentioned.
 ---
 
 # Crtalo
@@ -66,6 +66,7 @@ Read only what the task needs.
 | Reusable masters, linked instances, ports, named styles and tokens | `function-reference.md`, `examples/component-library.json` |
 | Flowchart, sequence, boxes and arrows, UI wireframe | `diagrams.md` |
 | Swimlanes, database cylinder, ERD tables and cardinalities, Mermaid or SQL import | `architecture.md` |
+| UML class, sequence, use case, state and activity diagrams; UML relationships and multiplicities | `uml.md` |
 | Lanes, tracks and events over time: a life, a project history, a clock replay | `timeline.md` |
 | Bar, line, area, pie, donut, scatter or plot charts: source, JSON, edits, marks, replay | `charts.md`, then `examples/sales-chart.json` |
 | Circles, steps, pins and notes over a picture or screenshot | `annotate.md` |

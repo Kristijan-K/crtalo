@@ -38,6 +38,8 @@ Each row is one registry operation and the function or functions that call it. A
 | `timeline_edit` | tool | `canvas.timeline_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `chart_edit` | tool | `canvas.chart_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `diagram_edit` | tool | `canvas.diagram_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `uml_edit` | tool | `canvas.uml_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `sequence_edit` | tool | `canvas.sequence_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `components` | tool | `canvas.components` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `finish` | tool | `canvas.finish` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `export` | service | `crtalo.export` | service-level runs only: a drawing run refuses it | outside |
@@ -185,14 +187,14 @@ canvas.place({ markdown: '# Title', at: [40, 200], box: [300, 160], element_id: 
 
 ### `canvas.place`
 
-Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block or import on the canvas.
+Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block, native UML sequence or import on the canvas.
 
-- Arguments: `alt` (string), `at` (array), `box` (value), `chart` (value), `code` (string), `colors` (object), `compose` (string), `diagram` (object), `element_id` (string), `excalidraw` (string), `group` (string), `hand` (string), `highlight` (array), `image` (value), `keep` (boolean), `lang` (string), `markdown` (string), `mermaid` (string), `openapi` (string), `plain` (boolean), `sql` (string), `stamp` (string), `svg` (string), `table` (string), `template` (string), `timeline` (string), `title` (string)
+- Arguments: `alt` (string), `at` (array), `box` (value), `chart` (value), `code` (string), `colors` (object), `compose` (string), `diagram` (object), `element_id` (string), `excalidraw` (string), `group` (string), `hand` (string), `highlight` (array), `image` (value), `keep` (boolean), `lang` (string), `markdown` (string), `mermaid` (string), `openapi` (string), `plain` (boolean), `sql` (string), `stamp` (string), `svg` (string), `table` (string), `template` (string), `timeline` (string), `title` (string), `uml_sequence` (string)
 - Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram)
 - Effect: edit
 
 ```js
-canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); return canvas.ids()
+canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); canvas.place({ uml_sequence: 'sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello', at: [40, 420] }); return canvas.ids()
 ```
 
 ### `canvas.pins`
@@ -337,6 +339,30 @@ Edit a diagram block in place: its source text, language, layout direction, drag
 
 ```js
 const p = canvas.place({ diagram: { lang: 'mermaid', text: 'flowchart LR\n  A[Start] --> B[End]' }, at: [40, 200], box: [400, 240], element_id: 'flow' }); canvas.diagram_edit({ element_id: 'flow', text: 'flowchart LR\n  A[Start] --> B[End]\n  B --> C[Done]', direction: 'down' }); return canvas.ids()
+```
+
+### `canvas.uml_edit`
+
+Edit a UML class in place: add attributes or operations, remove members, rename the class, change its kind, or replace its whole editor text (#n markers keep member ids).
+
+- Arguments: `add_attribute` (value), `add_operation` (value), `element_id` (string, required), `kind` (string), `remove` (value), `rename` (string), `text` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+canvas.shapes({ shapes: [{ id: 'Order', kind: 'uml_class', at: [100, 100], uml: { name: 'Order', kind: 'class', attributes: ['- id: OrderId'], operations: ['+ place(): void'] } }] }); canvas.uml_edit({ element_id: 'Order', add_attribute: '- total: Money' }); return canvas.ids()
+```
+
+### `canvas.sequence_edit`
+
+Edit a UML sequence in place: replace its whole Mermaid sequenceDiagram source, or append one message.
+
+- Arguments: `add_message` (object), `element_id` (string, required), `text` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+canvas.place({ uml_sequence: 'sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello', at: [600, 200], element_id: 'seq' }); canvas.sequence_edit({ element_id: 'seq', add_message: { from: 'B', to: 'A', label: 'Hi', kind: 'reply' } }); return canvas.ids()
 ```
 
 ### `canvas.components`

@@ -4,14 +4,14 @@ This is the detailed reference for the functions called inside the single `scrip
 
 Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. See `scripting.md` for how a program is written, and `functions.md` for every function's signature and a runnable example.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.stencils`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.voices`, `crtalo.narration_plan`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `crtalo.packs`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.stencils`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.uml_edit`, `canvas.sequence_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.voices`, `crtalo.narration_plan`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `crtalo.packs`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
 
 
 ## Rules for every call
 
 - `id` is the drawing's id, from `crtalo.open` (or the job id from `crtalo.create_drawing`). It is required on every function except `crtalo.open` (for a new drawing), `crtalo.create_drawing`, `crtalo.list`, `crtalo.stamps`, `crtalo.packs`, `crtalo.import_copy` and `crtalo.job`, which takes `job_id`. `crtalo.wait` and `crtalo.open_in_editor` take the drawing or job id as `id`.
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
-- `revision` is required on every edit: `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.place`, `canvas.picture`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.components`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`. It is optional on `canvas.finish`. It is not used by read-only functions such as `canvas.stencils`. Use the `revision` from the newest answer: `crtalo.open`, or the last edit, or `canvas.look`.
+- `revision` is required on every edit: `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.place`, `canvas.picture`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.uml_edit`, `canvas.sequence_edit`, `canvas.components`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`. It is optional on `canvas.finish`. It is not used by read-only functions such as `canvas.stencils`. Use the `revision` from the newest answer: `crtalo.open`, or the last edit, or `canvas.look`.
 - A refused `canvas.<name>` call throws a catchable error: `e.message` starts with the function's name and names each wrong argument, and nothing it would have changed is saved. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
 - Any editing function and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `crtalo.preview.apply`; see its section. This includes mutating `components` ops directly (not only via `script`): preview a master/token/style change headlessly, read the before/after, then apply the token. `preview: true` is refused on functions that save nothing (`canvas.look`, `canvas.get_state`, `canvas.inspect`, `canvas.finish`) and on drawings open in a window, so a live/editor agent previews nothing — it makes the change in its draft and finishes as one undo step.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
@@ -41,6 +41,8 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `auto_layout` `ids` | 1 to 500 elements or group names, one `region`, the `selection`, or the whole drawing |
 | `timeline_edit` `ops` | 1 to 200 steps |
 | `chart_edit` `ops` | 1 to 100 steps |
+| UML class | 500 members, 500 characters per name, stereotype or member |
+| UML sequence | 100,000 characters, 100 participants, 2,000 messages |
 | `components` `parameters` | 1 to 64 parameter definitions on `create` |
 | `components` `library` | at most 16 MiB of JSON on `import_library` |
 | `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10; `show_for` 0.5 to 120 s; `notes` and `narration` up to 4000 characters |
@@ -64,6 +66,8 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `no element or group named "x"` | An id, group or `region` does not exist | Read the names with `get_state` |
 | `Field x is used by relationship y` | A field is in use by an arrow | Delete the arrow first, then edit the field |
 | `milestone @x is the end of arrow y` | A `timeline_edit` would remove or rename a milestone an arrow uses | Keep the milestone, or detach the arrow first |
+| `member m_… of Order is used by arrow y` | A `uml_edit` or class text edit would remove a member an arrow or pin binds to | Keep the member, or detach the arrow or pin first |
+| `message "m:2" is the end of arrow y` | A `sequence_edit` would remove a participant or message mark an arrow or pin binds to | Keep that participant/message, or detach it first |
 | `step N (op): …` | A `timeline_edit` step is wrong, so none were applied | Fix that step and send the corrected call |
 | `This is an ERD table; edit its rows in its own editor` | `edit_content` was sent a table with stable field ids | Use `diagram`, which keeps the field ids and relationships |
 | `The drawing is busy`, `The drawing is still being prepared` | A `crtalo.create_drawing` job or an export is running | Call `crtalo.wait` with the job id, then retry |
@@ -271,7 +275,7 @@ Answer: as for `draw`.
 
 Drawing run: `canvas.shapes(args)`, without `id` and `revision`.
 
-Adds boxes, lanes, databases, ERD tables, UI pieces and vector stencil shapes, and the arrows between them.
+Adds boxes, lanes, databases, ERD tables, UML classes, UI pieces and vector stencil shapes, and the arrows between them.
 
 | Argument | Meaning |
 |---|---|
@@ -280,11 +284,13 @@ Adds boxes, lanes, databases, ERD tables, UI pieces and vector stencil shapes, a
 | `arrows` | The arrows, in order, after the shapes they use. Each one is listed below. |
 | `on` | An existing element or group that the whole call belongs to. |
 
-Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`, `shape`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `align`, `hand`, `group`, `x`/`y`/`w`/`h` (in place of `at`/`box`), `rotation`, `corner_radius`, `points` (for lines) and `ports` (named connection points: `{name, at}` fractions, `"box"` or `"none"`; allowed on shape, image, rect, ellipse, diamond, database, sticky, frame and UML kinds).
+Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`, `shape`, `uml_class`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `uml` (UML class data: `name`, `kind` (`class`, `abstract`, `interface`, `enum`, `record`), `stereotypes`, `attributes`, `operations`, `literals` (lists of member text such as `'- id: OrderId'`; `{static}`/`{abstract}` flags allowed) and `hide_empty`), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `align`, `hand`, `group`, `x`/`y`/`w`/`h` (in place of `at`/`box`), `rotation`, `corner_radius`, `points` (for lines) and `ports` (named connection points: `{name, at}` fractions, `"box"` or `"none"`; allowed on shape, image, rect, ellipse, diamond, database, sticky, frame and UML kinds).
+
+A `uml_class` shape needs `uml`; its width comes from `box` (default 220) and its height always follows the members. Member ids are generated (`m_` plus 8 hex characters) and returned in the answer's `ids` map keyed `<class id>.<member name>` (for example `{"Order.place": "m_…"}`), with duplicate names keyed by member id. Arrow ends can bind a class member by `{"id": class_id, "field": "place"}` (member name or id) or by `{"id": class_id, "mark": "m_…"}`; deleting a bound member is refused. See `uml.md`.
 
 A `shape` item is either a pack stencil, `stencil: 'pack/id'` (search with `canvas.stencils`), or a hand-made shape with `parts`: up to 64 items `{d, paint, dash, width, fill_rule}` where `d` is a unit-box `M L H V C Q Z` path, `paint` is `outline` (first at most once), `stroke`, `ink` or `fill`, `dash` is `dashed`/`dotted`, `width` multiplies the stroke width and `fill_rule` is `nonzero`/`evenodd`. A stencil takes its `size`, default style (`paper`/`ink`/pack `$token` colours resolved against the drawing's tokens, else the pack's) and `ports` from the pack unless given; `keep_aspect`, `label_at` (`inside`, `below`, `above`, `right`, `none`) and `label_box` work on either form. An icon stencil takes `look: 'picture'` (an image element plus a grouped text label) or `'ink'` (a hand-drawn shape with a marker wash); omitted uses the Settings default. Unknown stencils are refused with the five closest `pack/id` matches. `align` is `left`, `center` or `right`, as in `revise` style. A `text` label is centred by default. A `text` box grows downwards to fit its words, so its label is never lost. A label taller than its box gets a `text_clipped` warning, whose `boxes` list gives each `id` and the `height` it needs. A frame's `label` is drawn as a small tag above the frame and shows only when a label is given: a frame made without one has no tag.
 
-Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "port"}` for a named connection point; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone or a chart data point, see `timeline.md` and `charts.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `relation` (`association`, `directed`, `generalization`, `realization`, `dependency`, `aggregation`, `composition`, `include`, `extend`, `transition`, or `none`), `start_label` and `end_label` (text beside the `from` and `to` ends, at most 200 characters), `color`, `dash` (`solid`, `dashed` or `dotted`), `via` (points the arrow passes through), and `flow` (`true`, `false`, or `{look, speed, spacing, direction, color, size, scenes, delay}`; look is `dots`, `dashes`, `comet` or `pulse`; direction is `forward`, `reverse` or `both`). Arrowheads: `arrow`, `none`, `triangle`, `triangle_open`, `dot`, `bar`, `diamond`, `diamond_open`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`. A `relation` writes its preset dash and heads unless the same call gives `head`, `tail` or `dash`; hand edits later keep the relation meaning.
+Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "port"}` for a named connection point; `{"id", "field"}` for an ERD field or UML class member; or `{"id", "mark"}` for a timeline milestone, chart data point or UML participant/message mark, see `timeline.md`, `charts.md` and `uml.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `relation` (`association`, `directed`, `generalization`, `realization`, `dependency`, `aggregation`, `composition`, `include`, `extend`, `transition`, or `none`), `start_label` and `end_label` (text beside the `from` and `to` ends, at most 200 characters), `color`, `dash` (`solid`, `dashed` or `dotted`), `via` (points the arrow passes through), and `flow` (`true`, `false`, or `{look, speed, spacing, direction, color, size, scenes, delay}`; look is `dots`, `dashes`, `comet` or `pulse`; direction is `forward`, `reverse` or `both`). Arrowheads: `arrow`, `none`, `triangle`, `triangle_open`, `dot`, `bar`, `diamond`, `diamond_open`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`. A `relation` writes its preset dash and heads unless the same call gives `head`, `tail` or `dash`; hand edits later keep the relation meaning.
 
 Connector flow (`flow`): for a new arrow, `true` uses the defaults, `false` or omitting it leaves the connector still, and an object takes any of `look` (`dots` default, `dashes`, `comet`, `pulse`), `speed` (5–1000 world units per second, default 90), `spacing` (8–2000, default 36; `pulse` ignores it), `direction` (`forward` default, `reverse`, `both`), `color` (`#rrggbb` or a `$token`; default the connector's stroke colour), `size` (1–6, a multiple of the stroke width, default 2.2), `scenes` (up to 64 scene ids, each at most 128 characters) and `delay` (0–60 seconds, default 0). Unknown fields are refused with the list. In `revise` `style`, false removes flow and omitting `flow` leaves it unchanged. Flow animates in the editor, presentations and replays/videos; still exports and `canvas.look` never draw particles. In the editor every flow runs from the window clock and ignores `scenes` and `delay`. In presentations and scene replays/videos a flow with `scenes` runs only while one of those scenes is current, starting `delay` seconds after the scene's cue; without `scenes` it runs for the whole show after `delay`. A document replay starts a connector's flow after its pen reveal finishes, plus `delay`. Deleting a scene removes its id from flows, and a dangling scene id is dropped with a warning on save. In the app, **Flows in this scene…** on a selected Scenes panel row edits `flow.scenes` (empty means every scene; at least one scene must remain), and **Animate connector flow** freezes the editor and live presentations without changing live replays or video exports. `canvas.query` filters with `has_flow`, and `get_state` reports `flow` on connectors that have it.
 
@@ -416,7 +422,7 @@ Drops numbered pins on anything: a picture, code card, table, shape, lane or the
 | `pins` | One to 50 pins, each `{"at":[x,y], "on":"id", "note":"text", "color":"#rrggbb"}`, or `{"on":"chart", "mark":"id", ...}` in place of `at`. One of `at` and `mark` is required. |
 | `at` | The pin's centre. Without `on`, the pin belongs to the topmost element under `at` that can hold a pin, or to the canvas. |
 | `on` | An element id to pin to instead. Lines, arrows, strokes, text and other pins cannot hold a pin. |
-| `mark` | A milestone of the timeline `on`, or a data point of the chart `on`. The pin keeps that mark as its own anchor and follows later data changes, the same as a bound arrow. Moving the pin with `revise` frees it from the mark; removing a mark a pin sits on is refused. Needs `on`, and cannot be combined with `at`. An unknown or hidden mark is an error. See `charts.md`. |
+| `mark` | A milestone of the timeline `on`, a data point of the chart `on`, or a participant/message mark of a UML class or sequence `on` (class member ids; sequence `p:<id>` and `m:<n>`). The pin keeps that mark as its own anchor and follows later data changes, the same as a bound arrow. Moving the pin with `revise` frees it from the mark; removing a mark a pin sits on is refused. Needs `on`, and cannot be combined with `at`. An unknown or hidden mark is an error. See `charts.md` and `uml.md`. |
 | `note` | Text beside the pin, up to 500 characters. It is a text element in the pin's colour, on the same host and in the same group. |
 | `color` | The pin's colour, `#rrggbb`. Default `#e03131`. |
 | `renumber` | Picture ids, or `"canvas"` for the drawing series, to renumber after placing. Another element id also means the drawing series. |
@@ -436,7 +442,7 @@ Callouts on anything: an arrow from a spot on a picture, code line, table row, s
 | `on` | The element the arrow starts on. Without `on`, `point` finds the element under it. |
 | `at` | `[fx,fy]`, a fraction of `on`'s box. On a picture the spot stays on its pixel through crops. |
 | `line` / `row` | A code line, counted from 1, or a table row, counted from 0. Only on a code card or table. |
-| `mark` | A milestone id of the timeline `on`, or a data point id of the chart `on` (`get_state` lists them). The arrow starts on the milestone or point and the note goes beside it. Not with `at`, `line`, `row` or `point`. An unknown id is an error. See `charts.md`. |
+| `mark` | A milestone id of the timeline `on`, a data point id of the chart `on`, or a UML participant/message mark of the sequence `on` (`get_state` lists them). The arrow starts on the milestone, point or mark and the note goes beside it. Not with `at`, `line`, `row` or `point`. An unknown id is an error. See `charts.md` and `uml.md`. |
 | `point` | A world point. With `on` it is the start; alone it starts on what is under it, or on the canvas. |
 | `note` | Text for a new note box, up to 300 characters. Exactly one of `note` and `to`. |
 | `to` | An element id the arrow ends on. No note is made. It cannot be the start's own element. |
@@ -529,6 +535,44 @@ Give at least one of `text`, `lang`, `direction`, `relayout`, `place` or `conver
 
 Answer: as for `draw`, plus `diagram` with the block's `lang`, node and edge counts, warnings and updated details; with `convert: 'shapes'`, `converted: 'shapes'` and the new element ids in `ids`.
 
+### `canvas.uml_edit`
+
+Drawing run: `canvas.uml_edit(args)`, without `id` and `revision`.
+
+Edits a `uml_class` element in place: adds or removes members, renames the class, changes its kind, or replaces the whole class in the editor text format. Its id, box width, style and the arrows or pins bound to its member marks stay as they are; its height follows the members. A member an arrow or pin uses cannot be removed: the call is refused with the arrow or pin id.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. `id` is the drawing; in-editor calls take the class's id as `id`. |
+| `element_id` | Required for headless calls: the id of the UML class to edit. |
+| `add_attribute` | Attribute text to add, such as `- total: Money`, or a list of them; `{static}` and `{abstract}` flags are allowed at the end. |
+| `add_operation` | Operation text to add, such as `+ cancel(): void`, or a list of them; `{static}` and `{abstract}` flags are allowed. |
+| `remove` | A member id or name, or a list of them, to remove from attributes, operations or literals. |
+| `rename` | New class name. |
+| `kind` | `class`, `abstract`, `interface`, `enum` or `record`. |
+| `text` (alias `source`) | Whole class text in the editor format (`#n` markers keep member ids; new lines create new members). Give `text` alone, not with other edits. |
+
+Give at least one edit: `add_attribute`, `add_operation`, `remove`, `rename`, `kind` or `text`. A class may have at most 500 members, and names, stereotypes and member text at most 500 characters. Editor text example: `"«entity» Order\nkind abstract\n--\n#1 - id: OrderId\n#2 - lines: List<Line> {static}\n+ total: Money\n--\n#3 + place(): void {abstract}\n"`; `#1`, `#2`, `#3` are the existing members in flat order (attributes, operations, literals), and unmarked lines become new members with fresh ids. Example: `canvas.uml_edit({element_id: 'Order', add_attribute: '- total: Money'})`
+
+Answer: as for `draw`, plus `ids` (`<class id>.<member name>` to member id, for binding arrows) and `uml` (name, kind, stereotypes, member texts and count, `hide_empty`).
+
+### `canvas.sequence_edit`
+
+Drawing run: `canvas.sequence_edit(args)`, without `id` and `revision`.
+
+Edits a `uml_sequence` element in place: replaces its whole Mermaid `sequenceDiagram` source, or appends one message. Its id, box, style and the arrows/pins bound to participant or message marks stay as they are; the box follows the layout's natural size after an edit and scales uniformly when resized. A source edit that removes a participant or message mark an arrow or pin binds to is refused with its id.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. `id` is the drawing; in-editor calls take the sequence's id as `id`. |
+| `element_id` | Required for headless calls: the id of the UML sequence to edit. |
+| `text` (alias `source`) | Whole new Mermaid `sequenceDiagram` source, at most 100,000 characters; instead of `add_message`. A parse error names the reason and changes nothing. |
+| `add_message` | One message to append: `{from, to, label?, kind?}`. `from` and `to` are participant ids (declared automatically if new); `label` is the message text; `kind` is `sync` (default `->>`), `reply` (`-->>`), `async` (`-)`) or `lost` (`-x`). |
+
+Give either `text` or `add_message`, not both. Example: `canvas.sequence_edit({element_id: 'seq1', add_message: {from: 'B', to: 'A', label: 'Hi', kind: 'reply'}})`
+
+Answer: as for `draw`, plus `sequence` with `source` (the new text), `participants` (ids in declaration order), `messages` (count), `marks` (participant marks `p:<id>` and message marks `m:<n>`, 1-based) and `warnings`.
+
 ### `canvas.diagram_source`
 
 Drawing run: `canvas.diagram_source(args)`, without `id` and `revision`.
@@ -547,7 +591,7 @@ Answer: `text` (the printed source) and `warnings` (parse or extraction warnings
 
 Drawing run: `canvas.place(args)`, without `id` and `revision`.
 
-Puts a picture, code, a Markdown card, a saved stamp, a saved template or an import on the canvas. Each call takes one source.
+Puts a picture, code, a Markdown card, a saved stamp, a saved template, a native UML sequence or an import on the canvas. Each call takes one source.
 
 | Argument | Meaning |
 |---|---|
@@ -570,15 +614,16 @@ Puts a picture, code, a Markdown card, a saved stamp, a saved template or an imp
 | `table` | CSV or Markdown: an editable table. |
 | `timeline` | Timeline source: a first line `timeline`, then lane, track and event lines. A bad line is refused with its number. See `timeline.md`. |
 | `chart` | Chart source text, or a JSON object (or that object encoded as a string, as some clients send it) with `type`, `title`, `subtitle`, `x`, `y`, `y2`, `categories`, `series`, `stack`, `horizontal`, `legend`, `labels`, `palette`, `grid`, `smooth`, `markers`, `donut`, `replay`, `look`, `data_from`, or `functions` and `points` (plot). A bad source is refused with its line. Bar, line, area, pie, donut, scatter and plot; see `charts.md`. |
+| `uml_sequence` | Mermaid `sequenceDiagram` source for one native, editable `uml_sequence` element: participants/actors, boxes, create/destroy, sync/reply/async/lost messages, activations, notes, autonumber, self-messages and combined fragments (`alt`/`else`, `opt`, `loop`, `par`/`and`, `critical`, `break`, `rect`). Unsupported lines become warnings; bad sources are refused. See `uml.md`. |
 | `compose` | Docker Compose YAML (alias `docker_compose`): services and their dependencies, as editable shapes and arrows. |
 | `openapi` | OpenAPI or Swagger, JSON or YAML: the HTTP operations, grouped by their first tag. |
 | `excalidraw` | Excalidraw scene JSON: its shapes, text and arrows, translated into Crtalo elements. External images are not loaded. |
 | `at` | The top-left corner, for every source. Without `at`, the content is centred on the page. |
-| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A code card or a chart given one number is that width, with its natural height (one row per line of code) or its default shape (640 by 420). A diagram block given one number is that width with its natural diagram aspect; with no box it keeps 640 wide and takes its natural height. A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
+| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A code card or a chart given one number is that width, with its natural height (one row per line of code) or its default shape (640 by 420). A diagram block given one number is that width with its natural diagram aspect; with no box it keeps 640 wide and takes its natural height. A `uml_sequence` given one number is that width and keeps the natural diagram aspect; with no box it takes its natural size; two numbers give the box exactly. A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
 | `alt` | Alt text for a picture. |
 | `group` | A group name for the placed element or elements, so they move together. |
 | `hand` | The hand the element is drawn with (see `hand-drawing.md`). |
-| `element_id` | An id for the placed element. A picture, code card, Markdown card, timeline or an import of one element keeps it; otherwise the ids are generated and listed in `ids`. |
+| `element_id` | An id for the placed element. A picture, code card, Markdown card, timeline, chart, diagram block, `uml_sequence` or an import of one element keeps it; otherwise the ids are generated and listed in `ids`. |
 
 Answer: as for `draw`, plus `placed` (the kind of source), `ids` (the id of each placed element, up to 200; `ids_omitted` counts any more) and `bounds` (`[x, y, w, h]` of the new content). An import may add an `import` warning; an `element_id` warning says the id was not kept because several elements were placed.
 

@@ -102,6 +102,8 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `timeline_edit` | headless, editor, live | id + revision | canvas tool |
 | `chart_edit` | headless, editor, live | id + revision | canvas tool |
 | `diagram_edit` | headless, editor, live | id + revision | canvas tool |
+| `uml_edit` | headless, editor, live | id + revision | canvas tool |
+| `sequence_edit` | headless, editor, live | id + revision | canvas tool |
 | `components` | headless, editor, live | id + revision | canvas tool |
 | `finish` | headless, editor, live | id, revision optional | canvas tool |
 | `export` | headless | own | - |

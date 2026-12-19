@@ -151,8 +151,8 @@ const EDITOR_ONLY: &[Profile] = &[Profile::Editor];
 use super::schema;
 use super::{
     auto_layout, callouts, chart_edit, components, content, diagram, diagram_edit, draw, generate,
-    inspect, look, picture, pins, place, revise, scenes, shapes, stamp, state, stencils, tidy,
-    timeline_edit, work_mode,
+    inspect, look, picture, pins, place, revise, scenes, sequence_edit, shapes, stamp, state,
+    stencils, tidy, timeline_edit, uml_edit, work_mode,
 };
 
 fn layout_align(draft: &mut Draft, args: &Value, host: &mut dyn Host) -> Outcome {
@@ -480,6 +480,28 @@ pub const ENTRIES: &[Entry] = &[
         profiles: HEADLESS_EDITOR_LIVE,
         modes: MODE_DRAW | MODE_DIAGRAM | MODE_TIDY,
         draft: Some(diagram_edit::diagram_edit),
+        headless: HeadlessRoute::Draft,
+        revision: Revision::Edit,
+        script: ScriptBinding::Tool,
+        legacy: false,
+    },
+    Entry {
+        name: "uml_edit",
+        schema: schema::uml_edit_tool,
+        profiles: HEADLESS_EDITOR_LIVE,
+        modes: MODE_DRAW | MODE_DIAGRAM | MODE_TIDY,
+        draft: Some(uml_edit::uml_edit),
+        headless: HeadlessRoute::Draft,
+        revision: Revision::Edit,
+        script: ScriptBinding::Tool,
+        legacy: false,
+    },
+    Entry {
+        name: "sequence_edit",
+        schema: schema::sequence_edit_tool,
+        profiles: HEADLESS_EDITOR_LIVE,
+        modes: MODE_DRAW | MODE_DIAGRAM | MODE_TIDY,
+        draft: Some(sequence_edit::sequence_edit),
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,

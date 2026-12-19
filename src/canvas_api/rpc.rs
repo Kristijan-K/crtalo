@@ -304,6 +304,10 @@ mod place_parity_tests {
                     json!({"chart": crate::chart::EXAMPLE, "at": [100, 100]}),
                 ),
                 (
+                    "uml_sequence",
+                    json!({"uml_sequence": "sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello", "at": [100, 100]}),
+                ),
+                (
                     "at",
                     json!({"timeline": crate::timeline::EXAMPLE, "position": [1, 1]}),
                 ),

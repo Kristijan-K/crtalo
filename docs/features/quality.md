@@ -37,6 +37,8 @@ and a suggested fix. It never changes the drawing.
 | uml_unnamed_class | warning | A UML class has no name |
 | uml_relation_heads_mismatch | warning | A connector's relationship preset no longer matches its start/end heads |
 
+UML findings point at the class or connector ids and carry ready fixes where one exists (for example widening a clipped class box). Use `canvas.uml_edit` to repair a class's members, name or kind without losing member mark bindings, and `canvas.sequence_edit` to repair sequence source or add messages without losing participant/message marks; both refuse removing a mark an arrow or pin still uses. The `label_clipped` warning from `canvas.shapes` also covers a UML class narrower than its name, stereotypes or members. See `skills/crtalo/uml.md`.
+
 Intentional arrangements are skipped: frames and lanes as containers, parent/child
 nesting, a shape wholly inside a later-drawn panel it sits on, pictures under annotation
 marks, connectors meeting at their bound ends or inside their own boxes, shared junctions,
