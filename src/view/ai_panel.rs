@@ -98,7 +98,7 @@ pub(super) fn panel_view(
     let actions = row().gap(small_gap).flex_wrap().child(
         button(p, "Run  ↵", true)
             .key("prompt-run")
-            .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
+            .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.submit_prompt(tx)),
     );
 
     let follow_up = if s.can_follow_up() {
@@ -139,7 +139,7 @@ pub(super) fn panel_view(
                     row().gap(small_gap).child(
                         button(p, "Send  ↵", true)
                             .key("follow-up-send")
-                            .on_press_tx(|s: &mut AppState, tx| s.send_follow_up(tx)),
+                            .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.send_follow_up(tx)),
                     ),
                 ),
         )

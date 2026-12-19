@@ -35,7 +35,7 @@ What these are for:
 
 - The C compiler and `pkg-config` let Rust's build scripts find the system libraries.
 - The fontconfig and Wayland development files are needed to build. Most other graphics and desktop libraries are loaded when the program runs, so they need no development package.
-- A **Vulkan or OpenGL driver** (Mesa, or your GPU vendor's driver) is needed to run the app. Without one, the window will not open.
+- A **Vulkan driver** is recommended for GPU acceleration. Rune can fall back to CPU rendering.
 - The app runs on **X11 or Wayland**. Both are supported. Tablets work best through XWayland (see [Current limitations](limitations.md)).
 
 ### macOS

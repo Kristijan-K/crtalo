@@ -38,7 +38,7 @@ A drawing stays editable after it is saved: a pasted Mermaid diagram becomes rea
 
 ## Requirements
 
-Crtalo needs a Vulkan- or OpenGL-capable graphics driver and, on Linux, an X11 or Wayland desktop. fontconfig and xkbcommon are normally present on a desktop install. ffmpeg is optional, for MP4 and GIF. [docs/install.md](docs/install.md#runtime-requirements) has the full list.
+On Linux, Crtalo needs an X11 or Wayland desktop. Rune uses Vulkan when available and can fall back to CPU rendering. fontconfig and xkbcommon are normally present on a desktop install. ffmpeg is optional, for MP4 and GIF. [docs/install.md](docs/install.md#runtime-requirements) has the full list.
 
 Building from source also needs Rust 1.99.1, git and a C compiler; [docs/building.md](docs/building.md) lists the packages for each system.
 

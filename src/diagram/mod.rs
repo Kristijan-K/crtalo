@@ -18,6 +18,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 pub mod d2;
 #[cfg(test)]
 mod d2_tests;
+// Source export needs editor state and the native canvas API.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod print;
 
 /// Characters of source one diagram block may hold.

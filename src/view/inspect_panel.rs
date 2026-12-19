@@ -236,7 +236,7 @@ fn finding_row(s: &AppState, finding: &Finding, index: usize, p: &Palette) -> El
                     "Start an AI repair confined to this problem's elements and their \
                      attached dependents; it never widens to the whole drawing",
                 )
-                .on_press_tx(move |s: &mut AppState, tx: &mut rune::Tx| {
+                .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                     s.request_inspect_fix(index, tx);
                 }),
         );

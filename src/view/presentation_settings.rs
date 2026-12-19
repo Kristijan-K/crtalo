@@ -207,7 +207,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                 .label("Present from the previewed slide")
                 .help("Present from the previewed slide")
                 .opacity(if preview.is_none() { 0.4 } else { 1.0 })
-                .on_press_tx(move |s: &mut AppState, tx| {
+                .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                     if let Some(i) = preview_index(s) {
                         s.start_presenting_at(i, tx);
                     }
@@ -226,7 +226,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                 .key("presentation-present")
                 .label("Present from the first slide")
                 .help("Present from the first slide (F5)")
-                .on_press_tx(|s: &mut AppState, tx| s.start_presenting(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.start_presenting(tx)),
         );
     preview_card = preview_card.child(preview_buttons);
     if let Some(frame) = motion_frame.as_ref() {
@@ -777,7 +777,9 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                     button(p, "Present", false)
                         .key(format!("presentation-slide-present-{n}"))
                         .label("Present from here")
-                        .on_press_tx(move |s: &mut AppState, tx| s.start_presenting_at(n - 1, tx)),
+                        .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
+                            s.start_presenting_at(n - 1, tx)
+                        }),
                 ),
         );
         let _ = present_id;

@@ -868,7 +868,7 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
                 button(p, "Copy MCP config", true)
                     .key("setup-copy")
                     .help("Copy the setup steps and the token-file reference")
-                    .on_press_tx(wizard.actions.copy_instructions),
+                    .on_press(wizard.actions.copy_instructions),
             ),
     );
     if wizard.mcp_start_busy {

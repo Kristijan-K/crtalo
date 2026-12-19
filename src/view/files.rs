@@ -208,7 +208,7 @@ fn nav_row(d: &FilesDialog, p: &Palette) -> El {
             button(p, "Type path", false)
                 .key("files-type-path")
                 .help(shortcut_label("Type a folder or a drawing's path (Ctrl+L)"))
-                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.files_edit_path(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.files_edit_path(tx)),
         );
     }
     if d.mode == FilesMode::Open && d.path_edit.is_none() {
@@ -388,7 +388,7 @@ fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                     .label("Open external shared drawing")
                     .help("Join a live drawing shared from another computer")
                     .focusable(true)
-                    .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.files_select_external(tx))
+                    .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.files_select_external(tx))
                     .child(
                         text("External")
                             .font(type_::BODY)
@@ -441,7 +441,7 @@ fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                 .key("files-other-folder")
                 .w_full()
                 .help("Pick any folder with the desktop's chooser")
-                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.files_other_folder(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.files_other_folder(tx)),
         )
 }
 
@@ -489,7 +489,7 @@ fn main(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
         heading = heading.child(
             button(p, "New folder", false)
                 .key("files-new-folder")
-                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.files_begin_new_folder(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.files_begin_new_folder(tx)),
         );
     }
     body = body.child(heading);
@@ -637,7 +637,7 @@ fn external_pane(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                         .child(
                             button(p, "Paste", false)
                                 .key("files-external-paste")
-                                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| {
+                                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                                     s.files_paste_external_link(tx)
                                 }),
                         ),

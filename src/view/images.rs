@@ -44,6 +44,7 @@ fn row_height(p: &Palette) -> f32 {
 }
 
 fn control(key: impl Into<String>, label: impl Into<String>, p: &Palette) -> El {
+    let key: String = key.into();
     let label: String = label.into();
     row()
         .key(key)
@@ -184,7 +185,7 @@ pub(super) fn brand(s: &AppState, w: f32, p: &Palette) -> El {
                 )
                 .size(17., 17.),
             )
-            .on_press_tx(|s: &mut AppState, tx| s.open_file(tx)),
+            .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.open_file(tx)),
     );
     let mut title = s.image_title(s.active_image());
     if s.is_collab_active() {
@@ -366,7 +367,7 @@ pub(super) fn sidebar(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .child(text("Open image…").font(p.font_title()).color(p.ink))
                 .child(el().grow(1.))
                 .child(small(p, shortcut_label("Ctrl+O")))
-                .on_press_tx(|s: &mut AppState, tx| s.open_file(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.open_file(tx)),
         )
 }
 
