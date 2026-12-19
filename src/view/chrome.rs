@@ -79,7 +79,7 @@ pub(super) fn chrome(
                                 } else {
                                     "Share drawing live over P2P and copy join link"
                                 })
-                                .on_press_tx(|s: &mut AppState, tx| {
+                                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                                     if s.popover == Some(Popover::Share) {
                                         s.popover = None;
                                     } else {
@@ -153,7 +153,7 @@ pub(super) fn chrome(
                                 .key("zoom-out")
                                 .label("Drawing zoom out")
                                 .help(shortcut_label("Drawing zoom out (Ctrl+-)"))
-                                .on_press_tx(|s: &mut AppState, tx| {
+                                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                                     s.run(Command::ZoomBy(1.0 / 1.2), tx)
                                 }),
                         )
@@ -167,7 +167,7 @@ pub(super) fn chrome(
                                 .help(shortcut_label(
                                     "Drawing zoom — click to reset to 100% (Ctrl+0)",
                                 ))
-                                .on_press_tx(|s: &mut AppState, tx| {
+                                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                                     s.run(Command::ZoomTo(1.0), tx)
                                 }),
                         )
@@ -176,7 +176,7 @@ pub(super) fn chrome(
                                 .key("zoom-in")
                                 .label("Drawing zoom in")
                                 .help(shortcut_label("Drawing zoom in (Ctrl+=)"))
-                                .on_press_tx(|s: &mut AppState, tx| {
+                                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                                     s.run(Command::ZoomBy(1.2), tx)
                                 }),
                         )
@@ -187,7 +187,7 @@ pub(super) fn chrome(
                                 .help(shortcut_label(
                                     "Fit content (Shift+1) or selection (Shift+2)",
                                 ))
-                                .on_press_tx(|s: &mut AppState, tx| {
+                                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                                     s.run(
                                         Command::Fit {
                                             selection: !s.selected.is_empty(),
@@ -202,14 +202,14 @@ pub(super) fn chrome(
                                 .key("undo")
                                 .label("Undo")
                                 .help(shortcut_label("Undo (Ctrl+Z)"))
-                                .on_press_tx(|s: &mut AppState, tx| s.run(Command::Undo, tx)),
+                                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.run(Command::Undo, tx)),
                         )
                         .child(
                             chrome_button(p, "↷", false)
                                 .key("redo")
                                 .label("Redo")
                                 .help(shortcut_label("Redo (Ctrl+Shift+Z)"))
-                                .on_press_tx(|s: &mut AppState, tx| s.run(Command::Redo, tx)),
+                                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.run(Command::Redo, tx)),
                         )
                         .child(nav_divider(p))
                         .child(
@@ -222,7 +222,7 @@ pub(super) fn chrome(
                             chrome_button(p, "Map", minimap_shown)
                                 .key("minimap-toggle")
                                 .help(shortcut_label("Minimap (Alt+M)"))
-                                .on_press_tx(|s: &mut AppState, tx| {
+                                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                                     s.run(Command::ToggleMinimap, tx)
                                 }),
                         ),
@@ -240,7 +240,7 @@ pub(super) fn chrome(
                     chrome_button(p, "Update installed · Restart", true)
                         .key("restart-to-update")
                         .help("An update is installed. Restart Crtalo to use it; an unsaved drawing is saved first.")
-                        .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.restart_for_update(tx)),
+                        .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.restart_for_update(tx)),
                 ),
         );
     } else if let Some(version) = s.updates.offer.clone() {
@@ -353,7 +353,7 @@ pub(super) fn status(mut root: El, s: &AppState, w: f32, minimap_shown: bool, p:
             line = line.child(
                 chrome_button(p, "Save copy…", false)
                     .key("collab-save-copy")
-                    .on_press_tx(|s: &mut AppState, tx| s.save_collab_copy(tx)),
+                    .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.save_collab_copy(tx)),
             );
         }
         if !s.changes.is_empty() {
