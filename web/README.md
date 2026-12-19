@@ -85,7 +85,7 @@ the invitation link (public tunnel origins are stable across restarts).
   shared subset); the document types they produce still parse and render.
 ## Measured locally (2026-12-19, this machine, desktop Chrome)
 
-- Release build: wasm 18,927,464 bytes raw / 6,774,398 gzip, `app.js` 29 KB gzip,
+- Release build: wasm 18,860,158 bytes raw / 6,751,563 gzip, `app.js` 29 KB gzip,
   Inter fonts 436 KB gzip — about 7.2 MB on the wire with gzip hosting, roughly
   2.9 s of transfer at 20 Mbps before compile/start. (Still large: the wasm carries
   Rune's full default feature set plus the shared import/chart/diagram code;
@@ -102,17 +102,24 @@ the invitation link (public tunnel origins are stable across restarts).
   (drag pan, Fit/−/+ buttons, file picker callback, drag-drop load) was exercised in
   the browser; pinch itself was not synthesized — it arrives through the same
   `on_magnify` handler the buttons' zoom uses.
-- Dense fixture (1,000 elements) pan: small scenes produced no long tasks. With the
-  tile layer on the release build, a dense drag still produced nineteen 50-100 ms
-  long tasks (one per tool step) on this desktop — the tile cache did not deliver
-  the expected win in this harness (per-step range remounts are the suspect;
-  profiling that path is the next performance step). That does not meet the
-  proposed p95 <= 33 ms phone budget as measured — expect a miss on a real phone
-  until it is profiled, and treat the phone number as unverified (emulation only,
-  this machine is fast). Cold loopback transfer of the 18.9 MB wasm took ~0.35 s;
-  warm reload to first frame was <0.9 s including tool overhead.
-- Interop verified 2026-12-19 against the real service (binary from the
-  web-room-livefix tree, rev 9764c66) on loopback and once through a temporary
+- Dense fixture (1,000 elements) pan, measured in steps on this desktop (release
+  build, CDP drags): a long task per pan step with tiles (19 tasks of 50-100 ms),
+  9 with range-sync deferred, 6 with the whole-document layer. Root cause was
+  `view()` itself: Rune runs it per live frame, and each run rebuilt the document
+  layer. The layer is now memoized (`rune::memo`, keyed on document version,
+  built camera, size, exclusion set and picture readiness), which cut a dense
+  drag to 3 long tasks (56-63 ms — the settle/decode rebuilds, not per-step)
+  with the remaining frames under the 50 ms long-task threshold. That still does
+  not prove the proposed p95 <= 33 ms phone budget — expect a miss on a real
+  phone until profiled there (emulation only, this machine is fast). Cold
+  loopback transfer of the 18.9 MB wasm took ~0.35 s; warm reload to first frame
+  was <0.9 s including tool overhead. A throttled cold load (20 Mbps shaping,
+  gzip) reached the first fixture frame in ~7.5 s — over the 5 s target; the
+  6.75 MB gzip wasm plus compile time is the cost to attack (wasm-opt).
+- Interop verified 2026-12-19 against the real service rebuilt at rev 3f3a7ca
+  (>= cb01e08, isolated target) on loopback, including escalation semantics
+  (downgrade applies live; re-escalation ends the old socket and the old URL is
+  generically refused; the fresh URL edits again), and once through a temporary
   public OpenTunnel route (torn down immediately after; synthetic drawing only):
   two tabs edited one room with broadcast, move/resize/text/pen/arrow/delete/
   undo/redo committed and saved to the drawing file, downgrade to view-only and
