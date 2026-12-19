@@ -414,6 +414,15 @@ pub(crate) fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
             unknown.join(", ")
         ));
     }
+    // A flow may name a scene that has since vanished (for example from a hand-edited file or a
+    // pasted fragment): drop the stale ids from the saved copy and tell the person.
+    if document.has_dangling_flow_scenes() {
+        let mut copy = document.clone();
+        for warning in copy.drop_dangling_flow_scenes() {
+            eprintln!("Crtalo: {warning}");
+        }
+        return document_bytes(&copy);
+    }
     // The features this document uses are recorded, so an older build sees the tags it lacks.
     let required = crate::scene::required_features(document);
     if !required.is_subset(&document.requires) {

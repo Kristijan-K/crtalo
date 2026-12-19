@@ -5,12 +5,20 @@ use super::toolbar::icon;
 use super::{Palette, button, panel, small};
 use crate::app::style::Mixed;
 use crate::app::{AppState, Popover, Tool};
-use crate::scene::{Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, Route};
+use crate::scene::{
+    Align, Arrowhead, Brush, Dash, ELBOW_CORNER_PRESETS, FillStyle, Font, Hand, LineJump, Route,
+};
 use crate::shortcut_text::shortcut_label;
-use rune::{Color, El, Phase, canvas, col, el, row, text, text_input};
+use rune::{Color, Cursor, El, Phase, canvas, col, el, row, text, text_input};
 
 const PANEL_W: f32 = 200.0;
 const DANGER: &str = "#d1443c";
+/// Slider ranges for the connector smart-grid and elbow controls.
+const GRID_STEP_MAX: f32 = 64.0;
+const LINE_SPACING_MIN: f32 = 4.0;
+const LINE_SPACING_MAX: f32 = 64.0;
+const CLEARANCE_MAX: f32 = 96.0;
+const ELBOW_RADIUS_MAX: f32 = 48.0;
 
 pub(super) fn panel_width(scale: f32) -> f32 {
     (PANEL_W * scale).round().max(176.0)
@@ -336,15 +344,16 @@ fn icon_choice_row<T: Copy + PartialEq + 'static>(
 
 /// A track the user can click or drag anywhere along; `Phase::Up` is where the caller commits.
 fn slider(
-    key: &'static str,
+    key: impl Into<String>,
     frac: f32,
     p: &Palette,
     on: impl Fn(&mut AppState, Phase, f32) + 'static,
 ) -> El {
+    let key: String = key.into();
     let frac = frac.clamp(0.0, 1.0);
     let track_w = track_width(p);
     let thumb_x = frac * (track_w - 14.0);
-    el().key(key)
+    el().key(key.clone())
         .w(track_w)
         .h(18.0)
         .focusable(true)
@@ -378,6 +387,288 @@ fn slider(
             let frac = (d.x / d.w.max(1.0)).clamp(0.0, 1.0);
             on(s, d.phase, frac);
         })
+}
+
+/// Formats a world-unit setting for the panel, dropping a trailing `.0` on whole values.
+fn px_text(value: f32) -> String {
+    if (value - value.round()).abs() < 0.05 {
+        format!("{:.0} px", value.round())
+    } else {
+        format!("{value:.1} px")
+    }
+}
+
+/// A pill switch whose knob sits on the right when on.
+fn switch(
+    key: &'static str,
+    label: &'static str,
+    on: bool,
+    p: &Palette,
+    on_press: impl Fn(&mut AppState) + 'static,
+) -> El {
+    el().key(key)
+        .w(34.0)
+        .h(18.0)
+        .radius(9.0)
+        .fill(if on { p.accent } else { p.border })
+        .cursor(Cursor::Pointer)
+        .role("switch")
+        .label(label)
+        .help(format!("{label}: {}", if on { "on" } else { "off" }))
+        .focusable(true)
+        .child(
+            el().key(format!("{key}-knob"))
+                .absolute(if on { 18.0 } else { 2.0 }, 2.0)
+                .w(14.0)
+                .h(14.0)
+                .radius(7.0)
+                .fill(p.panel),
+        )
+        .on_press(move |s: &mut AppState| on_press(s))
+}
+
+/// A labelled switch row, the label on the left and the switch on the right.
+fn toggle_row(
+    key: &'static str,
+    label: &'static str,
+    on: bool,
+    p: &Palette,
+    on_press: impl Fn(&mut AppState) + 'static,
+) -> El {
+    row()
+        .key(format!("{key}-row"))
+        .gap(6.0)
+        .items_center()
+        .w_full()
+        .child(small(p, label))
+        .child(el().grow(1.0))
+        .child(switch(key, label, on, p, on_press))
+}
+
+/// A labelled value line over a draggable slider, with the live value at the right.
+fn slider_row(
+    key: &'static str,
+    label: &'static str,
+    value: String,
+    frac: f32,
+    p: &Palette,
+    on: impl Fn(&mut AppState, Phase, f32) + 'static,
+) -> El {
+    col()
+        .key(format!("{key}-row"))
+        .gap(2.0)
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .items_center()
+                .child(small(p, label))
+                .child(el().grow(1.0))
+                .child(small(p, value).key(format!("{key}-value"))),
+        )
+        .child(slider(format!("{key}-slider"), frac, p, on))
+}
+
+/// The smart-grid routing controls for connectors: the switch, grid step, line spacing, clearance,
+/// crossing avoidance and how a crossing is drawn. They edit the selection, or the connector
+/// defaults when nothing is selected, exactly as the other style rows do.
+fn smart_grid_section(s: &AppState, p: &Palette) -> El {
+    let d = &s.defaults;
+    let smart_grid = s.connector_style_value(|st| st.smart_grid, d.smart_grid);
+    let avoid = s.connector_style_value(|st| st.avoid_crossings, d.avoid_crossings);
+    let jump = s.connector_style_value(|st| st.line_jump, d.line_jump);
+    let step = match s.connector_style_value(|st| st.grid_step.to_bits(), d.grid_step.to_bits()) {
+        Mixed::Value(bits) => f32::from_bits(bits),
+        Mixed::Mixed => d.grid_step,
+    };
+    let spacing = match s
+        .connector_style_value(|st| st.line_spacing.to_bits(), d.line_spacing.to_bits())
+    {
+        Mixed::Value(bits) => f32::from_bits(bits),
+        Mixed::Mixed => d.line_spacing,
+    };
+    let clearance = match s
+        .connector_style_value(|st| st.clearance.to_bits(), d.clearance.to_bits())
+    {
+        Mixed::Value(bits) => f32::from_bits(bits),
+        Mixed::Mixed => d.clearance,
+    };
+    let step_text = px_text(if step > 0.0 {
+        step
+    } else {
+        s.store.document.meta.grid_size
+    });
+    let body = col()
+        .key("smart-grid-controls")
+        .gap(7.0)
+        .w_full()
+        .child(toggle_row(
+            "smart-grid-toggle",
+            "Smart grid",
+            smart_grid == Mixed::Value(true),
+            p,
+            |s: &mut AppState| {
+                let on = s.connector_style_value(|st| st.smart_grid, s.defaults.smart_grid)
+                    == Mixed::Value(true);
+                s.set_smart_grid(!on);
+            },
+        ))
+        .child(slider_row(
+            "grid-step",
+            "Grid step",
+            step_text,
+            step / GRID_STEP_MAX,
+            p,
+            |s, phase, frac| {
+                let step = (frac * GRID_STEP_MAX).round();
+                s.connector_style_slider(
+                    phase,
+                    move |st| st.grid_step = step,
+                    move |d| d.grid_step = step,
+                );
+            },
+        ))
+        .child(slider_row(
+            "line-spacing",
+            "Line spacing",
+            px_text(spacing),
+            (spacing - LINE_SPACING_MIN) / (LINE_SPACING_MAX - LINE_SPACING_MIN),
+            p,
+            |s, phase, frac| {
+                let spacing =
+                    (LINE_SPACING_MIN + frac * (LINE_SPACING_MAX - LINE_SPACING_MIN)).round();
+                s.connector_style_slider(
+                    phase,
+                    move |st| st.line_spacing = spacing,
+                    move |d| d.line_spacing = spacing,
+                );
+            },
+        ))
+        .child(slider_row(
+            "clearance",
+            "Clearance",
+            px_text(clearance),
+            clearance / CLEARANCE_MAX,
+            p,
+            |s, phase, frac| {
+                let clearance = (frac * CLEARANCE_MAX).round();
+                s.connector_style_slider(
+                    phase,
+                    move |st| st.clearance = clearance,
+                    move |d| d.clearance = clearance,
+                );
+            },
+        ))
+        .child(toggle_row(
+            "avoid-crossings-toggle",
+            "Avoid crossings",
+            avoid == Mixed::Value(true),
+            p,
+            |s: &mut AppState| {
+                let on = s.connector_style_value(|st| st.avoid_crossings, s.defaults.avoid_crossings)
+                    == Mixed::Value(true);
+                s.set_avoid_crossings(!on);
+            },
+        ))
+        .child(
+            col()
+                .key("line-jump-row")
+                .gap(3.0)
+                .w_full()
+                .child(small(p, "If lines cross"))
+                .child(line_jump_choice(jump, p)),
+        );
+    section(p, "SMART GRID", body)
+}
+
+/// The "If lines cross" choices: None, Bridge and Gap. Keys stay the enum names (lowercase),
+/// while the buttons read as words.
+fn line_jump_choice(current: Mixed<LineJump>, p: &Palette) -> El {
+    let mut r = row().key("line-jump-choice").gap(3.0).flex_wrap();
+    for &jump in LineJump::ALL {
+        let active = current == Mixed::Value(jump);
+        let slug = jump.name();
+        let shown = match jump {
+            LineJump::None => "None",
+            LineJump::Bridge => "Bridge",
+            LineJump::Gap => "Gap",
+        };
+        r = r.child(
+            row()
+                .key(format!("line-jump-choice-{slug}"))
+                .px(p.sp(8.0).max(5.0))
+                .py(p.sp(5.0).max(3.0))
+                .radius(p.sp(6.0).max(4.0))
+                .fill(if active { p.wash } else { Color::TRANSPARENT })
+                .role("button")
+                .label(shown)
+                .focusable(true)
+                .child(text(shown).font(p.font_label()).color(if active {
+                    p.accent
+                } else {
+                    p.ink
+                }))
+                .on_press(move |s: &mut AppState| s.set_line_jump(jump)),
+        );
+    }
+    r
+}
+
+/// The elbow corner controls for connectors: the Sharp, Soft and Round presets and the radius
+/// slider. The radius is the connector style's `corner_radius`, which elbow routing uses.
+fn corners_section(s: &AppState, p: &Palette) -> El {
+    let radius = match s.connector_style_value(
+        |st| st.corner_radius.to_bits(),
+        s.defaults.corner_radius.to_bits(),
+    ) {
+        Mixed::Value(bits) => f32::from_bits(bits),
+        Mixed::Mixed => s.defaults.corner_radius,
+    };
+    let mut presets = row().key("corner-preset-choice").gap(3.0).flex_wrap();
+    for (name, value) in ELBOW_CORNER_PRESETS {
+        let value = *value;
+        let active = (radius - value).abs() < 0.5;
+        presets = presets.child(
+            row()
+                .key(format!("corner-preset-{}", name.to_lowercase()))
+                .px(p.sp(8.0).max(5.0))
+                .py(p.sp(5.0).max(3.0))
+                .radius(p.sp(6.0).max(4.0))
+                .fill(if active { p.wash } else { Color::TRANSPARENT })
+                .role("button")
+                .label(*name)
+                .help(format!("{name} elbow corners ({})", px_text(value)))
+                .focusable(true)
+                .child(text(*name).font(p.font_label()).color(if active {
+                    p.accent
+                } else {
+                    p.ink
+                }))
+                .on_press(move |s: &mut AppState| s.set_corner_radius(value)),
+        );
+    }
+    let body = col()
+        .key("elbow-corners")
+        .gap(6.0)
+        .w_full()
+        .child(presets)
+        .child(slider_row(
+            "radius",
+            "Radius",
+            px_text(radius),
+            radius / ELBOW_RADIUS_MAX,
+            p,
+            |s, phase, frac| {
+                let radius = (frac * ELBOW_RADIUS_MAX).round();
+                s.connector_style_slider(
+                    phase,
+                    move |st| st.corner_radius = radius,
+                    move |d| d.corner_radius = radius,
+                );
+            },
+        ));
+    section(p, "CORNERS", body)
 }
 
 /// Red only while the person has typed something that is not a colour; an empty field (mixed
@@ -429,6 +720,8 @@ struct Wanted {
     label: bool,
     dash: bool,
     arrows: bool,
+    /// A line or arrow selection, or the Line/Arrow tool: shows the connector routing settings.
+    connector: bool,
     radius: bool,
     paper: bool,
     /// The stroke is the text colour: text kinds only, or the Text tool.
@@ -444,6 +737,7 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
         let textured_area = kinds
             .iter()
             .any(|k| AREA_KINDS.contains(&k.as_str()) && k != "lane");
+        let connector = applies(kinds, LINE_KINDS);
         return Some(Wanted {
             fill: applies(kinds, AREA_KINDS),
             brush: freehand,
@@ -452,8 +746,9 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
             fill_style: textured_area,
             text: applies(kinds, TEXT_KINDS),
             label: applies(kinds, AREA_KINDS),
-            dash: textured_area || applies(kinds, LINE_KINDS),
-            arrows: applies(kinds, LINE_KINDS),
+            dash: textured_area || connector,
+            arrows: connector,
+            connector,
             radius: applies(kinds, RADIUS_KINDS),
             paper: false,
             text_only: kinds.iter().all(|k| TEXT_KINDS.contains(&k.as_str())),
@@ -490,6 +785,7 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
         Tool::Line | Tool::Arrow => Some(Wanted {
             dash: true,
             arrows: true,
+            connector: true,
             paper: true,
             ..Default::default()
         }),
@@ -819,6 +1115,24 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
     let fill_invalid = hex_invalid(&s.fill_hex.borrow());
 
     let mut body = col().key("style-body").gap(p.sp(10.0).max(6.0)).w_full();
+
+    // Connector routing belongs at the top of the panel, right under its title area.
+    if want.connector {
+        body = body.child(section(
+            p,
+            "ROUTE",
+            choice_row(
+                "route-choice",
+                Route::ALL,
+                Route::name,
+                s.connector_style_value(|st| st.route, s.defaults.route),
+                p,
+                |s, r| s.set_route(r),
+            ),
+        ));
+        body = body.child(smart_grid_section(s, p));
+        body = body.child(corners_section(s, p));
+    }
 
     if s.can_edit_source() {
         body = body.child(section(p, "SOURCE", edit_source_button(p)));
@@ -1169,18 +1483,6 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         ));
     }
     if want.arrows {
-        more.push(section(
-            p,
-            "ROUTE",
-            choice_row(
-                "route-choice",
-                Route::ALL,
-                Route::name,
-                s.style_value(|st| st.route, s.defaults.route),
-                p,
-                |s, r| s.set_route(r),
-            ),
-        ));
         let heads: &'static [Option<Arrowhead>] = &[
             Some(Arrowhead::None),
             Some(Arrowhead::Arrow),
@@ -1269,7 +1571,7 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         more.push(section(
             p,
             "CORNER RADIUS",
-            slider("radius-slider", radius / 48.0, p, |s, phase, frac| {
+            slider("shape-radius-slider", radius / 48.0, p, |s, phase, frac| {
                 let radius = frac * 48.0;
                 s.style_slider(phase, move |st| st.corner_radius = radius, |_| {});
             }),
@@ -1400,6 +1702,273 @@ mod tests {
             Some("Light, grainy line; what is under it shows through")
         );
         assert_eq!(brush_tip(Brush::Highlighter), None);
+    }
+
+    fn tall_rt(s: AppState) -> rune::Runtime<AppState> {
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::view::view,
+            (1200.0, 1400.0),
+            rune::Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(crate::app::on_key);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn has_key(rt: &rune::Runtime<AppState>, key: &str) -> bool {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn rect_of(rt: &rune::Runtime<AppState>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .rect
+    }
+
+    fn tap(rt: &mut rune::Runtime<AppState>, key: &str) {
+        let [x, y, w, h] = rect_of(rt, key);
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.02);
+    }
+
+    #[test]
+    fn connector_tools_and_selections_show_smart_grid_and_corner_controls() {
+        for tool in [Tool::Line, Tool::Arrow] {
+            let mut s = crate::app::tests::state();
+            s.tool = tool;
+            let rt = tall_rt(s);
+            assert!(has_key(&rt, "style-section-ROUTE"), "{tool:?}");
+            assert!(has_key(&rt, "style-section-SMART GRID"), "{tool:?}");
+            assert!(has_key(&rt, "style-section-CORNERS"), "{tool:?}");
+            for key in [
+                "smart-grid-toggle",
+                "grid-step-slider",
+                "grid-step-value",
+                "line-spacing-slider",
+                "line-spacing-value",
+                "clearance-slider",
+                "clearance-value",
+                "avoid-crossings-toggle",
+                "line-jump-choice",
+                "corner-preset-sharp",
+                "corner-preset-soft",
+                "corner-preset-round",
+                "radius-slider",
+                "radius-value",
+            ] {
+                assert!(has_key(&rt, key), "{tool:?} is missing {key}");
+            }
+            assert_eq!(rt.state.defaults.corner_radius, 16.0);
+        }
+
+        let mut s = crate::app::tests::state();
+        s.tool = Tool::Rect;
+        let rt = tall_rt(s);
+        assert!(!has_key(&rt, "style-section-SMART GRID"));
+        assert!(!has_key(&rt, "style-section-CORNERS"));
+        assert!(!has_key(&rt, "smart-grid-toggle"));
+        assert!(!has_key(&rt, "style-section-ROUTE"));
+    }
+
+    #[test]
+    fn smart_grid_switches_and_choices_edit_defaults_with_no_selection() {
+        let mut s = crate::app::tests::state();
+        s.tool = Tool::Arrow;
+        let mut rt = tall_rt(s);
+        tap(&mut rt, "smart-grid-toggle");
+        assert!(rt.state.defaults.smart_grid);
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+        tap(&mut rt, "smart-grid-toggle");
+        assert!(!rt.state.defaults.smart_grid);
+        tap(&mut rt, "smart-grid-toggle");
+        assert!(rt.state.defaults.smart_grid);
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+
+        tap(&mut rt, "route-choice-curved");
+        assert_eq!(rt.state.defaults.route, Route::Curved);
+        assert!(!rt.state.defaults.smart_grid);
+        tap(&mut rt, "smart-grid-toggle");
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+        assert!(rt.state.defaults.smart_grid);
+        tap(&mut rt, "route-choice-straight");
+        assert_eq!(rt.state.defaults.route, Route::Straight);
+        assert!(!rt.state.defaults.smart_grid);
+        tap(&mut rt, "route-choice-elbow");
+        tap(&mut rt, "smart-grid-toggle");
+        assert!(rt.state.defaults.smart_grid);
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+
+        tap(&mut rt, "avoid-crossings-toggle");
+        assert!(!rt.state.defaults.avoid_crossings);
+        tap(&mut rt, "avoid-crossings-toggle");
+        assert!(rt.state.defaults.avoid_crossings);
+
+        tap(&mut rt, "line-jump-choice-bridge");
+        assert_eq!(rt.state.defaults.line_jump, LineJump::Bridge);
+        tap(&mut rt, "line-jump-choice-gap");
+        assert_eq!(rt.state.defaults.line_jump, LineJump::Gap);
+        tap(&mut rt, "line-jump-choice-none");
+        assert_eq!(rt.state.defaults.line_jump, LineJump::None);
+
+        tap(&mut rt, "corner-preset-soft");
+        assert_eq!(rt.state.defaults.corner_radius, 8.0);
+        tap(&mut rt, "corner-preset-round");
+        assert_eq!(rt.state.defaults.corner_radius, 16.0);
+        tap(&mut rt, "corner-preset-sharp");
+        assert_eq!(rt.state.defaults.corner_radius, 0.0);
+    }
+
+    #[test]
+    fn smart_grid_controls_edit_a_selected_connector_without_touching_defaults() {
+        let mut s = crate::app::tests::state();
+        let mut arrow = crate::scene::Element::new("arrow", 320.0, 320.0);
+        arrow.id = "conn".into();
+        arrow.style.line_jump = LineJump::None;
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["conn".into()];
+        s.tool = Tool::Select;
+        let mut rt = tall_rt(s);
+        assert!(has_key(&rt, "style-section-SMART GRID"));
+        tap(&mut rt, "smart-grid-toggle");
+        tap(&mut rt, "avoid-crossings-toggle");
+        tap(&mut rt, "line-jump-choice-bridge");
+        tap(&mut rt, "corner-preset-soft");
+        let style = &rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "conn")
+            .unwrap()
+            .style;
+        assert!(style.smart_grid);
+        assert_eq!(style.route, Route::Elbow);
+        assert!(!style.avoid_crossings);
+        assert_eq!(style.line_jump, LineJump::Bridge);
+        assert_eq!(style.corner_radius, 8.0);
+        assert!(
+            !rt.state.defaults.smart_grid,
+            "a Select-tool edit stays on the selection, not the next connector"
+        );
+        assert_eq!(rt.state.defaults.route, Route::Straight);
+        assert_eq!(rt.state.defaults.line_jump, LineJump::None);
+    }
+
+    #[test]
+    fn connector_routing_controls_sit_at_the_top_and_route_choices_clear_smart_state() {
+        // With the Arrow tool active, the routing controls are at the top of the panel at the
+        // normal window size and change the defaults with their route invariant.
+        let mut s = crate::app::tests::state();
+        s.tool = Tool::Arrow;
+        let mut rt = crate::app::tests::rt_for(s);
+        assert!(rect_of(&rt, "smart-grid-toggle")[1] < rect_of(&rt, "style-section-STROKE")[1]);
+        assert!(rect_of(&rt, "corner-preset-round")[1] < rect_of(&rt, "style-section-STROKE")[1]);
+        tap(&mut rt, "smart-grid-toggle");
+        assert!(rt.state.defaults.smart_grid);
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+        tap(&mut rt, "route-choice-straight");
+        assert_eq!(rt.state.defaults.route, Route::Straight);
+        assert!(!rt.state.defaults.smart_grid);
+        tap(&mut rt, "smart-grid-toggle");
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+        tap(&mut rt, "route-choice-curved");
+        assert_eq!(rt.state.defaults.route, Route::Curved);
+        assert!(!rt.state.defaults.smart_grid);
+
+        // A selected smart elbow whose stored route points came from routing/pinning returns to
+        // a clean two-end connector when Curved or Straight is chosen from the panel.
+        let mut s = crate::app::tests::state();
+        let mut arrow = crate::scene::Element::new("arrow", 120.0, 140.0);
+        arrow.id = "conn".into();
+        arrow.x = 120.0;
+        arrow.y = 140.0;
+        arrow.w = 260.0;
+        arrow.h = 160.0;
+        arrow.points = vec![[0.0, 0.0], [80.0, 0.0], [80.0, 160.0], [260.0, 160.0]];
+        arrow.style.route = Route::Elbow;
+        arrow.style.smart_grid = true;
+        arrow.style.pinned_segment = Some([[200.0, 300.0], [340.0, 300.0]]);
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["conn".into()];
+        let mut rt = crate::app::tests::rt_for(s);
+        assert!(rect_of(&rt, "smart-grid-toggle")[1] < rect_of(&rt, "style-section-STROKE")[1]);
+
+        tap(&mut rt, "route-choice-curved");
+        let e = &rt.state.store.document.elements[0];
+        assert_eq!(e.style.route, Route::Curved);
+        assert!(!e.style.smart_grid);
+        assert_eq!(e.style.pinned_segment, None);
+        assert_eq!(e.points, vec![[0.0, 0.0], [260.0, 160.0]]);
+        let path = crate::geometry::arrow_points(&rt.state.store.document, e);
+        assert_eq!(path.first().copied(), Some([120.0, 140.0]));
+        assert_eq!(path.last().copied(), Some([380.0, 300.0]));
+
+        tap(&mut rt, "route-choice-straight");
+        let e = &rt.state.store.document.elements[0];
+        assert_eq!(e.style.route, Route::Straight);
+        assert!(!e.style.smart_grid);
+        assert_eq!(e.points.len(), 2);
+        assert_eq!(
+            crate::geometry::connector_vertices(&rt.state.store.document, e),
+            vec![[120.0, 140.0], [380.0, 300.0]]
+        );
+        assert!(
+            !rt.state.defaults.smart_grid && rt.state.defaults.route == Route::Straight,
+            "a Select-tool edit leaves the defaults alone"
+        );
+    }
+
+    #[test]
+    fn smart_grid_toggle_on_a_mixed_selection_reads_and_edits_only_the_connector() {
+        let mut s = crate::app::tests::state();
+        let mut arrow = crate::scene::Element::new("arrow", 120.0, 140.0);
+        arrow.id = "conn".into();
+        arrow.x = 120.0;
+        arrow.y = 140.0;
+        arrow.w = 260.0;
+        arrow.h = 160.0;
+        arrow.points = vec![[0.0, 0.0], [80.0, 0.0], [80.0, 160.0], [260.0, 160.0]];
+        arrow.style.route = Route::Elbow;
+        arrow.style.smart_grid = true;
+        let mut rect = crate::scene::Element::new("rect", 500.0, 300.0);
+        rect.id = "box".into();
+        rect.style.route = Route::Curved;
+        rect.style.corner_radius = 7.0;
+        s.store.document.elements.push(arrow);
+        s.store.document.elements.push(rect);
+        s.selected = vec!["conn".into(), "box".into()];
+        let mut rt = tall_rt(s);
+        assert!(has_key(&rt, "smart-grid-toggle"));
+        tap(&mut rt, "smart-grid-toggle");
+        let arrow = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "conn")
+            .unwrap();
+        let rect = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "box")
+            .unwrap();
+        assert!(!arrow.style.smart_grid, "the smart connector turns off");
+        assert_eq!(arrow.points.len(), 2);
+        assert_eq!(rect.style.route, Route::Curved);
+        assert_eq!(rect.style.corner_radius, 7.0);
+        assert_eq!(rect.author, None);
     }
 }
 

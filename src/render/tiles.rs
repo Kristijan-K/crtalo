@@ -1433,7 +1433,7 @@ pub fn active_layer(
         }
         let (element, link_error) = resolve(&index, stored);
         let strokes = if geometry::is_path(&element) {
-            geometry::paths(&index, &element)
+            geometry::draw_paths(&index, &element)
         } else {
             Vec::new()
         };
@@ -1504,14 +1504,14 @@ fn prepare_active_item<'a>(
         let idx = index.get_or_insert_with(|| Index::new(document));
         let (element, link_error) = resolve(idx, stored);
         let strokes = if geometry::is_path(&element) {
-            geometry::paths(idx, &element)
+            geometry::draw_paths(idx, &element)
         } else {
             Vec::new()
         };
         (Cow::Owned(element), link_error, strokes)
     } else {
         let strokes = if geometry::is_path(stored) {
-            geometry::paths(empty_index, stored)
+            geometry::draw_paths(empty_index, stored)
         } else {
             Vec::new()
         };
@@ -2265,7 +2265,7 @@ fn prepare_element(snapshot: &Snapshot, index: &Index, i: usize) -> Prepared {
     let stored = &snapshot.document.elements[i];
     let (element, link_error) = resolve(index, stored);
     let strokes = if geometry::is_path(&element) {
-        geometry::paths(index, &element)
+        geometry::draw_paths(index, &element)
     } else {
         Vec::new()
     };

@@ -630,6 +630,19 @@ pub(super) fn append_freehand(
     shape
 }
 
+/// The base route and the stroked pieces of a connector's paths. A connector with line jumps has
+/// its full route first (for heads and labels) and its drawn pieces after; a legacy connector has
+/// one entry, which is both.
+fn connector_pieces(strokes: &[Vec<Point>]) -> (&[Point], &[Vec<Point>]) {
+    let base = strokes.first().map(|p| p.as_slice()).unwrap_or(&[]);
+    let pieces = if strokes.len() > 1 {
+        &strokes[1..]
+    } else {
+        &[]
+    };
+    (base, pieces)
+}
+
 /// The shaft and heads of a connector, appended to `shape` in wrapper coordinates. A label
 /// leaves a gap in the shaft rather than being painted over.
 fn connector_into(
@@ -637,20 +650,32 @@ fn connector_into(
     local: &Local,
     e: &Element,
     color: Color,
-    path: &[Point],
+    strokes: &[Vec<Point>],
     label: Option<&text::Placed>,
 ) -> Shape {
     let Some(lw) = line_width(e, local.zoom) else {
         return shape;
     };
+    let (base, pieces) = connector_pieces(strokes);
+    if base.len() < 2 {
+        return shape;
+    }
     let kinds = geometry::heads(e);
-    let mut back = path.to_vec();
+    let mut back = base.to_vec();
     back.reverse();
     let heads = [
         geometry::element_head(e, kinds[0], &back),
-        geometry::element_head(e, kinds[1], path),
+        geometry::element_head(e, kinds[1], base),
     ];
-    let body = geometry::connector_shaft(path, kinds, [heads[0].trim, heads[1].trim]);
+    let body = if pieces.is_empty() {
+        vec![geometry::connector_shaft(
+            base,
+            kinds,
+            [heads[0].trim, heads[1].trim],
+        )]
+    } else {
+        geometry::connector_shafts(pieces, kinds, [heads[0].trim, heads[1].trim])
+    };
     let gap = label.map(|l| {
         let pad = 4.0;
         [
@@ -660,11 +685,10 @@ fn connector_into(
             l.at[1] + l.height() + pad / 2.0,
         ]
     });
-    let parts = match gap {
+    let parts: Vec<Vec<Point>> = match gap {
         // Leave room for the label rather than painting over what is behind it.
-        Some(gap) => around(&body, gap),
-        None if body.len() >= 2 => vec![body],
-        None => Vec::new(),
+        Some(gap) => body.iter().flat_map(|part| around(part, gap)).collect(),
+        None => body.into_iter().filter(|part| part.len() >= 2).collect(),
     };
     let mut shape = shape;
     for part in parts {
@@ -695,13 +719,20 @@ fn connector_into(
     shape
 }
 
-pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> Vec<El> {
-    let total = geometry::path_length(path);
-    let label = text::place_on_line(e, geometry::along(path, total / 2.0));
+pub fn connector(local: &Local, e: &Element, theme: &Theme, strokes: &[Vec<Point>]) -> Vec<El> {
+    let Some(base) = strokes
+        .first()
+        .map(|p| p.as_slice())
+        .filter(|p| p.len() >= 2)
+    else {
+        return Vec::new();
+    };
+    let total = geometry::path_length(base);
+    let label = text::place_on_line(e, geometry::along(base, total / 2.0));
     let mut out = Vec::new();
     if line_width(e, local.zoom).is_some() {
         out.extend(layer(local, theme.color(&e.style.stroke), |color| {
-            connector_into(Shape::new(), local, e, color, path, label.as_ref())
+            connector_into(Shape::new(), local, e, color, strokes, label.as_ref())
         }));
     }
     if let Some(label) = label {
@@ -721,16 +752,19 @@ pub(super) fn append_connector(
     local: &Local,
     e: &Element,
     theme: &Theme,
-    path: &[Point],
+    strokes: &[Vec<Point>],
 ) -> Shape {
-    if e.label.is_some() || line_width(e, local.zoom).is_none() {
+    if e.label.is_some()
+        || line_width(e, local.zoom).is_none()
+        || strokes.first().is_none_or(|base| base.len() < 2)
+    {
         return shape;
     }
     let ink = theme.color(&e.style.stroke);
     if ink.a <= 0.0 {
         return shape;
     }
-    connector_into(shape, local, e, ink.alpha(1.0), path, None)
+    connector_into(shape, local, e, ink.alpha(1.0), strokes, None)
 }
 
 /// The parts of a polyline outside a rectangle `[left, top, right, bottom]`.

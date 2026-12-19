@@ -24,6 +24,8 @@ use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 
+mod smart_grid;
+
 /// A point in world units.
 pub type Point = [f32; 2];
 /// A rectangle as [x, y, w, h] in world units.
@@ -2452,6 +2454,27 @@ fn route_connectors(
     let mut rerouted = Vec::new();
     let mut routes = BTreeMap::new();
     let mut blocked_notes = 0usize;
+    let smart_candidates: BTreeSet<String> = doc
+        .elements
+        .iter()
+        .filter(|e| {
+            matches!(e.kind.as_str(), "line" | "arrow")
+                && !e.hidden
+                && !e.locked
+                && e.rotation == 0.0
+                && e.style.smart_grid
+        })
+        .filter(|e| {
+            let bound_here = e.bindings.as_ref().is_some_and(|b| {
+                [&b.start_id, &b.end_id]
+                    .into_iter()
+                    .flatten()
+                    .any(|t| placed.contains(t))
+            });
+            selected.contains(&e.id) || bound_here
+        })
+        .map(|e| e.id.clone())
+        .collect();
     let candidates: Vec<String> = doc
         .elements
         .iter()
@@ -2460,6 +2483,9 @@ fn route_connectors(
         .collect();
     for id in candidates {
         let Some(&ci) = index.get(&id) else { continue };
+        if smart_candidates.contains(&id) {
+            continue;
+        }
         let conn = &doc.elements[ci];
         if conn.hidden || conn.locked || conn.rotation != 0.0 {
             continue;
@@ -2547,6 +2573,13 @@ fn route_connectors(
         e.style.route = Route::Elbow;
         rerouted.push(id.clone());
         routes.insert(id, route);
+    }
+    if !smart_candidates.is_empty() {
+        let smart = smart_grid::route_smart_selected(doc, &smart_candidates, tree);
+        rerouted.extend(smart.rerouted);
+        routes.extend(smart.routes);
+        warnings.extend(smart.warnings);
+        rerouted.sort_by_key(|id| index.get(id).copied().unwrap_or(usize::MAX));
     }
     if blocked_notes > 0 {
         warnings.push(format!(
@@ -2959,6 +2992,14 @@ pub struct ReroutedDocument {
     /// How many bound connectors were in scope and eligible for rerouting.
     pub candidates: usize,
     pub warnings: Vec<String>,
+}
+
+/// Automatically recomputes every unlocked smart elbow connector in `doc`
+/// after edits without moving any shapes. Locked, hidden, non-elbow and
+/// non-smart connectors are left untouched (visible ones still act as
+/// existing edges to avoid). Deterministic and idempotent.
+pub fn reroute_smart(doc: &mut crate::scene::Document) {
+    smart_grid::reroute_smart(doc);
 }
 
 /// Reroute bound connectors around obstacles without moving any box: the

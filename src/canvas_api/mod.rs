@@ -3,6 +3,7 @@
 //! behind [Host], so the tools can be tested as plain functions.
 pub mod args;
 pub mod auto_layout;
+pub mod auto_recompute;
 mod callouts;
 mod chart_edit;
 pub mod colour;

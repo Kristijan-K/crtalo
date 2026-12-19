@@ -590,6 +590,7 @@ pub(crate) fn document(plan: &Plan) -> Result<Document, String> {
         return Err("Too many points in plan".into());
     }
     doc.validate()?;
+    crate::canvas_api::auto_recompute::recompute(&mut doc);
     Ok(doc)
 }
 fn validate(req: &JobRequest) -> Result<(), String> {

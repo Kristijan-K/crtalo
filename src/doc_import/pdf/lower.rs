@@ -314,7 +314,7 @@ fn placeholder_element(bbox: RectPt, scale: f32, reason: &str) -> Element {
         font_size: Some(11.0),
         align: Some(Align::Left),
         text_color: None,
-        flow: None,
+        ..Style::default()
     };
     e.author = Some(Author::Import);
     e.hand = Some(Hand::Clean);
@@ -347,7 +347,7 @@ fn raster_image_element(bbox: RectPt, scale: f32, asset: &str, natural: [f32; 2]
         font_size: None,
         align: None,
         text_color: None,
-        flow: None,
+        ..Style::default()
     };
     e.image = Some(ImageData {
         asset: asset.to_owned(),
@@ -499,7 +499,7 @@ fn lower_inner(
                 font_size: Some(size_world),
                 align: Some(Align::Left),
                 text_color,
-                flow: None,
+                ..Style::default()
             };
             e.author = Some(Author::Import);
             e.hand = Some(Hand::Clean);
@@ -558,7 +558,7 @@ fn lower_inner(
                 font_size: Some((10.0 * scale).clamp(1.0, 2_000.0)),
                 align: Some(Align::Left),
                 text_color: None,
-                flow: None,
+                ..Style::default()
             };
             e.author = Some(Author::Import);
             e.hand = Some(Hand::Clean);
@@ -665,7 +665,7 @@ fn lower_inner(
             font_size: None,
             align: None,
             text_color: None,
-            flow: None,
+            ..Style::default()
         };
         e.author = Some(Author::Import);
         e.hand = Some(Hand::Clean);
@@ -721,7 +721,7 @@ fn lower_inner(
                 font_size: None,
                 align: None,
                 text_color: None,
-                flow: None,
+                ..Style::default()
             };
             e.author = Some(Author::Import);
             e.hand = Some(Hand::Clean);

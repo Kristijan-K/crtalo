@@ -552,7 +552,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         let resolved_pin = geometry::resolved_pin(&index, e);
         let e = resolved_pin.as_ref();
         let strokes = if geometry::is_path(e) {
-            geometry::paths(&index, e)
+            geometry::draw_paths(&index, e)
         } else {
             Vec::new()
         };
@@ -889,10 +889,13 @@ pub(crate) fn append_batched_vector_clipped(
         // Never reached: `can_batch_vector` refuses ink. Kept so that the match stays exhaustive.
         "freehand" if ink::wants_ink(e) => shape,
         "freehand" => shapes::append_freehand(shape, &local, e, theme, strokes, version),
-        "line" | "arrow" => match strokes.first() {
-            Some(path) => shapes::append_connector(shape, &local, e, theme, path),
-            None => shape,
-        },
+        "line" | "arrow" => {
+            if strokes.is_empty() {
+                shape
+            } else {
+                shapes::append_connector(shape, &local, e, theme, strokes)
+            }
+        }
         "rect" | "ellipse" | "diamond" => shapes::append_outlined(shape, &local, e, theme),
         _ => shape,
     }
@@ -1136,10 +1139,13 @@ fn parts(
             }
             out
         }
-        "line" | "arrow" => strokes
-            .first()
-            .map(|path| shapes::connector(local, e, theme, path))
-            .unwrap_or_default(),
+        "line" | "arrow" => {
+            if strokes.is_empty() {
+                Vec::new()
+            } else {
+                shapes::connector(local, e, theme, strokes)
+            }
+        }
         "ellipse" | "diamond" if ink::wants_hand_shape(e) => {
             let mut out = ink::hand_shape(local, e, theme, mine);
             out.extend(label(local, e, theme));
@@ -1295,7 +1301,7 @@ fn expanded_parts(
         .iter()
         .flat_map(|child| {
             let strokes = if geometry::is_path(child) {
-                geometry::paths(&index, child)
+                geometry::draw_paths(&index, child)
             } else {
                 Vec::new()
             };
@@ -1486,6 +1492,13 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         align,
         text_color,
         flow,
+        smart_grid,
+        grid_step,
+        line_spacing,
+        clearance,
+        avoid_crossings,
+        pinned_segment,
+        line_jump,
     } = style;
     let bits = |v: &Option<f32>| v.map(f32::to_bits);
     (
@@ -1503,6 +1516,21 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         route,
         arrow_start,
         arrow_end,
+    )
+        .hash(state);
+    (
+        smart_grid,
+        avoid_crossings,
+        line_jump,
+        [grid_step, line_spacing, clearance].map(|v| v.to_bits()),
+        pinned_segment.map(|seg| {
+            [
+                seg[0][0].to_bits(),
+                seg[0][1].to_bits(),
+                seg[1][0].to_bits(),
+                seg[1][1].to_bits(),
+            ]
+        }),
     )
         .hash(state);
     (
