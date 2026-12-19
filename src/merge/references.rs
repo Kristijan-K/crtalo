@@ -177,6 +177,10 @@ mod tests {
         "style.font",
         "style.align",
         "style.text_color",
+        "style.flow.look",
+        "style.flow.direction",
+        "style.flow.color",
+        "style.flow.scenes[]",
         "bindings.start_anchor.mark",
         "bindings.end_anchor.mark",
         "bindings.start_port",
@@ -252,7 +256,10 @@ mod tests {
                 "corner_radius": 1.0, "roughness": 0.0, "opacity": 0.5, "fill_style": "hatch",
                 "fill_angle": 1.0, "dash": "dashed", "route": "elbow", "arrow_start": "dot",
                 "arrow_end": "arrow", "arrow_size": 1.0, "font": "hand", "font_size": 12.0,
-                "align": "left", "text_color": "#222222"},
+                "align": "left", "text_color": "#222222",
+                "flow": {"look": "comet", "speed": 90.0, "spacing": 36.0,
+                    "direction": "both", "color": "#333333", "size": 2.2,
+                    "scenes": ["s1"], "delay": 0.5}},
             "style_ref": "P-style",
             "palette": {"stamp": "s", "fill": "f", "stroke": "k", "text": "t"}
 }"##).expect("the fixture is JSON");

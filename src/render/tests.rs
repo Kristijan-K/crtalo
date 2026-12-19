@@ -3381,3 +3381,94 @@ fn table_and_lane_helpers_respect_auto_and_explicit_styles() {
     assert_eq!(dark.lane_band(&lane), dark.wash);
     assert_eq!(dark.lane_stroke(&lane), dark.border);
 }
+
+#[test]
+fn jumped_connectors_render_gaps_and_bridges_in_batches() {
+    let theme = theme(None, false);
+    let mut h = Element::new("line", 0.0, 0.0);
+    h.id = "jump-h".into();
+    (h.x, h.y) = (0.0, 0.0);
+    h.points = vec![[0.0, 100.0], [200.0, 100.0]];
+    h.style.stroke = "#000000".into();
+    h.style.line_jump = crate::scene::LineJump::Gap;
+    let mut v = Element::new("line", 0.0, 0.0);
+    v.id = "jump-v".into();
+    (v.x, v.y) = (0.0, 0.0);
+    v.points = vec![[100.0, 0.0], [100.0, 200.0]];
+    v.style.stroke = "#000000".into();
+    let mut doc = Document::default();
+    doc.elements = vec![h.clone(), v.clone()];
+    let index = Index::new(&doc);
+    let strokes = geometry::draw_paths(&index, &h);
+    assert_eq!(strokes.len(), 3, "gap pieces reach the renderer");
+    let batched = append_batched_vector(Shape::new(), &h, &strokes, [0.0, 0.0], 1.0, &theme, 2);
+    let ops = stroke_ops(&batched);
+    assert!(ops.len() >= 2, "the gap is two separate stroked pieces");
+    assert!(
+        ops.iter()
+            .all(|op| !(op.iter().any(|p| p[0] < 95.0) && op.iter().any(|p| p[0] > 105.0))),
+        "no single stroke bridges the gap: {ops:?}"
+    );
+
+    h.style.line_jump = crate::scene::LineJump::Bridge;
+    doc.elements[0] = h;
+    let index = Index::new(&doc);
+    let strokes = geometry::draw_paths(&index, &doc.elements[0]);
+    assert_eq!(strokes.len(), 2, "base route plus the bridge piece");
+    let batched = append_batched_vector(
+        Shape::new(),
+        &doc.elements[0],
+        &strokes,
+        [0.0, 0.0],
+        1.0,
+        &theme,
+        2,
+    );
+    let ops = stroke_ops(&batched);
+    assert!(
+        ops.iter()
+            .flatten()
+            .any(|p| p[0] > 90.0 && p[0] < 110.0 && p[1] < 93.0),
+        "the bridge hop is stroked above the crossing: {ops:?}"
+    );
+    assert!(
+        ops.iter().flatten().all(|p| !(p[0] > 90.0
+            && p[0] < 110.0
+            && p[1] > 100.01
+            && p[1] < 107.0)
+            || p[0] <= 2.0
+            || p[1] <= 100.01),
+        "the bridge does not dip below the line"
+    );
+
+    // A crossing change alters the drawing fingerprint, so a tile redraws the owner.
+    let mut without = doc.clone();
+    without.elements[1].points = vec![[300.0, 0.0], [300.0, 200.0]];
+    let light = theme;
+    let with_index = Index::new(&doc);
+    let without_index = Index::new(&without);
+    let with_strokes = geometry::draw_paths(&with_index, &doc.elements[0]);
+    let without_strokes = geometry::draw_paths(&without_index, &without.elements[0]);
+    assert_ne!(
+        element_fingerprint(
+            &doc.elements[0],
+            &light,
+            1.0,
+            None,
+            &with_strokes,
+            None,
+            2,
+            None
+        ),
+        element_fingerprint(
+            &without.elements[0],
+            &light,
+            1.0,
+            None,
+            &without_strokes,
+            None,
+            2,
+            None
+        )
+    );
+}

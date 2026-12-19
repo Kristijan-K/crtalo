@@ -3,6 +3,7 @@ use super::annotate;
 use super::command::Tool;
 use super::headless::fitted;
 use super::selection::{self, HANDLES, Handle};
+use super::smart_grid;
 use super::snapping::{self, set_point_guides, snap_point};
 use super::{AppState, Modal};
 use crate::geometry::{self, Point};
@@ -489,6 +490,23 @@ pub(super) enum Gesture {
         active: ActiveEdit,
         id: String,
         end: bool,
+    },
+    /// Dragging a smart elbow's interior segment handle to pin that segment on the grid.
+    PinSegment {
+        before: Document,
+        active: ActiveEdit,
+        id: String,
+        segment: usize,
+        horizontal: bool,
+        /// Route vertices at drag start, in world units.
+        route0: Vec<Point>,
+        origin: Point,
+        /// Grid step the segment snaps to (style `grid_step`, or the document grid).
+        step: f32,
+        /// Shift last applied to the live segment, in world units.
+        shift: f32,
+        /// Whether the pointer travelled past the drag threshold.
+        moved: bool,
     },
     Stroke(Pen),
     Connector {
@@ -1364,6 +1382,21 @@ impl AppState {
             }
             return;
         }
+        // Smart elbow segment handles: double-clicking the pinned segment releases it; dragging
+        // a handle pins that segment on the grid.
+        if drag.clicks >= 2
+            && let Some(id) = self.pinned_segment_double_click_at(point)
+        {
+            self.release_pinned_segment(&id);
+            return;
+        }
+        let zoom = self.store.document.viewport.zoom;
+        if let Some((id, handle)) =
+            smart_grid::hit_selected_handle(&self.store.document, &self.selected, point, zoom)
+        {
+            self.begin_pin_segment(id, handle, point);
+            return;
+        }
         if let Some(end) = self.connector_endpoint_at(point) {
             let before = self.store.document.clone();
             let id = self.selected[0].clone();
@@ -1464,6 +1497,45 @@ impl AppState {
         if !mods.shift {
             self.selected.clear();
         }
+    }
+
+    /// The selected connector's id when `point` lands on its pinned smart-grid segment, for
+    /// double-click release.
+    fn pinned_segment_double_click_at(&self, point: Point) -> Option<String> {
+        smart_grid::pinned_at(
+            &self.store.document,
+            &self.selected,
+            point,
+            self.store.document.viewport.zoom,
+        )
+    }
+
+    /// Starts a segment-pin drag for the smart elbow `handle` under the pointer.
+    fn begin_pin_segment(&mut self, id: String, handle: smart_grid::SegmentHandle, origin: Point) {
+        let before = self.store.document.clone();
+        let Some(e) = before.elements.iter().find(|e| e.id == id) else {
+            return;
+        };
+        let route0 = geometry::connector_vertices(&before, e);
+        if handle.index + 1 >= route0.len() {
+            return;
+        }
+        let step = smart_grid::grid_step(&before, e);
+        let before_key = self.alloc_snapshot_key();
+        let edited_ids: HashSet<String> = HashSet::from([id.clone()]);
+        let active = ActiveEdit::for_edited(&before, before_key, &edited_ids, &self.selected);
+        self.gesture = Some(Gesture::PinSegment {
+            before,
+            active,
+            id,
+            segment: handle.index,
+            horizontal: handle.horizontal,
+            route0,
+            origin,
+            step,
+            shift: 0.0,
+            moved: false,
+        });
     }
 
     fn begin_move(&mut self, mods: rune::Mods, point: Point) {
@@ -1749,6 +1821,39 @@ impl AppState {
                     }
                 }
             }
+            Some(Gesture::PinSegment {
+                id,
+                segment,
+                horizontal,
+                route0,
+                origin,
+                step,
+                shift,
+                moved,
+                ..
+            }) => {
+                let zoom = self.store.document.viewport.zoom;
+                if (point[0] - origin[0]).hypot(point[1] - origin[1]) * zoom
+                    > smart_grid::DRAG_SCREEN_THRESHOLD
+                {
+                    *moved = true;
+                }
+                if let Some(route) =
+                    smart_grid::dragged_route(route0, *segment, *horizontal, *origin, point, *step)
+                {
+                    let axis = usize::from(*horizontal);
+                    *shift = route[*segment][axis] - route0[*segment][axis];
+                    if let Some(e) = self
+                        .store
+                        .document
+                        .elements
+                        .iter_mut()
+                        .find(|e| &e.id == id)
+                    {
+                        smart_grid::write_route(e, &route);
+                    }
+                }
+            }
             Some(Gesture::Stroke(pen)) => {
                 if pen.move_to(point, self.store.document.viewport.zoom, mods)
                     && self.hold_to_shape()
@@ -1877,6 +1982,38 @@ impl AppState {
                     self.commit(after);
                 } else {
                     self.selected.clear();
+                }
+            }
+            Some(Gesture::PinSegment {
+                before,
+                id,
+                segment,
+                horizontal,
+                route0,
+                origin,
+                step,
+                shift,
+                moved,
+                ..
+            }) => {
+                if drag.cancelled() || !moved {
+                    self.store.document = before;
+                } else {
+                    let route = smart_grid::dragged_route(
+                        &route0, segment, horizontal, origin, point, step,
+                    )
+                    .or_else(|| smart_grid::segment_shifted_route(&route0, segment, shift))
+                    .unwrap_or_else(|| route0.clone());
+                    let mut after = std::mem::replace(&mut self.store.document, before);
+                    if segment + 1 < route.len()
+                        && let Some(e) = after.elements.iter_mut().find(|e| e.id == id.as_str())
+                    {
+                        smart_grid::write_route(e, &route);
+                        e.style.pinned_segment = Some([route[segment], route[segment + 1]]);
+                    }
+                    if self.commit(after) {
+                        self.status = "Segment pinned to grid · Ctrl+Z undo".into();
+                    }
                 }
             }
             Some(Gesture::ShapeDrag { before, id, .. }) => {
@@ -2637,6 +2774,7 @@ impl AppState {
             Gesture::Move { before, .. }
             | Gesture::Resize { before, .. }
             | Gesture::Rotate { before, .. }
+            | Gesture::PinSegment { before, .. }
             | Gesture::ConnectorPoint { before, .. }
             | Gesture::ShapeDrag { before, .. }
             | Gesture::Erase { before, .. },
@@ -3280,6 +3418,7 @@ impl AppState {
             Some(Gesture::Resize { active, .. })
             | Some(Gesture::Rotate { active, .. })
             | Some(Gesture::ConnectorPoint { active, .. })
+            | Some(Gesture::PinSegment { active, .. })
             | Some(Gesture::ShapeDrag { active, .. }) => Some(ActiveManipulation {
                 affected_set: &active.affected_set,
                 sel_bounds: &active.sel_bounds,
@@ -3289,14 +3428,24 @@ impl AppState {
         }
     }
 
-    /// The non-Move manipulation in flight (Resize, Rotate, ConnectorPoint, ShapeDrag),
-    /// for freezing the tiles on its drag-start document and redrawing only its affected
-    /// elements. 'None' during a Move (see 'active_move_indices') and when idle.
+    /// The connector id and segment index whose handle is being dragged right now, for the
+    /// selection overlay to keep that handle highlighted while the pointer moves away from it.
+    pub fn pinning_segment(&self) -> Option<(&str, usize)> {
+        match &self.gesture {
+            Some(Gesture::PinSegment { id, segment, .. }) => Some((id.as_str(), *segment)),
+            _ => None,
+        }
+    }
+
+    /// The non-Move manipulation in flight (Resize, Rotate, ConnectorPoint, PinSegment or
+    /// ShapeDrag), for freezing the tiles on its drag-start document and redrawing only its
+    /// affected elements. 'None' during a Move (see 'active_move_indices') and when idle.
     pub fn active_edit(&self) -> Option<ActiveEditView<'_>> {
         match &self.gesture {
             Some(Gesture::Resize { before, active, .. })
             | Some(Gesture::Rotate { before, active, .. })
             | Some(Gesture::ConnectorPoint { before, active, .. })
+            | Some(Gesture::PinSegment { before, active, .. })
             | Some(Gesture::ShapeDrag { before, active, .. }) => Some(ActiveEditView {
                 before,
                 before_key: active.before_key,
@@ -3448,6 +3597,13 @@ impl AppState {
         e.style.opacity = self.defaults.opacity;
         e.style.dash = self.defaults.dash;
         e.style.route = self.defaults.route;
+        e.style.corner_radius = self.defaults.corner_radius;
+        e.style.smart_grid = self.defaults.smart_grid;
+        e.style.grid_step = self.defaults.grid_step;
+        e.style.line_spacing = self.defaults.line_spacing;
+        e.style.clearance = self.defaults.clearance;
+        e.style.avoid_crossings = self.defaults.avoid_crossings;
+        e.style.line_jump = self.defaults.line_jump;
         e.style.arrow_start = self.defaults.arrow_start;
         e.style.arrow_end = self.defaults.arrow_end;
         e

@@ -2,7 +2,7 @@
 //!
 //! Rendering, hit-testing, bounds and replay all read this one description, so what is drawn,
 //! what is clickable and where connectors attach cannot drift apart. No Rune types.
-use crate::scene::{Align, Anchor, Arrowhead, Document, Element, Font, Route, Style};
+use crate::scene::{Align, Anchor, Arrowhead, Document, Element, Font, LineJump, Route, Style};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -29,17 +29,23 @@ pub const CARD_SHADOW: (f32, f32, f32) = (2.0, 10.0, 0.12);
 pub struct Index<'a> {
     elements: HashMap<&'a str, &'a Element>,
     version: u32,
+    document: &'a Document,
+    /// Connectors whose jumps were already resolved for this index. Built lazily, so a document
+    /// with no line jumps pays nothing beyond one reference for it.
+    jumps: RefCell<Option<HashMap<String, Vec<Vec<Point>>>>>,
 }
 
 impl<'a> Index<'a> {
     pub fn new(document: &'a Document) -> Self {
         Self {
             version: document.version,
+            document,
             elements: document
                 .elements
                 .iter()
                 .map(|e| (e.id.as_str(), e))
                 .collect(),
+            jumps: RefCell::new(None),
         }
     }
     pub fn get(&self, id: &str) -> Option<&'a Element> {
@@ -229,6 +235,362 @@ pub fn paths(index: &Index, e: &Element) -> Vec<Vec<Point>> {
         }
     }
     strokes
+}
+
+// Line jumps
+
+/// Radius of a bridge hop or half-gap, in world units. Stroke width can widen it.
+const JUMP_RADIUS: f32 = 8.0;
+/// Extra clear space kept between a jump and any join or endpoint of either line.
+const JUMP_CLEARANCE: f32 = 4.0;
+/// Segments whose endpoints differ by no more than this on one axis are orthogonal.
+const ORTHO_EPS: f32 = 1e-3;
+/// Polyline pieces in one side of a bridge hop.
+const BRIDGE_STEPS: usize = 12;
+
+fn jump_radius(stroke_width: f32) -> f32 {
+    JUMP_RADIUS.max(stroke_width.abs() * 2.0 + 2.0)
+}
+
+fn visible_connector(e: &Element) -> bool {
+    is_connector(e)
+        && !e.hidden
+        && e.style.opacity > 0.0
+        && e.style.stroke_width > 0.0
+        && e.style.stroke != "transparent"
+}
+
+fn wants_jump(e: &Element) -> bool {
+    e.style.line_jump != LineJump::None
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OrthSeg {
+    segment: usize,
+    horizontal: bool,
+    a: Point,
+    b: Point,
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct JumpEvent {
+    segment: usize,
+    /// Distance from the segment's start to the crossing.
+    t: f32,
+}
+
+fn orth_segments(path: &[Point]) -> Vec<OrthSeg> {
+    let mut out = Vec::new();
+    for (i, w) in path.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if !len.is_finite() || len <= ORTHO_EPS {
+            continue;
+        }
+        let horizontal = dy.abs() <= ORTHO_EPS;
+        let vertical = dx.abs() <= ORTHO_EPS;
+        if horizontal == vertical {
+            continue;
+        }
+        out.push(OrthSeg {
+            segment: i,
+            horizontal,
+            a,
+            b,
+            min_x: a[0].min(b[0]),
+            max_x: a[0].max(b[0]),
+            min_y: a[1].min(b[1]),
+            max_y: a[1].max(b[1]),
+        });
+    }
+    out
+}
+
+/// Where a horizontal segment and a vertical segment cross, if they do.
+fn orthogonal_crossing(h: &OrthSeg, v: &OrthSeg) -> Option<Point> {
+    let p = [v.a[0], h.a[1]];
+    if !p[0].is_finite() || !p[1].is_finite() {
+        return None;
+    }
+    (p[0] >= h.min_x - ORTHO_EPS
+        && p[0] <= h.max_x + ORTHO_EPS
+        && p[1] >= v.min_y - ORTHO_EPS
+        && p[1] <= v.max_y + ORTHO_EPS)
+        .then_some(p)
+}
+
+/// Distance along `seg` (from `a` towards `b`) of a point on it.
+fn segment_t(seg: &OrthSeg, p: Point) -> f32 {
+    let (dx, dy) = (seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]);
+    let len = dx.hypot(dy).max(1e-6);
+    ((p[0] - seg.a[0]) * dx + (p[1] - seg.a[1]) * dy) / len
+}
+
+/// Whether `p` keeps `clearance` away from every vertex (endpoint or join) of `path`.
+fn clear_of_joins(path: &[Point], p: Point, clearance: f32) -> bool {
+    path.iter().all(|&v| distance(v, p) >= clearance)
+}
+
+/// Collects the jump each owning connector must draw for its crossings with the others.
+/// When both connectors ask for a jump, the horizontal one owns the crossing, so exactly one
+/// connector draws it and the choice does not depend on document or paint order.
+fn collect_jump_events(entries: &[(&Element, Vec<Point>)]) -> Vec<Vec<JumpEvent>> {
+    let segments: Vec<Vec<OrthSeg>> = entries.iter().map(|(_, p)| orth_segments(p)).collect();
+    let mut events: Vec<Vec<JumpEvent>> = vec![Vec::new(); entries.len()];
+    // Only pairs with at least one jumping connector need checking. Legacy documents therefore
+    // never enter this loop, and a single jumping connector is linear in the other connectors.
+    let active: Vec<usize> = (0..entries.len())
+        .filter(|&i| wants_jump(entries[i].0))
+        .collect();
+    for &i in &active {
+        let ei = entries[i].0;
+        let pi = &entries[i].1;
+        for j in 0..entries.len() {
+            if j == i {
+                continue;
+            }
+            let ej = entries[j].0;
+            let wants_j = wants_jump(ej);
+            if wants_j && j < i {
+                continue;
+            }
+            let pj = &entries[j].1;
+            for si in &segments[i] {
+                for sj in &segments[j] {
+                    if si.horizontal == sj.horizontal {
+                        continue;
+                    }
+                    let (h, v) = if si.horizontal { (si, sj) } else { (sj, si) };
+                    let Some(at) = orthogonal_crossing(h, v) else {
+                        continue;
+                    };
+                    // One owner per crossing: the only requester, or the horizontal connector
+                    // when both request it. That choice is independent of paint and document order.
+                    let owner_is_i = !wants_j || si.horizontal;
+                    let (owner_el, other_el, owner_seg, owner_idx) = if owner_is_i {
+                        (ei, ej, *si, i)
+                    } else {
+                        (ej, ei, *sj, j)
+                    };
+                    let owner_r = jump_radius(owner_el.style.stroke_width);
+                    let other_r = if wants_jump(other_el) {
+                        jump_radius(other_el.style.stroke_width)
+                    } else {
+                        0.0
+                    };
+                    let clearance = owner_r.max(other_r) + JUMP_CLEARANCE;
+                    if !clear_of_joins(pi, at, clearance) || !clear_of_joins(pj, at, clearance) {
+                        continue;
+                    }
+                    let t = segment_t(&owner_seg, at);
+                    if !t.is_finite() || t <= 0.0 {
+                        continue;
+                    }
+                    events[owner_idx].push(JumpEvent {
+                        segment: owner_seg.segment,
+                        t,
+                    });
+                }
+            }
+        }
+    }
+    events
+}
+
+/// Sorts events along the path and drops any that would overlap an earlier jump on the same
+/// segment (several connectors crossing at one point get one jump, not stacked jumps).
+fn filter_events(mut events: Vec<JumpEvent>, radius: f32) -> Vec<JumpEvent> {
+    events.sort_by(|a, b| a.segment.cmp(&b.segment).then_with(|| a.t.total_cmp(&b.t)));
+    let mut out: Vec<JumpEvent> = Vec::new();
+    for ev in events {
+        if let Some(prev) = out.last()
+            && prev.segment == ev.segment
+            && (ev.t - prev.t).abs() < radius * 2.0 + 2.0
+        {
+            continue;
+        }
+        out.push(ev);
+    }
+    out
+}
+
+fn push_point(points: &mut Vec<Point>, p: Point) {
+    if points.last().is_none_or(|&q| distance(q, p) > 1e-4) {
+        points.push(p);
+    }
+}
+
+fn lerp(a: Point, b: Point, k: f32) -> Point {
+    [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]
+}
+
+/// Rewrites the resolved connector route with its jumps. A bridge replaces the straight stretch
+/// with a semicircular hop on the fixed side of its axis (up for horizontal, right for vertical);
+/// a gap splits the route into separate open polylines.
+fn apply_jumps(base: &[Point], e: &Element, events: &[JumpEvent]) -> Vec<Vec<Point>> {
+    if base.is_empty() || events.is_empty() || e.style.line_jump == LineJump::None {
+        return vec![base.to_vec()];
+    }
+    let radius = jump_radius(e.style.stroke_width);
+    let mut pieces: Vec<Vec<Point>> = Vec::new();
+    let mut current: Vec<Point> = vec![base[0]];
+    let mut next_event = 0usize;
+    for (segment, w) in base.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if !len.is_finite() || len <= ORTHO_EPS {
+            push_point(&mut current, b);
+            continue;
+        }
+        let dir = [dx / len, dy / len];
+        let horizontal = dy.abs() <= ORTHO_EPS && dx.abs() > ORTHO_EPS;
+        let normal = if horizontal { [0.0, -1.0] } else { [1.0, 0.0] };
+        while next_event < events.len() && events[next_event].segment < segment {
+            next_event += 1;
+        }
+        let mut k = next_event;
+        while k < events.len() && events[k].segment == segment {
+            let ev = events[k];
+            let half = radius.min(ev.t).min(len - ev.t).max(0.0);
+            if half > 0.0 {
+                let t0 = (ev.t - half).clamp(0.0, len);
+                let t1 = (ev.t + half).clamp(0.0, len);
+                let from = lerp(a, b, t0 / len);
+                let to = lerp(a, b, t1 / len);
+                let center = [a[0] + dir[0] * ev.t, a[1] + dir[1] * ev.t];
+                match e.style.line_jump {
+                    LineJump::Bridge => {
+                        push_point(&mut current, from);
+                        for step in 1..=BRIDGE_STEPS {
+                            let angle = std::f32::consts::PI * step as f32 / BRIDGE_STEPS as f32;
+                            let (sin, cos) = angle.sin_cos();
+                            let p = [
+                                center[0] - dir[0] * half * cos + normal[0] * half * sin,
+                                center[1] - dir[1] * half * cos + normal[1] * half * sin,
+                            ];
+                            push_point(&mut current, p);
+                        }
+                        push_point(&mut current, to);
+                    }
+                    LineJump::Gap => {
+                        push_point(&mut current, from);
+                        if current.len() >= 2 {
+                            pieces.push(std::mem::take(&mut current));
+                        } else {
+                            current.clear();
+                        }
+                        current.push(to);
+                    }
+                    LineJump::None => {}
+                }
+            }
+            k += 1;
+        }
+        next_event = k;
+        push_point(&mut current, b);
+    }
+    if current.len() >= 2 {
+        pieces.push(current);
+    }
+    if pieces.is_empty() {
+        vec![base.to_vec()]
+    } else {
+        pieces
+    }
+}
+
+fn jumped_paths(base: Vec<Point>, e: &Element, events: Vec<JumpEvent>) -> Vec<Vec<Point>> {
+    let list = filter_events(events, jump_radius(e.style.stroke_width));
+    if list.is_empty() {
+        return vec![base];
+    }
+    let pieces = apply_jumps(&base, e, &list);
+    if pieces.len() == 1 && pieces[0] == base {
+        vec![base]
+    } else {
+        let mut out = Vec::with_capacity(pieces.len() + 1);
+        out.push(base);
+        out.extend(pieces);
+        out
+    }
+}
+
+fn build_jump_cache(index: &Index) -> HashMap<String, Vec<Vec<Point>>> {
+    let entries: Vec<(&Element, Vec<Point>)> = index
+        .document
+        .elements
+        .iter()
+        .filter(|e| visible_connector(e))
+        .filter_map(|e| {
+            let path = connector(index, e);
+            (path.len() >= 2).then_some((e, path))
+        })
+        .collect();
+    let mut events = collect_jump_events(&entries);
+    let mut cache = HashMap::new();
+    for (i, (e, base)) in entries.into_iter().enumerate() {
+        if !wants_jump(e) {
+            continue;
+        }
+        cache.insert(
+            e.id.clone(),
+            jumped_paths(base, e, std::mem::take(&mut events[i])),
+        );
+    }
+    cache
+}
+
+fn indexed_jump_paths(index: &Index, id: &str) -> Option<Vec<Vec<Point>>> {
+    {
+        let cached = index.jumps.borrow();
+        if let Some(cache) = cached.as_ref() {
+            return cache.get(id).cloned();
+        }
+    }
+    let cache = build_jump_cache(index);
+    let found = cache.get(id).cloned();
+    *index.jumps.borrow_mut() = Some(cache);
+    found
+}
+
+/// The paths a drawing uses for `element`, in world coordinates. For an element that is not a
+/// jumped connector this is exactly [`paths`]. A connector with jumps keeps its full resolved
+/// route first (for arrowheads, labels, bounds and hit testing), followed by the pieces that are
+/// actually stroked: one piece carrying a bridge arc, or the separate pieces around a gap.
+/// Legacy connectors have a single entry, so no jump work is done for them.
+pub fn draw_paths(index: &Index, e: &Element) -> Vec<Vec<Point>> {
+    if !is_connector(e) || !wants_jump(e) {
+        return paths(index, e);
+    }
+    if let Some(cached) = indexed_jump_paths(index, &e.id) {
+        return cached;
+    }
+    let base = connector(index, e);
+    if base.len() < 2 {
+        return if base.is_empty() {
+            Vec::new()
+        } else {
+            vec![base]
+        };
+    }
+    let mut entries: Vec<(&Element, Vec<Point>)> = vec![(e, base.clone())];
+    for other in &index.document.elements {
+        if other.id == e.id || std::ptr::eq(other, e) || !visible_connector(other) {
+            continue;
+        }
+        let path = connector(index, other);
+        if path.len() >= 2 {
+            entries.push((other, path));
+        }
+    }
+    let mut events = collect_jump_events(&entries);
+    jumped_paths(base, e, std::mem::take(&mut events[0]))
 }
 
 /// SVG path data as polylines in its own coordinates. Bad data gives nothing.
@@ -859,6 +1221,75 @@ pub fn connector_shaft(path: &[Point], kinds: [Arrowhead; 2], trims: [f32; 2]) -
         }
     }
     out.push(along(path, total - end));
+    out
+}
+
+/// Like [`connector_shaft`] for a connector drawn as several pieces (a gapped line, or a bridge
+/// whose arc is part of one piece). Only the outer ends are trimmed; interior pieces stay whole.
+pub fn connector_shafts(
+    pieces: &[Vec<Point>],
+    kinds: [Arrowhead; 2],
+    trims: [f32; 2],
+) -> Vec<Vec<Point>> {
+    if pieces.len() <= 1 {
+        return pieces
+            .first()
+            .map(|path| {
+                let shaft = connector_shaft(path, kinds, trims);
+                if shaft.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![shaft]
+                }
+            })
+            .unwrap_or_default();
+    }
+    let total: f32 = pieces.iter().map(|p| path_length(p)).sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    let hollow = kinds
+        .iter()
+        .any(|k| matches!(k, Arrowhead::ZeroOrOne | Arrowhead::ZeroOrMany));
+    let limit = if hollow { total } else { total * 0.45 };
+    let start = trims[0].min(limit).max(0.0);
+    let end = trims[1].min(limit).max(0.0);
+    if start + end >= total {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut elapsed = 0.0_f32;
+    for piece in pieces {
+        let len = path_length(piece);
+        if len <= 0.0 {
+            continue;
+        }
+        let piece_start = elapsed;
+        let piece_end = elapsed + len;
+        elapsed = piece_end;
+        let (keep_from, keep_to) = (start.max(piece_start), (total - end).min(piece_end));
+        if keep_to <= keep_from + 1e-4 {
+            continue;
+        }
+        let (from, to) = (keep_from - piece_start, keep_to - piece_start);
+        let trimmed = if from <= 1e-4 && to >= len - 1e-4 {
+            piece.clone()
+        } else {
+            let mut part = vec![along(piece, from)];
+            let mut done = 0.0_f32;
+            for w in piece.windows(2) {
+                done += distance(w[0], w[1]);
+                if done > from + 1e-4 && done < to - 1e-4 {
+                    push_point(&mut part, w[1]);
+                }
+            }
+            push_point(&mut part, along(piece, to));
+            part
+        };
+        if trimmed.len() >= 2 {
+            out.push(trimmed);
+        }
+    }
     out
 }
 
@@ -1683,9 +2114,12 @@ fn ink_key(e: &Element) -> u64 {
         font_size: _,
         align: _,
         text_color: _,
+        flow,
+        ..
     } = style;
     let mut state = DefaultHasher::new();
     (id, kind, brush, hand, smooth, closed, d, time_ms).hash(&mut state);
+    crate::flow::hash_optional_flow(flow.as_ref(), &mut state);
     [*x, *y, *w, *h, *rotation, *stroke_width]
         .map(f32::to_bits)
         .hash(&mut state);
@@ -2082,5 +2516,259 @@ mod pin_mark_tests {
         doc.elements[1].bindings = None;
         let index = Index::new(&doc);
         assert!(detach_pin(&index, &doc.elements[1]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod line_jump_tests {
+    use super::*;
+    use crate::scene::{Bindings, LineJump};
+
+    fn polyline(id: &str, points: Vec<Point>, jump: LineJump) -> Element {
+        let mut e = Element::new("line", 0.0, 0.0);
+        e.id = id.into();
+        (e.x, e.y) = (0.0, 0.0);
+        e.points = points;
+        e.style.line_jump = jump;
+        e
+    }
+
+    fn document(elements: Vec<Element>) -> Document {
+        Document {
+            elements,
+            ..Document::default()
+        }
+    }
+
+    fn has_point_near(path: &[Point], target: Point, tol: f32) -> bool {
+        path.iter().any(|&p| distance(p, target) <= tol)
+    }
+
+    #[test]
+    fn legacy_connectors_draw_exactly_as_before_without_touching_jump_cache() {
+        let h = polyline("h", vec![[0.0, 100.0], [200.0, 100.0]], LineJump::None);
+        let v = polyline("v", vec![[100.0, 0.0], [100.0, 200.0]], LineJump::None);
+        let doc = document(vec![h, v]);
+        let index = Index::new(&doc);
+        let drawn = draw_paths(&index, &doc.elements[0]);
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0], paths(&index, &doc.elements[0])[0]);
+        assert_eq!(drawn, vec![vec![[0.0, 100.0], [200.0, 100.0]]]);
+        assert!(
+            index.jumps.borrow().is_none(),
+            "legacy rendering must not build the jump cache"
+        );
+    }
+
+    #[test]
+    fn a_gap_splits_the_owning_line_around_the_crossing_and_keeps_bindings_hit_testing() {
+        let h = polyline("h", vec![[0.0, 100.0], [200.0, 100.0]], LineJump::Gap);
+        let v = polyline("v", vec![[100.0, 0.0], [100.0, 200.0]], LineJump::None);
+        let doc = document(vec![h, v]);
+        let index = Index::new(&doc);
+        let base = arrow_points(&doc, &doc.elements[0]);
+        let drawn = draw_paths(&index, &doc.elements[0]);
+        assert_eq!(drawn.len(), 3, "base route plus the two sides of the gap");
+        assert_eq!(drawn[0], base, "the complete route stays first");
+        let (left, right) = (&drawn[1], &drawn[2]);
+        assert_eq!(left.first(), Some(&[0.0, 100.0]));
+        assert_eq!(right.last(), Some(&[200.0, 100.0]));
+        assert!(left.last().unwrap()[0] < 100.0 - 5.0);
+        assert!(right.first().unwrap()[0] > 100.0 + 5.0);
+        assert!(
+            left.windows(2)
+                .chain(right.windows(2))
+                .all(|w| !(w[0][0] <= 100.0 && w[1][0] >= 100.0)),
+            "nothing is stroked across the crossing"
+        );
+        // The other line is untouched, and the owning line is still hit on its full route.
+        let other = draw_paths(&index, &doc.elements[1]);
+        assert_eq!(other, vec![vec![[100.0, 0.0], [100.0, 200.0]]]);
+        assert!(touches(&index, &doc.elements[0], [100.0, 100.0], 1.0));
+        assert_eq!(arrow_points(&doc, &doc.elements[0]), base);
+    }
+
+    #[test]
+    fn a_horizontal_bridge_hops_over_the_crossing_and_a_vertical_one_hops_right() {
+        let h = polyline("h", vec![[0.0, 100.0], [200.0, 100.0]], LineJump::Bridge);
+        let v = polyline("v", vec![[100.0, 0.0], [100.0, 200.0]], LineJump::None);
+        let doc = document(vec![h, v]);
+        let index = Index::new(&doc);
+        let drawn = draw_paths(&index, &doc.elements[0]);
+        assert_eq!(drawn.len(), 2, "base route plus the bridged piece");
+        assert_eq!(drawn[0], vec![[0.0, 100.0], [200.0, 100.0]]);
+        let piece = &drawn[1];
+        assert!(piece.len() > 10, "the bridge is an arc polyline");
+        assert_eq!(piece.first(), Some(&[0.0, 100.0]));
+        assert_eq!(piece.last(), Some(&[200.0, 100.0]));
+        let r = jump_radius(2.0);
+        assert!(
+            has_point_near(piece, [100.0, 100.0 - r], 0.05),
+            "the horizontal bridge hops upward: {piece:?}"
+        );
+        assert!(piece.iter().all(|p| p[1] <= 100.001));
+        assert!(piece.iter().all(|p| p[0] >= 0.0 && p[0] <= 200.0));
+
+        let h2 = polyline("h2", vec![[0.0, 100.0], [200.0, 100.0]], LineJump::None);
+        let v2 = polyline("v2", vec![[100.0, 0.0], [100.0, 200.0]], LineJump::Bridge);
+        let doc = document(vec![h2, v2]);
+        let index = Index::new(&doc);
+        let drawn = draw_paths(&index, &doc.elements[1]);
+        assert_eq!(drawn.len(), 2);
+        assert_eq!(drawn[0], vec![[100.0, 0.0], [100.0, 200.0]]);
+        let piece = &drawn[1];
+        assert!(
+            has_point_near(piece, [100.0 + r, 100.0], 0.05),
+            "the vertical bridge hops right: {piece:?}"
+        );
+        assert_eq!(piece.first(), Some(&[100.0, 0.0]));
+        assert_eq!(piece.last(), Some(&[100.0, 200.0]));
+    }
+
+    #[test]
+    fn both_connectors_asking_for_a_jump_still_give_it_exactly_one_owner() {
+        let h = polyline("h", vec![[0.0, 100.0], [200.0, 100.0]], LineJump::Gap);
+        let v = polyline("v", vec![[100.0, 0.0], [100.0, 200.0]], LineJump::Bridge);
+        // Swap document order: the horizontal line owns the crossing either way.
+        for elements in [vec![h.clone(), v.clone()], vec![v.clone(), h.clone()]] {
+            let doc = document(elements);
+            let index = Index::new(&doc);
+            let hd = draw_paths(&index, &doc.elements.iter().find(|e| e.id == "h").unwrap());
+            let vd = draw_paths(&index, &doc.elements.iter().find(|e| e.id == "v").unwrap());
+            assert_eq!(hd.len(), 3, "horizontal owns the gap");
+            assert_eq!(vd.len(), 1, "vertical passes straight through");
+        }
+        // Only one of them asking still gives that connector the jump.
+        let h = polyline("h", vec![[0.0, 100.0], [200.0, 100.0]], LineJump::None);
+        let v = polyline("v", vec![[100.0, 0.0], [100.0, 200.0]], LineJump::Gap);
+        let doc = document(vec![h, v]);
+        let index = Index::new(&doc);
+        assert_eq!(draw_paths(&index, &doc.elements[0]).len(), 1);
+        assert_eq!(draw_paths(&index, &doc.elements[1]).len(), 3);
+    }
+
+    #[test]
+    fn jumps_are_skipped_at_endpoints_corners_and_shared_joins() {
+        // Crossing only 10 units from the horizontal line's end: inside the join clearance.
+        let h = polyline("h", vec![[0.0, 100.0], [110.0, 100.0]], LineJump::Gap);
+        let v = polyline("v", vec![[100.0, 0.0], [100.0, 200.0]], LineJump::None);
+        let doc = document(vec![h, v]);
+        let index = Index::new(&doc);
+        assert_eq!(draw_paths(&index, &doc.elements[0]).len(), 1);
+
+        // Crossing 5 units from the horizontal line's elbow corner: no gap there either.
+        let bent = polyline(
+            "bent",
+            vec![[0.0, 100.0], [100.0, 100.0], [100.0, 200.0]],
+            LineJump::Gap,
+        );
+        let crossing = polyline("cross", vec![[95.0, 0.0], [95.0, 200.0]], LineJump::None);
+        let doc = document(vec![bent, crossing]);
+        let index = Index::new(&doc);
+        assert_eq!(draw_paths(&index, &doc.elements[0]).len(), 1);
+
+        // A crossing right on the other connector's corner is not jumped either.
+        let bent = polyline(
+            "bent",
+            vec![[0.0, 110.0], [100.0, 110.0], [100.0, 200.0]],
+            LineJump::None,
+        );
+        let owner = polyline(
+            "owner",
+            vec![[100.0, 0.0], [100.0, 200.0]],
+            LineJump::Bridge,
+        );
+        let doc = document(vec![bent, owner]);
+        let index = Index::new(&doc);
+        assert_eq!(draw_paths(&index, &doc.elements[1]).len(), 1);
+    }
+
+    #[test]
+    fn only_orthogonal_interior_crossings_jump() {
+        // A slanted line crossing the horizontal one is not an orthogonal crossing.
+        let h = polyline("h", vec![[0.0, 100.0], [200.0, 100.0]], LineJump::Bridge);
+        let slant = polyline("s", vec![[50.0, 0.0], [150.0, 200.0]], LineJump::None);
+        let doc = document(vec![h, slant]);
+        let index = Index::new(&doc);
+        assert_eq!(draw_paths(&index, &doc.elements[0]).len(), 1);
+
+        // Collinear overlaps are not crossings either.
+        let a = polyline("a", vec![[0.0, 100.0], [200.0, 100.0]], LineJump::Gap);
+        let b = polyline("b", vec![[100.0, 100.0], [300.0, 100.0]], LineJump::None);
+        let doc = document(vec![a, b]);
+        let index = Index::new(&doc);
+        assert_eq!(draw_paths(&index, &doc.elements[0]).len(), 1);
+    }
+
+    #[test]
+    fn several_crossings_on_one_line_get_ordered_non_overlapping_jumps() {
+        let h = polyline("h", vec![[0.0, 100.0], [300.0, 100.0]], LineJump::Gap);
+        let v1 = polyline("v1", vec![[60.0, 0.0], [60.0, 200.0]], LineJump::None);
+        let v2 = polyline("v2", vec![[240.0, 0.0], [240.0, 200.0]], LineJump::None);
+        // A third line crosses almost on top of the first: it must not stack a second gap.
+        let v3 = polyline("v3", vec![[64.0, 0.0], [64.0, 200.0]], LineJump::None);
+        let doc = document(vec![h, v1, v2, v3]);
+        let index = Index::new(&doc);
+        let drawn = draw_paths(&index, &doc.elements[0]);
+        assert_eq!(drawn.len(), 4, "base route plus three pieces for two gaps");
+        assert_eq!(drawn[1].first(), Some(&[0.0, 100.0]));
+        assert!((drawn[1].last().unwrap()[0] - 52.0).abs() < 0.01);
+        assert!((drawn[2].first().unwrap()[0] - 68.0).abs() < 0.01);
+        assert!((drawn[2].last().unwrap()[0] - 232.0).abs() < 0.01);
+        assert!((drawn[3].first().unwrap()[0] - 248.0).abs() < 0.01);
+        assert_eq!(drawn[3].last(), Some(&[300.0, 100.0]));
+    }
+
+    #[test]
+    fn a_bound_jumping_arrow_keeps_its_target_anchors() {
+        let mut a = Element::new("rect", 0.0, 0.0);
+        a.id = "a".into();
+        (a.x, a.y, a.w, a.h) = (40.0, 80.0, 40.0, 40.0);
+        let mut b = Element::new("rect", 0.0, 0.0);
+        b.id = "b".into();
+        (b.x, b.y, b.w, b.h) = (320.0, 80.0, 40.0, 40.0);
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "jumping-arrow".into();
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (0.0, 0.0, 1.0, 1.0);
+        arrow.points = vec![[0.0, 0.0], [1.0, 1.0]];
+        arrow.bindings = Some(Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Bindings::default()
+        });
+        arrow.style.line_jump = LineJump::Gap;
+        let v = polyline("v", vec![[200.0, 0.0], [200.0, 200.0]], LineJump::None);
+        let doc = document(vec![a, b, arrow, v]);
+        let index = Index::new(&doc);
+        let arrow = &doc.elements[2];
+        let base = arrow_points(&doc, arrow);
+        assert_eq!(base[0], [80.0, 100.0]);
+        assert!(distance(base[base.len() - 1], [320.0, 100.0]) < 0.01);
+        let drawn = draw_paths(&index, arrow);
+        assert_eq!(drawn.len(), 3, "bound arrow still gets its gap");
+        assert_eq!(drawn[0], base, "the base route keeps its bound endpoints");
+        assert_eq!(drawn[1].first(), Some(&base[0]));
+        assert_eq!(drawn[2].last(), Some(&base[base.len() - 1]));
+        assert!(touches(&index, arrow, [80.0, 100.0], 1.0));
+        assert!(touches(
+            &index,
+            arrow,
+            [base[base.len() - 1][0], base[base.len() - 1][1]],
+            1.0
+        ));
+    }
+
+    #[test]
+    fn connector_shafts_trim_only_the_outer_ends_of_jumped_pieces() {
+        let pieces = vec![
+            vec![[0.0, 0.0], [80.0, 0.0]],
+            vec![[120.0, 0.0], [200.0, 0.0]],
+        ];
+        let shaft = connector_shafts(&pieces, [Arrowhead::None, Arrowhead::None], [10.0, 20.0]);
+        assert_eq!(shaft.len(), 2);
+        assert_eq!(shaft[0], vec![[10.0, 0.0], [80.0, 0.0]]);
+        assert_eq!(shaft[1], vec![[120.0, 0.0], [180.0, 0.0]]);
+        let whole = connector_shafts(&pieces, [Arrowhead::None, Arrowhead::None], [0.0, 0.0]);
+        assert_eq!(whole, pieces);
     }
 }

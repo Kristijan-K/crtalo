@@ -542,8 +542,10 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&i
 }
 
 fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
-    let paths = geometry::paths(index, e);
-    let Some(path) = paths.first() else { return };
+    let paths = geometry::draw_paths(index, e);
+    let Some(path) = paths.first().filter(|p| p.len() >= 2) else {
+        return;
+    };
     let Some(width) = (e.style.stroke_width > 0.0).then_some(e.style.stroke_width) else {
         return;
     };
@@ -559,8 +561,19 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
         geometry::element_head(e, heads[1], path),
     ];
     // Leave room for the head rather than painting over it.
-    let body = geometry::connector_shaft(path, heads, [ends[0].trim, ends[1].trim]);
-    stroke_path(out, &body, false, color, width);
+    let body: Vec<Vec<Point>> = if paths.len() > 1 {
+        geometry::connector_shafts(&paths[1..], heads, [ends[0].trim, ends[1].trim])
+    } else {
+        let shaft = geometry::connector_shaft(path, heads, [ends[0].trim, ends[1].trim]);
+        if shaft.is_empty() {
+            Vec::new()
+        } else {
+            vec![shaft]
+        }
+    };
+    for part in &body {
+        stroke_path(out, part, false, color, width);
+    }
     for head in &ends {
         for s in &head.strokes {
             stroke_path(out, s, false, color, width);
@@ -1330,6 +1343,73 @@ mod tests {
         assert!(
             result.contains(&format!("d='{expected}'")),
             "export lost the scaled arrowhead: {result}"
+        );
+    }
+
+    #[test]
+    fn connectors_export_gaps_and_bridge_hops() {
+        let mut h = Element::new("line", 0.0, 0.0);
+        h.id = "export-h".into();
+        (h.x, h.y) = (0.0, 0.0);
+        h.points = vec![[0.0, 100.0], [200.0, 100.0]];
+        h.style.stroke = "#000000".into();
+        h.style.line_jump = crate::scene::LineJump::Gap;
+        let mut v = Element::new("line", 0.0, 0.0);
+        v.id = "export-v".into();
+        (v.x, v.y) = (0.0, 0.0);
+        v.points = vec![[100.0, 0.0], [100.0, 200.0]];
+        v.style.stroke = "#000000".into();
+        let mut doc = Document::default();
+        doc.elements = vec![h.clone(), v];
+        let viewport = Viewport::default();
+        let export = |doc: &Document| {
+            svg(
+                doc,
+                &Options {
+                    viewport: &viewport,
+                    size: [300.0, 250.0],
+                    dark: false,
+                    paper: None,
+                    only: None,
+                    assets: &[],
+                    mine: None,
+                },
+            )
+        };
+        let gap = export(&doc);
+        assert_eq!(
+            gap.matches("fill='none' stroke=").count(),
+            3,
+            "the gapped line exports as two open paths beside the crossing line: {gap}"
+        );
+        assert!(
+            gap.contains("M0.00 100.00 L92.00 100.00"),
+            "the gap ends before the crossing: {gap}"
+        );
+        assert!(
+            gap.contains("M108.00 100.00 L200.00 100.00"),
+            "the gap resumes after the crossing: {gap}"
+        );
+        assert!(
+            gap.contains("M100.00 0.00 L100.00 200.00"),
+            "the line underneath is not cut: {gap}"
+        );
+
+        h.style.line_jump = crate::scene::LineJump::Bridge;
+        doc.elements[0] = h;
+        let bridge = export(&doc);
+        assert_eq!(
+            bridge.matches("fill='none' stroke=").count(),
+            2,
+            "the bridged line exports as one continuous path: {bridge}"
+        );
+        assert!(
+            bridge.contains("100.00 92.00"),
+            "the exported hop reaches its apex above the crossing: {bridge}"
+        );
+        assert!(
+            bridge.contains("M100.00 0.00 L100.00 200.00"),
+            "the line underneath is still straight: {bridge}"
         );
     }
 

@@ -19,6 +19,11 @@ pub const VERSION: u32 = 2;
 /// the version only tells the file format apart.
 pub const EMBEDDED_VERSION: u32 = 3;
 
+/// The tag for connector smart-grid routing settings on elements: the smart-grid fields of
+/// `scene::Style` (`smart_grid`, `grid_step`, `line_spacing`, `clearance`, `avoid_crossings`,
+/// `pinned_segment`, `line_jump`). An older build would drop them when it writes the drawing, so
+/// a drawing that uses them records this tag.
+pub const SMART_GRID_FEATURE: &str = "connector-smart-grid";
 /// The feature tags this build understands. A feature is a field, or a value of a field, that an
 /// older build would silently drop when it writes the drawing back. Such a field gets a tag here.
 /// Whenever a document uses the field, [`required_features`] adds the tag to `requires`, so an
@@ -29,6 +34,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     SLIDE_INTROS_FEATURE,
     SPEAKER_NOTES_FEATURE,
     COMPONENTS_FEATURE,
+    SMART_GRID_FEATURE,
 ];
 
 /// The tag for slide timing and presenter-bar settings: a scene's `show_for` and `meta.slides`.
@@ -83,6 +89,13 @@ pub fn required_features(document: &Document) -> BTreeSet<String> {
     }
     if crate::components::uses_components(document) {
         features.insert(COMPONENTS_FEATURE.to_string());
+    }
+    if document
+        .elements
+        .iter()
+        .any(|e| e.style.has_smart_grid_settings())
+    {
+        features.insert(SMART_GRID_FEATURE.to_string());
     }
     features
 }
@@ -198,6 +211,25 @@ names!(
 );
 names!(Dash { Solid = "solid", Dashed = "dashed", Dotted = "dotted" });
 names!(Route { Straight = "straight", Curved = "curved", Elbow = "elbow" });
+names!(
+    /// How a routed connector draws a crossing with another routed connector.
+    LineJump { None = "none", Bridge = "bridge", Gap = "gap" }
+);
+
+/// Default smart-grid routing step: zero follows the document's `meta.grid_size`.
+pub const DEFAULT_GRID_STEP: f32 = 0.0;
+/// Default distance between parallel smart-grid routes, in world units.
+pub const DEFAULT_LINE_SPACING: f32 = 16.0;
+/// Default minimum distance smart routes keep from shapes and other routes, in world units.
+pub const DEFAULT_CLEARANCE: f32 = 24.0;
+/// The radius a new connector's elbow corners start with (the Round preset).
+pub const DEFAULT_ELBOW_CORNER_RADIUS: f32 = 16.0;
+/// Preset elbow corner radii, in world units, as `(name, radius)`: Sharp, Soft and Round.
+pub const ELBOW_CORNER_PRESETS: &[(&str, f32)] = &[
+    ("Sharp", 0.0),
+    ("Soft", 8.0),
+    ("Round", DEFAULT_ELBOW_CORNER_RADIUS),
+];
 names!(Arrowhead { Arrow = "arrow", None = "none", Triangle = "triangle", Dot = "dot", Bar = "bar", Diamond = "diamond", One = "one", Many = "many", ZeroOrOne = "0..1", ExactlyOne = "1", ZeroOrMany = "0..*", OneOrMany = "1..*" });
 names!(Font { Sans = "sans", Hand = "hand", Mono = "mono", Serif = "serif" });
 names!(Align { Center = "center", Left = "left", Right = "right" });
@@ -798,6 +830,62 @@ pub struct SourceData {
     pub text: String,
 }
 
+names!(FlowLook { Dots = "dots", Dashes = "dashes", Comet = "comet", Pulse = "pulse" });
+names!(FlowDirection { Forward = "forward", Reverse = "reverse", Both = "both" });
+
+/// Particles moving along a connector. Absent means no flow.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Flow {
+    #[serde(default, skip_serializing_if = "FlowLook::is_default")]
+    pub look: FlowLook,
+    /// World units per second along the path. 5..=1000, default 90.
+    #[serde(default = "flow_speed")]
+    pub speed: f32,
+    /// World units between particles. 8..=2000, default 36. `pulse` ignores it (one particle).
+    #[serde(default = "flow_spacing")]
+    pub spacing: f32,
+    #[serde(default, skip_serializing_if = "FlowDirection::is_default")]
+    pub direction: FlowDirection,
+    /// Particle colour; absent = the connector's stroke. `#rrggbb` or `$token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Particle size as a multiple of the stroke width. 1..=6, default 2.2.
+    #[serde(default = "flow_size")]
+    pub size: f32,
+    /// Scene ids during which the flow runs in presentations and scene replays. Empty = always.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<String>,
+    /// Seconds after its scene starts (or after the connector is drawn in a replay) before the
+    /// flow starts. 0..=60, default 0. Lets a slide show A→B, then B→C.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub delay: f32,
+}
+
+impl Default for Flow {
+    fn default() -> Self {
+        Self {
+            look: FlowLook::Dots,
+            speed: flow_speed(),
+            spacing: flow_spacing(),
+            direction: FlowDirection::Forward,
+            color: None,
+            size: flow_size(),
+            scenes: Vec::new(),
+            delay: 0.0,
+        }
+    }
+}
+
+fn flow_speed() -> f32 {
+    90.0
+}
+fn flow_spacing() -> f32 {
+    36.0
+}
+fn flow_size() -> f32 {
+    2.2
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Style {
     #[serde(default = "stroke_default")]
@@ -821,6 +909,35 @@ pub struct Style {
     pub dash: Dash,
     #[serde(default, skip_serializing_if = "Route::is_default")]
     pub route: Route,
+    /// Whether this connector is routed on the smart grid. Off for legacy files and by default,
+    /// so drawings made before smart routing load and save exactly as before.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub smart_grid: bool,
+    /// Smart-grid routing step in world units. Zero follows the document's `meta.grid_size`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub grid_step: f32,
+    /// Distance between parallel smart-grid routes, in world units.
+    #[serde(
+        default = "line_spacing_default",
+        skip_serializing_if = "is_line_spacing_default"
+    )]
+    pub line_spacing: f32,
+    /// Minimum distance smart-grid routes keep from shapes and other routes, in world units.
+    #[serde(
+        default = "clearance_default",
+        skip_serializing_if = "is_clearance_default"
+    )]
+    pub clearance: f32,
+    /// Whether the smart router avoids crossings when another route is possible.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub avoid_crossings: bool,
+    /// A segment the person pinned in world coordinates, as its two ends. `None` lets the router
+    /// choose the segment again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_segment: Option<[[f32; 2]; 2]>,
+    /// How a crossing is drawn where two routed connectors meet: plain, a bridge hop or a gap.
+    #[serde(default, skip_serializing_if = "LineJump::is_default")]
+    pub line_jump: LineJump,
     /// Absent draws no head at the start of an arrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrow_start: Option<Arrowhead>,
@@ -838,6 +955,9 @@ pub struct Style {
     pub align: Option<Align>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_color: Option<String>,
+    /// Particles moving along this connector. Only on lines and arrows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<Flow>,
 }
 fn stroke_default() -> String {
     "#5541bf".into()
@@ -850,6 +970,18 @@ fn width_default() -> f32 {
 }
 fn radius_default() -> f32 {
     12.0
+}
+fn line_spacing_default() -> f32 {
+    DEFAULT_LINE_SPACING
+}
+fn clearance_default() -> f32 {
+    DEFAULT_CLEARANCE
+}
+fn is_line_spacing_default(v: &f32) -> bool {
+    *v == DEFAULT_LINE_SPACING
+}
+fn is_clearance_default(v: &f32) -> bool {
+    *v == DEFAULT_CLEARANCE
 }
 impl Default for Style {
     fn default() -> Self {
@@ -864,6 +996,13 @@ impl Default for Style {
             fill_angle: None,
             dash: Dash::Solid,
             route: Route::Straight,
+            smart_grid: false,
+            grid_step: DEFAULT_GRID_STEP,
+            line_spacing: DEFAULT_LINE_SPACING,
+            clearance: DEFAULT_CLEARANCE,
+            avoid_crossings: true,
+            pinned_segment: None,
+            line_jump: LineJump::None,
             arrow_start: None,
             arrow_end: None,
             arrow_size: None,
@@ -871,7 +1010,41 @@ impl Default for Style {
             font_size: None,
             align: None,
             text_color: None,
+            flow: None,
         }
+    }
+}
+
+impl Style {
+    /// The non-negative corner radius used to round elbow connectors.
+    pub fn elbow_corner_radius(&self) -> f32 {
+        if self.corner_radius.is_finite() {
+            self.corner_radius.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The smart-grid step this connector routes on: its own `grid_step`, or the document's grid
+    /// when `grid_step` is zero.
+    pub fn effective_grid_step(&self, document_grid: f32) -> f32 {
+        if self.grid_step > 0.0 {
+            self.grid_step
+        } else {
+            document_grid
+        }
+    }
+
+    /// Whether any smart-grid routing field differs from its legacy default. Used to record the
+    /// feature tag so an older build refuses to edit instead of silently dropping them.
+    pub fn has_smart_grid_settings(&self) -> bool {
+        self.smart_grid
+            || self.grid_step != DEFAULT_GRID_STEP
+            || self.line_spacing != DEFAULT_LINE_SPACING
+            || self.clearance != DEFAULT_CLEARANCE
+            || !self.avoid_crossings
+            || self.pinned_segment.is_some()
+            || self.line_jump != LineJump::None
     }
 }
 
@@ -1070,6 +1243,56 @@ impl Document {
         Ok(())
     }
 
+    /// Whether any connector's flow names a scene id that is not a scene element in this drawing.
+    pub fn has_dangling_flow_scenes(&self) -> bool {
+        let scenes: HashSet<&str> = self
+            .elements
+            .iter()
+            .filter(|e| e.kind == "scene")
+            .map(|e| e.id.as_str())
+            .collect();
+        self.elements.iter().any(|e| {
+            e.style
+                .flow
+                .as_ref()
+                .is_some_and(|flow| flow.scenes.iter().any(|id| !scenes.contains(id.as_str())))
+        })
+    }
+
+    /// Drops flow scene ids that name no scene element, returning a warning for each dropped id.
+    /// Saves call this so a dangling id never makes the document invalid and never survives into
+    /// the file.
+    pub fn drop_dangling_flow_scenes(&mut self) -> Vec<String> {
+        let scenes: HashSet<String> = self
+            .elements
+            .iter()
+            .filter(|e| e.kind == "scene")
+            .map(|e| e.id.clone())
+            .collect();
+        let mut warnings = Vec::new();
+        for e in &mut self.elements {
+            let Some(flow) = &mut e.style.flow else {
+                continue;
+            };
+            let mut dropped = Vec::new();
+            flow.scenes.retain(|id| {
+                if scenes.contains(id) {
+                    true
+                } else {
+                    dropped.push(id.clone());
+                    false
+                }
+            });
+            for id in dropped {
+                warnings.push(format!(
+                    "Connector {}: dropped flow scene {id:?}, which is not a scene in this drawing",
+                    e.id
+                ));
+            }
+        }
+        warnings
+    }
+
     /// The per-element checks of [`Document::validate`] for one element, without the
     /// duplicate-id and binding checks that need the whole document.
     pub(crate) fn validate_element(&self, element: &Element) -> Result<(), String> {
@@ -1087,6 +1310,9 @@ impl Document {
             element.style.stroke_width,
             element.style.corner_radius,
             element.style.roughness,
+            element.style.grid_step,
+            element.style.line_spacing,
+            element.style.clearance,
         ]
         .iter()
         .all(|n| n.is_finite() && n.abs() <= 1_000_000.0)
@@ -1094,6 +1320,15 @@ impl Document {
             || element.h < 0.0
             || element.style.stroke_width < 0.0
             || element.style.stroke_width > 100.0
+            || element.style.grid_step < 0.0
+            || element.style.line_spacing <= 0.0
+            || element.style.clearance < 0.0
+            || element.style.pinned_segment.is_some_and(|segment| {
+                segment
+                    .iter()
+                    .flatten()
+                    .any(|n| !n.is_finite() || n.abs() > 1_000_000.0)
+            })
             || element
                 .style
                 .arrow_size
@@ -1118,6 +1353,11 @@ impl Document {
                 .font_size
                 .is_some_and(|n| !(1.0..=2_000.0).contains(&n))
             || element.style.fill_angle.is_some_and(|n| !n.is_finite())
+            || element
+                .style
+                .flow
+                .as_ref()
+                .is_some_and(|flow| !valid_flow(element, flow))
             || !element.rotation.is_finite()
             || !valid_stroke(element)
             || !valid_content(element)
@@ -1271,6 +1511,30 @@ fn valid_content(e: &Element) -> bool {
         && e.chart
             .as_ref()
             .is_none_or(|c| c.text.chars().count() <= crate::chart::MAX_CHARS)
+}
+
+fn valid_flow(element: &Element, flow: &Flow) -> bool {
+    matches!(element.kind.as_str(), "line" | "arrow")
+        && flow.speed.is_finite()
+        && (5.0..=1000.0).contains(&flow.speed)
+        && flow.spacing.is_finite()
+        && (8.0..=2000.0).contains(&flow.spacing)
+        && flow.size.is_finite()
+        && (1.0..=6.0).contains(&flow.size)
+        && flow.delay.is_finite()
+        && (0.0..=60.0).contains(&flow.delay)
+        && flow.color.as_deref().is_none_or(valid_flow_color)
+        && flow.scenes.len() <= 64
+        && flow
+            .scenes
+            .iter()
+            .all(|id| !id.is_empty() && id.len() <= 128)
+}
+
+fn valid_flow_color(s: &str) -> bool {
+    valid_color(s)
+        || s.strip_prefix('$')
+            .is_some_and(|name| !name.is_empty() && name.len() <= 64)
 }
 
 pub fn valid_color(s: &str) -> bool {
@@ -1709,6 +1973,9 @@ pub fn detach_deleted(
 ) -> Result<(), String> {
     if e.parent.as_deref().is_some_and(|id| deleted.contains(id)) {
         e.parent = None;
+    }
+    if let Some(flow) = &mut e.style.flow {
+        flow.scenes.retain(|id| !deleted.contains(id.as_str()));
     }
     crate::chart_source::unlink_deleted(document, e, deleted)?;
     let Some(bindings) = &e.bindings else {
@@ -2475,6 +2742,184 @@ mod timeline_serde_tests {
     }
 
     #[test]
+    fn flow_round_trips_through_save_and_load_validation() {
+        let mut document = Document::default();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.style.flow = Some(Flow {
+            look: FlowLook::Comet,
+            speed: 120.0,
+            spacing: 40.0,
+            direction: FlowDirection::Both,
+            color: Some("#ff8800".into()),
+            size: 3.0,
+            scenes: vec!["s1".into()],
+            delay: 0.5,
+        });
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        document.elements.push(arrow.clone());
+        document.elements.push(scene);
+        document.validate().unwrap();
+        let bytes = crate::persistence::document_bytes(&document).unwrap();
+        let saved = String::from_utf8(bytes).unwrap();
+        assert!(saved.contains("\"flow\""), "{saved}");
+        let loaded: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.elements[0].style.flow, arrow.style.flow);
+        loaded.validate().unwrap();
+
+        // A defaulted flow spells out nothing it can omit and reads back from `{}`.
+        let text = r#"{"version":2,"meta":{"title":""},"elements":[{"id":"a","kind":"arrow","x":0.0,"y":0.0,"w":10.0,"h":10.0,"style":{"flow":{}}}]}"#;
+        let doc: Document = serde_json::from_str(text).unwrap();
+        let flow = doc.elements[0].style.flow.as_ref().unwrap();
+        assert_eq!(flow.look, FlowLook::Dots);
+        assert_eq!(flow.speed, 90.0);
+        assert_eq!(flow.spacing, 36.0);
+        assert_eq!(flow.direction, FlowDirection::Forward);
+        assert_eq!(flow.size, 2.2);
+        assert_eq!(flow.delay, 0.0);
+        assert_eq!(flow.color, None);
+        assert!(flow.scenes.is_empty());
+    }
+
+    #[test]
+    fn save_drops_dangling_flow_scenes_with_warnings() {
+        let mut document = Document::default();
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        let mut arrow = Element::new("arrow", 10.0, 10.0);
+        arrow.id = "a1".into();
+        arrow.style.flow = Some(Flow {
+            scenes: vec!["s1".into(), "gone".into(), "gone".into()],
+            ..Flow::default()
+        });
+        document.elements.push(scene);
+        document.elements.push(arrow);
+        assert!(document.has_dangling_flow_scenes());
+
+        let bytes = crate::persistence::document_bytes(&document).unwrap();
+        let saved: Document = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            saved.elements[1].style.flow.as_ref().unwrap().scenes,
+            vec!["s1".to_string()]
+        );
+        assert!(!saved.has_dangling_flow_scenes());
+        saved.validate().unwrap();
+
+        let mut cleaned = document.clone();
+        let warnings = cleaned.drop_dangling_flow_scenes();
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("connector") || warnings[0].contains("Connector"));
+        assert!(warnings[0].contains("gone"));
+        assert_eq!(
+            cleaned.elements[1].style.flow.as_ref().unwrap().scenes,
+            vec!["s1".to_string()]
+        );
+        assert!(!cleaned.has_dangling_flow_scenes());
+        assert!(cleaned.drop_dangling_flow_scenes().is_empty());
+    }
+
+    #[test]
+    fn invalid_flow_is_refused() {
+        let validate = |kind: &str, flow: Flow| {
+            let mut document = Document::default();
+            let mut e = Element::new(kind, 10.0, 10.0);
+            e.style.flow = Some(flow);
+            document.elements.push(e);
+            document.validate()
+        };
+        let valid = |flow: Flow| validate("arrow", flow).is_ok();
+        let base = Flow::default();
+        assert!(validate("arrow", base.clone()).is_ok());
+        assert!(validate("line", base.clone()).is_ok());
+        assert!(validate("rect", base.clone()).is_err());
+        assert!(!valid(Flow {
+            speed: 4.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            speed: 1001.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            spacing: 7.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            size: 6.5,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            delay: 61.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            speed: f32::NAN,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            color: Some("red".into()),
+            ..base.clone()
+        }));
+        assert!(valid(Flow {
+            color: Some("$brand".into()),
+            ..base.clone()
+        }));
+        assert!(valid(Flow {
+            color: Some("#ff8800".into()),
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            scenes: vec!["s".repeat(129)],
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            scenes: vec!["s".into(); 65],
+            ..base.clone()
+        }));
+        assert!(valid(Flow {
+            scenes: vec!["s".into(); 64],
+            ..base.clone()
+        }));
+        // A dangling scene id is tolerated: scenes can vanish without invalidating the drawing.
+        assert!(valid(Flow {
+            scenes: vec!["gone".into()],
+            ..base
+        }));
+    }
+
+    #[test]
+    fn deleting_a_scene_drops_it_from_flow_scenes() {
+        let mut document = Document::default();
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        let mut arrow = Element::new("arrow", 10.0, 10.0);
+        arrow.style.flow = Some(Flow {
+            scenes: vec!["s1".into(), "s2".into()],
+            ..Flow::default()
+        });
+        document.elements.push(scene);
+        document.elements.push(arrow);
+        document.validate().unwrap();
+        let patch = Patch {
+            base_revision: 0,
+            operation_id: "delete-scene".into(),
+            summary: "Delete scene".into(),
+            delete_ids: vec!["s1".into()],
+            upsert_elements: vec![],
+            components: None,
+            tokens: None,
+            named_styles: None,
+            lineage: None,
+        };
+        let next = apply_patch(&document, &patch, &[], false).unwrap();
+        assert_eq!(
+            next.elements[0].style.flow.as_ref().unwrap().scenes,
+            vec!["s2".to_string()]
+        );
+        next.validate().unwrap();
+    }
+
+    #[test]
     fn present_controls_cycle_and_label() {
         assert_eq!(PresentControls::Full.cycled(), PresentControls::Pages);
         assert_eq!(PresentControls::Pages.cycled(), PresentControls::None);
@@ -2562,5 +3007,232 @@ mod timeline_serde_tests {
             invalid.meta.narration = Some(bad);
             assert!(invalid.validate().is_err());
         }
+    }
+
+    #[test]
+    fn smart_grid_defaults_are_legacy_off_and_stay_out_of_old_files() {
+        let style = Style::default();
+        assert!(!style.smart_grid, "legacy drawings stay off");
+        assert_eq!(style.grid_step, 0.0, "zero follows the document grid");
+        assert_eq!(style.line_spacing, 16.0);
+        assert_eq!(style.clearance, 24.0);
+        assert!(style.avoid_crossings);
+        assert_eq!(style.pinned_segment, None);
+        assert_eq!(style.line_jump, LineJump::None);
+        assert!(!style.has_smart_grid_settings());
+
+        // A legacy style object without any smart-grid key loads with the defaults above.
+        let legacy = r##"{"stroke":"#111111","fill":"transparent","stroke_width":2.0,"corner_radius":12.0,"roughness":0.0}"##;
+        let parsed: Style = serde_json::from_str(legacy).unwrap();
+        assert!(!parsed.smart_grid);
+        assert_eq!(parsed.grid_step, 0.0);
+        assert_eq!(parsed.line_spacing, 16.0);
+        assert_eq!(parsed.clearance, 24.0);
+        assert!(parsed.avoid_crossings);
+        assert_eq!(parsed.pinned_segment, None);
+        assert_eq!(parsed.line_jump, LineJump::None);
+
+        // Defaults are omitted, so an old element serialises byte-for-byte as it did.
+        let saved = serde_json::to_value(&parsed).unwrap();
+        for key in [
+            "smart_grid",
+            "grid_step",
+            "line_spacing",
+            "clearance",
+            "avoid_crossings",
+            "pinned_segment",
+            "line_jump",
+        ] {
+            assert!(
+                saved.get(key).is_none(),
+                "{key} should stay out of the file"
+            );
+        }
+    }
+
+    #[test]
+    fn smart_grid_settings_round_trip_including_jump_names_and_pinned_segment() {
+        let style = Style {
+            smart_grid: true,
+            grid_step: 8.0,
+            line_spacing: 12.0,
+            clearance: 32.0,
+            avoid_crossings: false,
+            pinned_segment: Some([[10.0, 20.0], [130.0, 20.0]]),
+            line_jump: LineJump::Bridge,
+            ..Style::default()
+        };
+        let saved = serde_json::to_value(&style).unwrap();
+        assert_eq!(saved["smart_grid"], true);
+        assert_eq!(saved["grid_step"], 8.0);
+        assert_eq!(saved["line_spacing"], 12.0);
+        assert_eq!(saved["clearance"], 32.0);
+        assert_eq!(saved["avoid_crossings"], false);
+        assert_eq!(
+            saved["pinned_segment"],
+            serde_json::json!([[10.0, 20.0], [130.0, 20.0]])
+        );
+        assert_eq!(saved["line_jump"], "bridge");
+        let back: Style = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, style);
+
+        for (jump, name) in [
+            (LineJump::None, "none"),
+            (LineJump::Bridge, "bridge"),
+            (LineJump::Gap, "gap"),
+        ] {
+            let json = serde_json::to_value(Style {
+                line_jump: jump,
+                ..Style::default()
+            })
+            .unwrap();
+            if jump == LineJump::None {
+                assert!(json.get("line_jump").is_none());
+            } else {
+                assert_eq!(json["line_jump"], name);
+                let loaded: Style = serde_json::from_value(json).unwrap();
+                assert_eq!(loaded.line_jump, jump);
+            }
+            assert_eq!(LineJump::parse(name), Some(jump));
+        }
+    }
+
+    #[test]
+    fn smart_grid_validation_rejects_non_finite_and_out_of_range_values() {
+        let check = |style: Style| {
+            let mut e = Element::new("arrow", 40.0, 40.0);
+            e.style = style;
+            let mut d = Document::default();
+            d.elements.push(e);
+            d.validate()
+        };
+        assert!(check(Style::default()).is_ok());
+        assert!(
+            check(Style {
+                smart_grid: true,
+                grid_step: 16.0,
+                line_spacing: 4.0,
+                clearance: 0.0,
+                avoid_crossings: false,
+                pinned_segment: Some([[0.0, 0.0], [100.0, 0.0]]),
+                line_jump: LineJump::Gap,
+                ..Style::default()
+            })
+            .is_ok(),
+            "the bounds accept zero clearance and zero grid_step"
+        );
+        assert!(
+            check(Style {
+                grid_step: 0.0,
+                ..Style::default()
+            })
+            .is_ok()
+        );
+        let invalid = [
+            Style {
+                grid_step: -1.0,
+                ..Style::default()
+            },
+            Style {
+                grid_step: f32::NAN,
+                ..Style::default()
+            },
+            Style {
+                grid_step: f32::INFINITY,
+                ..Style::default()
+            },
+            Style {
+                line_spacing: 0.0,
+                ..Style::default()
+            },
+            Style {
+                line_spacing: -4.0,
+                ..Style::default()
+            },
+            Style {
+                line_spacing: f32::NAN,
+                ..Style::default()
+            },
+            Style {
+                clearance: -1.0,
+                ..Style::default()
+            },
+            Style {
+                clearance: f32::INFINITY,
+                ..Style::default()
+            },
+            Style {
+                pinned_segment: Some([[f32::NAN, 0.0], [10.0, 0.0]]),
+                ..Style::default()
+            },
+            Style {
+                pinned_segment: Some([[0.0, f32::INFINITY], [10.0, 0.0]]),
+                ..Style::default()
+            },
+            Style {
+                pinned_segment: Some([[0.0, 0.0], [2_000_000.0, 0.0]]),
+                ..Style::default()
+            },
+        ];
+        for style in invalid {
+            assert!(check(style.clone()).is_err(), "{style:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn smart_grid_settings_are_tagged_for_older_builds() {
+        assert!(KNOWN_FEATURES.contains(&SMART_GRID_FEATURE));
+        let base = || {
+            let mut document = Document::default();
+            document.elements.push(Element::new("arrow", 40.0, 40.0));
+            document
+        };
+        assert!(required_features(&base()).is_empty());
+        let changes: [fn(&mut Style); 7] = [
+            |s: &mut Style| s.smart_grid = true,
+            |s: &mut Style| s.grid_step = 8.0,
+            |s: &mut Style| s.line_spacing = 12.0,
+            |s: &mut Style| s.clearance = 32.0,
+            |s: &mut Style| s.avoid_crossings = false,
+            |s: &mut Style| s.pinned_segment = Some([[0.0, 0.0], [64.0, 0.0]]),
+            |s: &mut Style| s.line_jump = LineJump::Bridge,
+        ];
+        for (index, change) in changes.into_iter().enumerate() {
+            let mut document = base();
+            change(&mut document.elements[0].style);
+            assert_eq!(
+                required_features(&document),
+                BTreeSet::from([SMART_GRID_FEATURE.to_string()]),
+                "field change {index} needs the feature tag"
+            );
+            let text =
+                String::from_utf8(crate::persistence::document_bytes(&document).unwrap()).unwrap();
+            assert!(text.contains(SMART_GRID_FEATURE), "{text}");
+            let loaded: Document = serde_json::from_str(&text).unwrap();
+            assert_eq!(loaded.elements, document.elements);
+            assert!(unknown_features(&loaded).is_empty());
+        }
+    }
+
+    #[test]
+    fn elbow_corner_presets_and_grid_step_helpers_are_exposed() {
+        assert_eq!(ELBOW_CORNER_PRESETS.len(), 3);
+        assert_eq!(ELBOW_CORNER_PRESETS[0], ("Sharp", 0.0));
+        assert_eq!(ELBOW_CORNER_PRESETS[1], ("Soft", 8.0));
+        assert_eq!(ELBOW_CORNER_PRESETS[2], ("Round", 16.0));
+        let style = Style {
+            grid_step: 0.0,
+            corner_radius: 16.0,
+            ..Style::default()
+        };
+        assert_eq!(style.effective_grid_step(16.0), 16.0);
+        assert_eq!(style.elbow_corner_radius(), 16.0);
+        let custom = Style {
+            grid_step: 8.0,
+            corner_radius: -4.0,
+            ..Style::default()
+        };
+        assert_eq!(custom.effective_grid_step(16.0), 8.0);
+        assert_eq!(custom.elbow_corner_radius(), 0.0);
     }
 }

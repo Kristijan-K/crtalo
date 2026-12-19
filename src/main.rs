@@ -29,6 +29,9 @@ mod display;
 mod doc_import;
 mod export;
 mod file_lease;
+// The flow engine is pure and complete here; CF2/CF3 mount it in the editor and replays.
+#[allow(dead_code)]
+mod flow;
 mod geometry;
 mod import;
 mod ink;

@@ -225,6 +225,14 @@ fn hash_element(f: &mut Fp, e: &Element) {
         font_size,
         align,
         text_color,
+        flow,
+        smart_grid,
+        grid_step,
+        line_spacing,
+        clearance,
+        avoid_crossings,
+        pinned_segment,
+        line_jump,
     } = style;
     f.f32(*stroke_width);
     f.string(stroke);
@@ -236,6 +244,22 @@ fn hash_element(f: &mut Fp, e: &Element) {
     f.f32(*opacity);
     f.string(dash.name());
     f.string(route.name());
+    f.bool(*smart_grid);
+    f.f32(*grid_step);
+    f.f32(*line_spacing);
+    f.f32(*clearance);
+    f.bool(*avoid_crossings);
+    match pinned_segment {
+        Some(segment) => {
+            f.word(1);
+            for point in segment {
+                f.f32(point[0]);
+                f.f32(point[1]);
+            }
+        }
+        None => f.word(0),
+    }
+    f.string(line_jump.name());
     f.opt_string(arrow_start.map(|a| a.name()));
     f.opt_string(arrow_end.map(|a| a.name()));
     f.opt_f32(*arrow_size);
@@ -243,6 +267,23 @@ fn hash_element(f: &mut Fp, e: &Element) {
     f.opt_f32(*font_size);
     f.opt_string(align.map(|align| align.name()));
     f.opt_string(text_color.as_deref());
+    match flow {
+        Some(flow) => {
+            f.word(1);
+            f.string(flow.look.name());
+            f.f32(flow.speed);
+            f.f32(flow.spacing);
+            f.string(flow.direction.name());
+            f.opt_string(flow.color.as_deref());
+            f.f32(flow.size);
+            f.word(flow.scenes.len() as u64);
+            for scene in &flow.scenes {
+                f.string(scene);
+            }
+            f.f32(flow.delay);
+        }
+        None => f.word(0),
+    }
 
     match bindings {
         Some(bindings) => {
