@@ -432,6 +432,17 @@ impl Host for ServiceHost {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let narration_duration = if request.format.is_video() {
+            render::narrated_duration(
+                &shot,
+                request.motion,
+                request.speed,
+                request.seconds,
+                request.narration.as_ref(),
+            )
+        } else {
+            None
+        };
         render::export(&shot, request, &path, &self.dir)?;
         let mut answer = json!({
             "path":path,
@@ -439,6 +450,9 @@ impl Host for ServiceHost {
             "format":extension,
             "frame":request.frame.describe(),
         });
+        if let Some(seconds) = narration_duration {
+            answer["narration_duration"] = json!(seconds);
+        }
         if let Some(relative) = self.location.as_ref().and_then(|l| l.relative(&path)) {
             answer["relative_path"] = json!(relative);
         }
@@ -748,13 +762,6 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     } else {
         None
     };
-    if narration_request.is_some() {
-        if let Err(error) = crate::voice::engine(&settings.voice) {
-            late.add("narration", error.to_string());
-        } else if let Some(error) = crate::app::voice_ui::consent_error(&settings.voice) {
-            late.add("narration", error);
-        }
-    }
     let scope = match scope.as_str() {
         "everything" | "all" => spec::ExportScope::Everything,
         // A page per scene already is the scenes: asking for both means the deck.
@@ -828,7 +835,6 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             );
         }
     }
-    checked(late)?;
     // One scene or the world outside them has no scene camera to follow: stay on its frame.
     let requested_camera = camera;
     if matches!(
@@ -839,6 +845,21 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     }
     let scenes_used =
         format.is_some_and(ExportFormat::is_video) && camera.follows_scenes(has_scenes);
+    if narration_request.is_some() {
+        // Refuse a narration export that cannot follow the scenes before resolving the engine,
+        // requesting a speech server or synthesizing anything.
+        if !scenes_used {
+            late.add(
+                "narration",
+                "Narration needs the camera on the scenes. Choose camera Scenes.",
+            );
+        } else if let Err(error) = crate::voice::engine(&settings.voice) {
+            late.add("narration", error.to_string());
+        } else if let Some(error) = crate::app::voice_ui::consent_error(&settings.voice) {
+            late.add("narration", error);
+        }
+    }
+    checked(late)?;
     let motion = spec::Motion {
         scenes: scenes_used,
         captions,
@@ -1093,6 +1114,7 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     job.status = "running".into();
     job.stage = "exporting".into();
     job.error = None;
+    job.notes = notes.clone();
     if let Err(e) = write_job(s, &job) {
         s.active.fetch_sub(1, Ordering::SeqCst);
         return Err(failure(e));
@@ -1153,6 +1175,16 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
                 Ok(output) => {
                     job.status = "succeeded".into();
                     job.stage = "complete".into();
+                    if let Some(actual) = output.get("narration_duration").and_then(Value::as_f64)
+                        && request.speed.is_none()
+                        && let Some(note) = crate::scene_plan::narration_minimum_note(
+                            request.seconds as f32,
+                            actual as f32,
+                        )
+                        && !job.notes.iter().any(|existing| existing == &note)
+                    {
+                        job.notes.push(note);
+                    }
                     let file = output["file"].as_str().unwrap_or_default().to_string();
                     let path = output["path"].as_str().map(str::to_string);
                     if let Some(info) = &narration_info {
