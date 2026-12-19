@@ -26545,6 +26545,8 @@ var SERVICES = [
   "job",
   "wait",
   "export",
+  "voices",
+  "narration_plan",
   "open_in_editor",
   "preview.apply",
   "preview.discard",

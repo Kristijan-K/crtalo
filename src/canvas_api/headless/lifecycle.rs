@@ -180,6 +180,9 @@ pub(super) fn adopt_location(s: &Service, wanted: &project::Location) -> Result<
         mp4_path: None,
         result: None,
         progress: None,
+        narration: None,
+        srt_path: None,
+        vtt_path: None,
     };
     write_job(s, &job)?;
     Ok(id)
@@ -496,6 +499,9 @@ pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Val
         mp4_path: None,
         result: None,
         progress: None,
+        narration: None,
+        srt_path: None,
+        vtt_path: None,
     };
     write_job(s, &job).map_err(failure)?;
     let mut reply = json!({"id":id,"revision":0,"title":draft.document.meta.title,"canvas":draft.canvas,"document_path":path});
@@ -585,6 +591,9 @@ fn write_copy(
         mp4_path: None,
         result: None,
         progress: None,
+        narration: None,
+        srt_path: None,
+        vtt_path: None,
     };
     write_job(s, &job)?;
     Ok(

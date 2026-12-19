@@ -39,6 +39,8 @@ Each row is one registry operation and the function or functions that call it. A
 | `components` | tool | `canvas.components` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `finish` | tool | `canvas.finish` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `export` | service | `crtalo.export` | service-level runs only: a drawing run refuses it | outside |
+| `voices` | service | `crtalo.voices` | service-level runs and drawing runs | read |
+| `narration_plan` | service | `crtalo.narration_plan` | service-level runs and drawing runs | read |
 | `workspace` | service | `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status` | see each function's section | see each function's section |
 | `wait` | service | `crtalo.wait` | service-level runs and drawing runs | read |
 | `list` | service | `crtalo.list` | service-level runs and drawing runs | read |
@@ -789,7 +791,7 @@ const d = crtalo.open({ title: 'Wait' }); return crtalo.wait({ id: d.id, seconds
 
 Export png, svg, pdf, mp4 or gif.
 
-- Arguments: `camera` (string), `captions` (boolean), `chrome` (boolean), `crop` (string), `flow` (boolean), `format` (string, required), `height` (integer), `id` (string, required), `pages` (string), `paper` (string), `rest` (string), `scale` (number), `scene_hold` (number), `scope` (string), `seconds` (number), `show_tip` (boolean), `speed` (number), `style` (string), `theme` (string), `ui_script` (array), `width` (integer)
+- Arguments: `camera` (string), `captions` (boolean), `chrome` (boolean), `crop` (string), `flow` (boolean), `format` (string, required), `height` (integer), `id` (string, required), `narration` (boolean), `pages` (string), `paper` (string), `rest` (string), `scale` (number), `scene_hold` (number), `scope` (string), `seconds` (number), `show_tip` (boolean), `speed` (number), `style` (string), `subtitles` (array), `theme` (string), `ui_script` (array), `voice` (string), `width` (integer)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -798,6 +800,30 @@ const d = crtalo.open({ title: 'Export', size: [800, 600] }); return crtalo.expo
 ```
 
 _Not run by the test suite: The picture is written by a child of the running binary (`--export`), and this test binary cannot be that child. tests/script_surface.rs runs the export end to end, through the script tool._
+
+### `crtalo.voices`
+
+The configured narration voice engine, its voice ids, and the remote host narration text goes to (null for local engines and loopback servers).
+
+- Arguments: none
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.voices()
+```
+
+### `crtalo.narration_plan`
+
+A drawing's narration timing plan: per narrated scene {id, label, chars, seconds (cached or estimated at 15 chars/s), cached, start}, and the total seconds, cha….
+
+- Arguments: `id` (string, required)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.narration_plan({ id: '<drawing>' })
+```
 
 ### `crtalo.open_in_editor`
 

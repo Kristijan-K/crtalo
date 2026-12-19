@@ -1339,6 +1339,30 @@ fn a_narrated_mp4_has_an_audio_stream_aligned_to_its_scenes() {
     assert_eq!(waited["status"], "succeeded", "{waited}");
     let mp4 = PathBuf::from(waited["mp4_path"].as_str().expect("the mp4 path"));
     assert!(mp4.is_file(), "{}", mp4.display());
+    let narration = &waited["narration"];
+    assert_eq!(narration["scenes"], 2, "{waited}");
+    assert!(
+        narration["seconds"]
+            .as_f64()
+            .is_some_and(|seconds| seconds > 0.0),
+        "{waited}"
+    );
+    assert_eq!(narration["engine"], "command", "{waited}");
+    assert!(narration["leaves_machine"].is_null(), "{waited}");
+    assert_eq!(
+        waited["srt_path"].as_str().map(str::to_owned),
+        Some(mp4.with_extension("srt").to_string_lossy().into_owned()),
+        "{waited}"
+    );
+    assert_eq!(
+        waited["vtt_path"].as_str().map(str::to_owned),
+        Some(mp4.with_extension("vtt").to_string_lossy().into_owned()),
+        "{waited}"
+    );
+    assert!(
+        waited.get("progress").is_none(),
+        "progress clears when done: {waited}"
+    );
     // The decoded audio starts with the two clips at 0.4 s and 3.4 s, within one 30 fps frame.
     let onsets = audio_onsets(&mp4, 800);
     assert!(onsets.len() >= 2, "audio onsets {onsets:?}");

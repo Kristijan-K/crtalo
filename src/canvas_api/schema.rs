@@ -970,7 +970,7 @@ pub(crate) fn export_tool(_profile: Profile) -> Tool {
         title: "Export a drawing",
         read_only: false,
         destructive: false,
-        description: r##"Export png, svg, pdf, mp4 or gif. scope picks the content: everything (default), scenes, outside, or a scene id. mp4/gif replay the drawing (not screen capture) with connector flow (flow: false turns it off); call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
+        description: r##"Export png, svg, pdf, mp4 or gif. scope picks the content: everything (default), scenes, outside, or a scene id. mp4/gif replay the drawing (not screen capture) with connector flow (flow: false turns it off); narrated scenes are spoken and subtitles may be burned, tracked or written; call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
         schema: object(
             &["id", "format"],
             json!({
@@ -995,8 +995,31 @@ pub(crate) fn export_tool(_profile: Profile) -> Tool {
                 "show_tip": {"type":"boolean","description":"Widen the video crop for the pen"},
                 "chrome": {"type":"boolean","description":"Off by default: draw the app window frame around the replay (png, mp4, gif). Drawn, not a screen recording"},
                 "ui_script": {"type":"array","maxItems":300,"description":"With chrome: synthetic clicks, drags and keys played on a copy, not recorded. See the skill","items":{"type":"object"}},
+                "narration": {"type":"boolean","description":"mp4/gif: speak scene narration. Default on when the drawing has narration and Settings > Voice has an engine; false leaves it silent"},
+                "subtitles": {"type":"array","items":{"type":"string","enum":["burned","track","files"]},"description":"Narrated mp4/gif: burned captions (default), a mov_text track, and .srt/.vtt files beside the video"},
+                "voice": {"type":"string","description":"Voice id for this export, overriding the drawing's voice"},
             }),
         ),
+    }
+}
+pub(crate) fn voices_tool(_profile: Profile) -> Tool {
+    Tool {
+        name: "voices",
+        title: "Narration voices",
+        read_only: true,
+        destructive: false,
+        description: r##"The configured narration voice engine, its voice ids, and the remote host narration text goes to (null for local engines and loopback servers). Example: {}"##,
+        schema: object(&[], json!({})),
+    }
+}
+pub(crate) fn narration_plan_tool(_profile: Profile) -> Tool {
+    Tool {
+        name: "narration_plan",
+        title: "Narration timing plan",
+        read_only: true,
+        destructive: false,
+        description: r##"A drawing's narration timing plan: per narrated scene {id, label, chars, seconds (cached or estimated at 15 chars/s), cached, start}, and the total seconds, chars, count, duration and starts. Example: {"id":"…"}"##,
+        schema: object(&["id"], json!({"id": text("Drawing id")})),
     }
 }
 pub(crate) fn wait_tool(_profile: Profile) -> Tool {
@@ -1629,7 +1652,7 @@ mod tests {
         // diagram_source adds about 850 bytes of schema and description (measured 74,784).
         let catalogue_headless = catalogue_size(Profile::Headless);
         assert!(
-            catalogue_headless <= 76_000,
+            catalogue_headless <= 77_000,
             "catalogue (every tool's schema): {catalogue_headless}"
         );
         for tool in super::super::registry::catalogue(Profile::Headless) {
@@ -2087,6 +2110,9 @@ mod tests {
                         // A session action of the service (crtalo.workspace.<op>): its examples are the guide's
                         // workspace blocks, replayed by workspace_tests.rs, not draft calls.
                         | "workspace"
+                        // A session read of the service: not a draft call.
+                        | "voices"
+                        | "narration_plan"
                         // Needs existing Markdown, code or table elements, which this setup does not draw.
                         | "edit_content"
                 ) {
