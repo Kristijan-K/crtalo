@@ -44,7 +44,6 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Fixed
 
 - **Dashed connectors in SVG.** Connector bodies honour their dash style instead of exporting solid.
-- **Pack shapes after layout or zoom.** Zoom-free ink strokes expanded inside a source element (shape parts and pack stencils) include the parent wrapper's zoom, size and origin in the ink cache key, so they keep their full size and position after layout and zoom changes.
 
 ## [0.16.2] - 2026-12-18
 

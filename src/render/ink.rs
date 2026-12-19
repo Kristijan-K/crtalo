@@ -388,19 +388,15 @@ fn ink_key_parts(
 ) -> u64 {
     let mut key = DefaultHasher::new();
     super::fingerprint(e, &mut key);
-    let unit = zoom_free(e);
+    // A child element drawn inside a source wrapper is placed in that wrapper's local
+    // coordinates even when it is a zoom-free kind: only a top-level unit wrapper cancels zoom.
+    let unit = unit_flag && zoom_free(e);
     let draw_zoom = if unit { 1.0 } else { local_zoom };
     (theme, draw_zoom.to_bits(), unit_flag, lod).hash(&mut key);
     if !unit {
         // A world-unit drawing maps its box onto the wrapper, so the fringe the box carries for
         // its zoom (and where the wrapper starts) cancels out. Only drawings measured in wrapper
         // points need them in the key.
-        size.map(f32::to_bits).hash(&mut key);
-        origin.map(f32::to_bits).hash(&mut key);
-    } else if !unit_flag {
-        // A zoom-free stroke expanded inside a source element (a shape part) is built in its
-        // parent's wrapper, where the local zoom, size and origin place its points.
-        local_zoom.to_bits().hash(&mut key);
         size.map(f32::to_bits).hash(&mut key);
         origin.map(f32::to_bits).hash(&mut key);
     }
