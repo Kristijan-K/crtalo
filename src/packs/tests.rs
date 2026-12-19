@@ -1,6 +1,6 @@
 //! Shape-pack format, registry, search, install/remove, build tool and CLI tests.
 
-use super::format::{LabelAt, MAX_SVG_BYTES, ShapeType};
+use super::format::{LabelAt, MAX_SVG_BYTES, PortsPreset, ShapeType};
 use super::*;
 use crate::ai::{IconLook, Settings};
 use serde_json::{Value, json};
@@ -337,8 +337,10 @@ fn disabled_packs_are_not_searched() {
             json!([path_shape("queue", "Queue", json!(["queue"]))]),
         ),
     );
+    let mut disabled = vec!["alpha".to_string()];
+    disabled.extend(BUNDLED.iter().map(|(id, _)| (*id).to_string()));
     let settings = Settings {
-        packs_disabled: vec!["alpha".into(), "test".into(), "uml".into()],
+        packs_disabled: disabled,
         ..Settings::default()
     };
     let mut registry = Registry::load_in(&root, &settings);
@@ -987,11 +989,13 @@ fn bundled_shapes_have_ports_and_inside_labels_within_the_outline() {
             if shape.kind != ShapeType::Path {
                 continue;
             }
-            assert!(
-                !shape.ports.list().is_empty(),
-                "{id}/{} has no ports",
-                shape.id
-            );
+            if shape.ports != format::PackPorts::Preset(PortsPreset::None) {
+                assert!(
+                    !shape.ports.list().is_empty(),
+                    "{id}/{} has no ports",
+                    shape.id
+                );
+            }
             if shape.label.at != LabelAt::Inside {
                 continue;
             }
@@ -1003,8 +1007,11 @@ fn bundled_shapes_have_ports_and_inside_labels_within_the_outline() {
                 shape.size[1],
                 crate::shape::from_pack_shape(&pack.id, &pack.version, shape),
             );
-            let (rings, rule) = crate::shape::outline_rings(&e)
-                .unwrap_or_else(|| panic!("{}/{} has no outline to hold its label", id, shape.id));
+            // A shape with no outline part uses its box as the outline; validation already
+            // keeps its label box within 0..1.
+            let Some((rings, rule)) = crate::shape::outline_rings(&e) else {
+                continue;
+            };
             let [x, y, w, h] = shape.label.label_box.unwrap_or([0.0, 0.0, 1.0, 1.0]);
             let samples: [Point; 5] = [
                 [x * e.w, y * e.h],

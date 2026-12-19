@@ -30,6 +30,23 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "uml",
         include_str!("../../assets/packs/uml.crtalo-pack.json"),
     ),
+    (
+        "flowchart",
+        include_str!("../../assets/packs/flowchart.crtalo-pack.json"),
+    ),
+    (
+        "bpmn",
+        include_str!("../../assets/packs/bpmn.crtalo-pack.json"),
+    ),
+    ("c4", include_str!("../../assets/packs/c4.crtalo-pack.json")),
+    (
+        "network",
+        include_str!("../../assets/packs/network.crtalo-pack.json"),
+    ),
+    (
+        "cloud",
+        include_str!("../../assets/packs/cloud.crtalo-pack.json"),
+    ),
 ];
 
 /// The default UML relationship declared by a bundled shape, used when a connector is started
