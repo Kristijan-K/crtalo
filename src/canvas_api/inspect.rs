@@ -508,8 +508,8 @@ fn sweep_pairs(items: &[(usize, Rect)], pad: f32) -> (Vec<(usize, usize)>, bool)
     (out, incomplete)
 }
 
-/// The proper crossing point of segments ab and cd, strictly inside both. Touching at
-/// an endpoint (connectors sharing a junction) is not a crossing.
+/// Intersection point of segments ab and cd, including T-touches at an endpoint.
+/// Shared endpoint junctions are filtered by the caller using the connectors' own ends.
 fn seg_cross(a: Point, b: Point, c: Point, d: Point) -> Option<Point> {
     let r = [b[0] - a[0], b[1] - a[1]];
     let s = [d[0] - c[0], d[1] - c[1]];
@@ -520,11 +520,46 @@ fn seg_cross(a: Point, b: Point, c: Point, d: Point) -> Option<Point> {
     let qp = [c[0] - a[0], c[1] - a[1]];
     let t = (qp[0] * s[1] - qp[1] * s[0]) / denom;
     let u = (qp[0] * r[1] - qp[1] * r[0]) / denom;
-    if (0.001..0.999).contains(&t) && (0.001..0.999).contains(&u) {
+    let eps = 0.01_f32;
+    if t >= -eps && t <= 1.0 + eps && u >= -eps && u <= 1.0 + eps {
         Some([a[0] + t * r[0], a[1] + t * r[1]])
     } else {
         None
     }
+}
+
+/// Collinear overlap of segments ab and cd of at least `MIN_OVERLAP` world units,
+/// returning its midpoint and length. Rounded elbows whose straight stub sits on
+/// another connector still overlap enough to be caught here.
+fn seg_overlap(a: Point, b: Point, c: Point, d: Point) -> Option<(Point, f32)> {
+    const MIN_OVERLAP: f32 = 0.5;
+    let r = [b[0] - a[0], b[1] - a[1]];
+    let s = [d[0] - c[0], d[1] - c[1]];
+    let rlen = r[0].hypot(r[1]);
+    let slen = s[0].hypot(s[1]);
+    if rlen < 1e-3 || slen < 1e-3 {
+        return None;
+    }
+    let cross = |u: [f32; 2], v: [f32; 2]| u[0] * v[1] - u[1] * v[0];
+    let denom = cross(r, s);
+    if denom.abs() > 0.02 * rlen * slen {
+        return None;
+    }
+    // Distance of c and d from the infinite line through ab.
+    let line_dist = |p: Point| cross([p[0] - a[0], p[1] - a[1]], r).abs() / rlen;
+    if line_dist(c) > 0.06 || line_dist(d) > 0.06 {
+        return None;
+    }
+    let t0 = ((c[0] - a[0]) * r[0] + (c[1] - a[1]) * r[1]) / (rlen * rlen);
+    let t1 = ((d[0] - a[0]) * r[0] + (d[1] - a[1]) * r[1]) / (rlen * rlen);
+    let lo = 0.0_f32.max(t0.min(t1));
+    let hi = 1.0_f32.min(t0.max(t1));
+    let length = (hi - lo) * rlen;
+    if length < MIN_OVERLAP {
+        return None;
+    }
+    let mid = (lo + hi) * 0.5;
+    Some(([a[0] + r[0] * mid, a[1] + r[1] * mid], length))
 }
 
 /// Clips segment ab to a [left, top, right, bottom] rectangle, returning the parameter
@@ -2062,9 +2097,29 @@ fn check_crossings(ctx: &mut Ctx, considered: usize) {
             {
                 continue;
             }
-            let mut found: Option<(Point, usize, usize, Point, Point)> = None;
+            enum PairHit {
+                Cross {
+                    at: Point,
+                    li: usize,
+                    si: usize,
+                    bc: Point,
+                    bd: Point,
+                },
+                Overlap {
+                    at: Point,
+                    li: usize,
+                    si: usize,
+                    length: f32,
+                },
+            }
+            let mut found: Option<PairHit> = None;
             for (li, la) in a.lines.iter().enumerate() {
                 for lb in &b.lines {
+                    let a_start = la[0];
+                    let a_end = la[la.len() - 1];
+                    let b_start = lb[0];
+                    let b_end = lb[lb.len() - 1];
+                    let near = |p: Point, q: Point| geometry::distance(p, q) <= 0.75;
                     for (si, sa) in la.windows(2).enumerate() {
                         for sb in lb.windows(2) {
                             if ctx.budget == 0 {
@@ -2072,8 +2127,25 @@ fn check_crossings(ctx: &mut Ctx, considered: usize) {
                                 break 'pairs;
                             }
                             ctx.budget -= 1;
+                            if let Some((at, length)) = seg_overlap(sa[0], sa[1], sb[0], sb[1]) {
+                                found = Some(PairHit::Overlap { at, li, si, length });
+                                break;
+                            }
                             if let Some(at) = seg_cross(sa[0], sa[1], sb[0], sb[1]) {
-                                found = Some((at, li, si, sb[0], sb[1]));
+                                // Two connectors meeting at both of their own ends share a
+                                // junction (for example the same shape port).
+                                let a_own_end = near(at, a_start) || near(at, a_end);
+                                let b_own_end = near(at, b_start) || near(at, b_end);
+                                if a_own_end && b_own_end {
+                                    continue;
+                                }
+                                found = Some(PairHit::Cross {
+                                    at,
+                                    li,
+                                    si,
+                                    bc: sb[0],
+                                    bd: sb[1],
+                                });
                                 break;
                             }
                         }
@@ -2089,38 +2161,84 @@ fn check_crossings(ctx: &mut Ctx, considered: usize) {
                     break;
                 }
             }
-            if let Some((at, li, si, bc, bd)) = found {
-                let line = &a.lines[li];
-                let near = if geometry::distance(at, bc) <= geometry::distance(at, bd) {
-                    bc
-                } else {
-                    bd
-                };
-                let far = if near == bc { bd } else { bc };
-                let dir = [near[0] - far[0], near[1] - far[1]];
-                let len = dir[0].hypot(dir[1]).max(0.001);
-                let via = [near[0] + dir[0] / len * 32.0, near[1] + dir[1] / len * 32.0];
-                let mut points: Vec<Point> = line[..=si].to_vec();
-                if geometry::distance(*points.last().unwrap(), via) > 0.5 {
-                    points.push(via);
+            match found {
+                Some(PairHit::Cross { at, li, si, bc, bd }) => {
+                    let line = &a.lines[li];
+                    let near = if geometry::distance(at, bc) <= geometry::distance(at, bd) {
+                        bc
+                    } else {
+                        bd
+                    };
+                    let far = if near == bc { bd } else { bc };
+                    let dir = [near[0] - far[0], near[1] - far[1]];
+                    let len = dir[0].hypot(dir[1]).max(0.001);
+                    let via = [near[0] + dir[0] / len * 32.0, near[1] + dir[1] / len * 32.0];
+                    let mut points: Vec<Point> = line[..=si].to_vec();
+                    if geometry::distance(*points.last().unwrap(), via) > 0.5 {
+                        points.push(via);
+                    }
+                    points.extend_from_slice(&line[si + 1..]);
+                    ctx.push(Finding {
+                        code: "connector_crossing".into(),
+                        severity: Severity::Warning,
+                        ids: vec![
+                            ctx.doc.elements[a.idx].id.clone(),
+                            ctx.doc.elements[b.idx].id.clone(),
+                        ],
+                        at: Some(at),
+                        rect: None,
+                        say: format!(
+                            "{} crosses {} here, so it is hard to tell which line goes where. Reroute one around the other's end.",
+                            ctx.doc.elements[a.idx].id, ctx.doc.elements[b.idx].id
+                        ),
+                        fix: json!({"tool": "revise", "replace": [{"id": ctx.doc.elements[a.idx].id, "points": points_json(&points)}]}),
+                        details: json!({"reason": "connector_connector"}),
+                    });
                 }
-                points.extend_from_slice(&line[si + 1..]);
-                ctx.push(Finding {
-                    code: "connector_crossing".into(),
-                    severity: Severity::Warning,
-                    ids: vec![
-                        ctx.doc.elements[a.idx].id.clone(),
-                        ctx.doc.elements[b.idx].id.clone(),
-                    ],
-                    at: Some(at),
-                    rect: None,
-                    say: format!(
-                        "{} crosses {} here, so it is hard to tell which line goes where. Reroute one around the other's end.",
-                        ctx.doc.elements[a.idx].id, ctx.doc.elements[b.idx].id
-                    ),
-                    fix: json!({"tool": "revise", "replace": [{"id": ctx.doc.elements[a.idx].id, "points": points_json(&points)}]}),
-                    details: json!({"reason": "connector_connector"}),
-                });
+                Some(PairHit::Overlap { at, li, si, length }) => {
+                    let line = &a.lines[li];
+                    let p0 = line[si];
+                    let p1 = line[si + 1];
+                    let dx = p1[0] - p0[0];
+                    let dy = p1[1] - p0[1];
+                    let len = dx.hypot(dy).max(0.001);
+                    // Shift the overlapping segment sideways (32 world units) and
+                    // join its ends back to the original route.
+                    let (nx, ny) = if dy.abs() <= 0.05 {
+                        (0.0, 32.0)
+                    } else if dx.abs() <= 0.05 {
+                        (32.0, 0.0)
+                    } else {
+                        (-dy / len * 32.0, dx / len * 32.0)
+                    };
+                    let mut points: Vec<Point> = line[..=si].to_vec();
+                    let q0 = [p0[0] + nx, p0[1] + ny];
+                    let q1 = [p1[0] + nx, p1[1] + ny];
+                    if geometry::distance(*points.last().unwrap(), q0) > 0.5 {
+                        points.push(q0);
+                    }
+                    if geometry::distance(*points.last().unwrap(), q1) > 0.5 {
+                        points.push(q1);
+                    }
+                    points.extend_from_slice(&line[si + 1..]);
+                    ctx.push(Finding {
+                        code: "connector_crossing".into(),
+                        severity: Severity::Warning,
+                        ids: vec![
+                            ctx.doc.elements[a.idx].id.clone(),
+                            ctx.doc.elements[b.idx].id.clone(),
+                        ],
+                        at: Some(at),
+                        rect: None,
+                        say: format!(
+                            "{} overlaps {} along a segment, so the two lines read as one. Reroute one apart.",
+                            ctx.doc.elements[a.idx].id, ctx.doc.elements[b.idx].id
+                        ),
+                        fix: json!({"tool": "revise", "replace": [{"id": ctx.doc.elements[a.idx].id, "points": points_json(&points)}]}),
+                        details: json!({"reason": "connector_overlap", "overlap_length": r2(length)}),
+                    });
+                }
+                None => {}
             }
         }
     }
@@ -4035,5 +4153,130 @@ Feb,150
         let (pairs, incomplete) = sweep_pairs(&stacked, 0.0);
         assert!(pairs.is_empty(), "{pairs:?}");
         assert!(!incomplete);
+    }
+    fn free_path(id: &str, points: &[[f32; 2]]) -> Element {
+        let mut e = Element::new("arrow", 0.0, 0.0);
+        e.id = id.into();
+        e.x = 0.0;
+        e.y = 0.0;
+        e.points = points.to_vec();
+        e
+    }
+
+    #[test]
+    fn collinear_overlapping_connectors_are_reported_and_a_fix_separates_them() {
+        let mut doc = Document::default();
+        doc.elements
+            .push(free_path("long", &[[100.0, 100.0], [600.0, 100.0]]));
+        doc.elements
+            .push(free_path("short", &[[250.0, 100.0], [450.0, 100.0]]));
+        let report = inspect_document(&doc, [0.0, 0.0, 1200.0, 800.0], &InspectOptions::default());
+        let finding = find_pair(&report, "connector_crossing", "long", "short")
+            .expect("collinear overlap must be reported as a connector crossing");
+        assert_eq!(
+            finding.details["reason"], "connector_overlap",
+            "{finding:?}"
+        );
+        assert_eq!(finding.severity, Severity::Warning);
+        let at = finding.at.expect("overlap point");
+        assert!(
+            (at[0] - 350.0).abs() <= 0.5 && (at[1] - 100.0).abs() <= 0.5,
+            "{at:?}"
+        );
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Diagram);
+        apply_fix(&mut d, &finding.to_json());
+        let after = inspect(&mut d);
+        assert!(
+            find_ids(&after, "connector_crossing", &["long", "short"]).is_none(),
+            "the separating fix must clear the overlap: {after}"
+        );
+    }
+
+    #[test]
+    fn elbow_stub_running_onto_another_connector_near_billing_is_reported() {
+        // The old automatic route crossed and briefly overlapped the purple
+        // Checkout->Audit line at the Billing port stub. The rounded elbow
+        // never has a sharp proper X crossing; the overlap must still be found.
+        let mut doc = Document::default();
+        doc.elements.push(free_path(
+            "checkout-audit",
+            &[[336.0, 324.0], [336.0, 688.0]],
+        ));
+        let mut stub = free_path(
+            "billing-email",
+            &[
+                [368.0, 612.0],
+                [336.0, 612.0],
+                [336.0, 608.0],
+                [304.0, 608.0],
+                [304.0, 240.0],
+                [1256.0, 240.0],
+                [1256.0, 272.0],
+            ],
+        );
+        stub.style.route = crate::scene::Route::Elbow;
+        stub.style.corner_radius = 16.0;
+        stub.style.stroke_width = 4.0;
+        doc.elements.push(stub);
+        let report = inspect_document(&doc, [0.0, 0.0, 1600.0, 800.0], &InspectOptions::default());
+        let finding = find_pair(
+            &report,
+            "connector_crossing",
+            "checkout-audit",
+            "billing-email",
+        )
+        .expect("overlap/touch near the Billing port must be reported");
+        assert!(
+            matches!(
+                finding.details["reason"].as_str(),
+                Some("connector_overlap" | "connector_connector")
+            ),
+            "touch/overlap reason: {finding:?}"
+        );
+        let at = finding.at.expect("touch point");
+        assert!(
+            (at[0] - 336.0).abs() <= 1.0 && at[1] >= 607.0 && at[1] <= 612.5,
+            "finding should sit at the Billing stub: {at:?}"
+        );
+    }
+
+    #[test]
+    fn t_touch_at_a_connector_end_is_reported_and_a_fix_clears_it() {
+        let mut doc = Document::default();
+        doc.elements
+            .push(free_path("trunk", &[[100.0, 200.0], [500.0, 200.0]]));
+        doc.elements
+            .push(free_path("branch", &[[300.0, 50.0], [300.0, 200.0]]));
+        let report = inspect_document(&doc, [0.0, 0.0, 1200.0, 800.0], &InspectOptions::default());
+        let finding = find_pair(&report, "connector_crossing", "trunk", "branch")
+            .expect("a connector ending on another's interior must be reported");
+        assert_eq!(finding.details["reason"], "connector_connector");
+        let at = finding.at.expect("touch point");
+        assert!(
+            (at[0] - 300.0).abs() <= 0.5 && (at[1] - 200.0).abs() <= 0.5,
+            "{at:?}"
+        );
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Diagram);
+        apply_fix(&mut d, &finding.to_json());
+        let after = inspect(&mut d);
+        assert!(
+            find_ids(&after, "connector_crossing", &["trunk", "branch"]).is_none(),
+            "the suggested detour must clear the T-touch: {after}"
+        );
+    }
+
+    #[test]
+    fn connectors_sharing_only_a_junction_are_not_reported_as_crossing() {
+        let mut doc = Document::default();
+        doc.elements
+            .push(free_path("right", &[[100.0, 100.0], [500.0, 100.0]]));
+        doc.elements
+            .push(free_path("down", &[[100.0, 100.0], [100.0, 500.0]]));
+        let report = inspect_document(&doc, [0.0, 0.0, 1200.0, 800.0], &InspectOptions::default());
+        assert!(
+            find_pair(&report, "connector_crossing", "right", "down").is_none(),
+            "connectors meeting at a shared endpoint are a junction, not a crossing: {:?}",
+            report.findings
+        );
     }
 }
