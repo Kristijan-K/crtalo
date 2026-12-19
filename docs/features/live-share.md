@@ -104,6 +104,8 @@ Service setup (environment, all optional; browser access is off unless a link is
 - `CRTALO_WEB_PROVIDER=opentunnel` — publish through OpenTunnel when a link opts in. `CRTALO_WEB_API` overrides the provider API URL; `CRTALO_WEB_PROFILE_DIR` overrides the profile storage (default `<data>/opentunnel`, owner-only, separate from link records).
 - `CRTALO_WEB_ORIGIN=https://<route>.<host>` — the exact public origin allowed on upgrades when a tunnel or proxy you run yourself presents one; loopback origins always work for local use. `CRTALO_WEB_BIND` chooses the loopback listen address (default an ephemeral loopback port; non-loopback binds are refused).
 
+**Building and packaging the browser build.** The page the service serves is the wasm viewer (see `web/README.md` for the client itself): build it once with `scripts/web-build.sh` (needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the lockfile version; output in `target/web/`). The service finds that folder without configuration: an explicit `CRTALO_WEB_DIR` wins, then looks beside the binary (`<exe>/web`, `<exe>/../web` — local `target/debug`/`target/release` builds find `target/web`), then `<exe>/../share/crtalo/web`, then `target/web` under the working directory; a folder counts only if it holds `index.html` plus a `.wasm`. For an installed service, run `scripts/web-build.sh` before `bin/install`: the installer copies `target/web` into `<data>/crtalo/web` (the share layout above) when present, and skips silently when absent. Manual equivalent: build, then copy `target/web/` to `~/.local/share/crtalo/web/` (or set `CRTALO_WEB_DIR`).
+
 Isolated end-to-end setup (synthetic drawing, throwaway data folder; nothing touches your real service or profile):
 
 ```sh

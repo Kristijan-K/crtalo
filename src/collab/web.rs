@@ -115,6 +115,75 @@ impl Default for WebConfig {
     }
 }
 
+/// Whether `dir` is a built browser folder (not the repo's `web/` sources): the shell
+/// page plus at least one top-level `.wasm` from `scripts/web-build.sh`.
+fn is_build_dir(dir: &Path) -> bool {
+    if !dir.join("index.html").is_file() {
+        return false;
+    }
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries.filter_map(|e| e.ok()).any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"))
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Finds the browser build folder the service should serve, in order: the explicit
+/// `CRTALO_WEB_DIR`/`WebConfig` folder, then layouts relative to the running binary —
+/// `<exe>/web` and `<exe>/../web` (local `target/debug|release` builds find
+/// `target/web`), `<exe>/../share/crtalo/web` (installed layout; `bin/install` copies
+/// `target/web` there when present) and `<exe>/../Resources/web` (macOS bundle) — then
+/// `<cwd>/target/web` for `cargo run` from a checkout. The first folder that is
+/// actually a build (see `is_build_dir`) wins; an explicit folder that exists but is
+/// not a build is still honoured (the operator asked for it, errors will be plain 404s).
+pub fn resolve_static_dir(
+    explicit: Option<PathBuf>,
+    exe: Option<PathBuf>,
+    cwd: &Path,
+) -> Option<PathBuf> {
+    if let Some(dir) = &explicit
+        && dir.is_dir()
+    {
+        return Some(dir.clone());
+    }
+    let mut candidates = Vec::new();
+    if let Some(exe) = exe
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("web"));
+        candidates.push(dir.join("..").join("web"));
+        candidates.push(dir.join("..").join("share/crtalo/web"));
+        candidates.push(dir.join("../..").join("share/crtalo/web"));
+        candidates.push(dir.join("..").join("Resources/web"));
+    }
+    candidates.push(cwd.join("target/web"));
+    candidates
+        .into_iter()
+        .find(|dir| is_build_dir(dir))
+        .map(|dir| normalize_lexically(&dir))
+}
+
+/// Resolves `.`/`..` components lexically (no filesystem access), so returned paths
+/// compare equal to the layout they came from.
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 impl WebConfig {
     pub fn validate(&self) -> Result<(), String> {
         if !self.bind.ip().is_loopback() {

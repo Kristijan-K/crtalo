@@ -5,4 +5,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --locked --release
-exec target/release/crtalo install --from-checkout "$PWD" "$@"
+target/release/crtalo install --from-checkout "$PWD" "$@"
+# Browser viewer assets, when built (`scripts/web-build.sh` -> target/web): place them in
+# the installed layout the service searches (<data>/crtalo/web). Absent is fine — the
+# service then serves no page until a build is copied or CRTALO_WEB_DIR is set.
+if [[ -d target/web ]]; then
+    web_dest="${XDG_DATA_HOME:-$HOME/.local/share}/crtalo/web"
+    mkdir -p "$web_dest"
+    cp -R target/web/. "$web_dest"/
+    echo "Installed browser viewer assets -> $web_dest"
+fi

@@ -96,6 +96,56 @@ fn loopback_origins_pass_and_foreign_ones_need_the_configured_origin() {
 }
 
 #[test]
+fn static_dir_resolution_prefers_explicit_then_exe_layouts_then_cwd_build() {
+    let root = std::env::temp_dir().join(format!(
+        "crtalo-web-resolve-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let build = |dir: &Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("index.html"), "page").unwrap();
+        std::fs::write(dir.join("app.wasm"), "wasm").unwrap();
+    };
+    let exe = root.join("bin/crtalo");
+    let cwd = root.join("checkout");
+
+    // Explicit wins even when it is not a build.
+    let explicit = root.join("explicit");
+    std::fs::create_dir_all(&explicit).unwrap();
+    build(&root.join("bin/web"));
+    assert_eq!(
+        resolve_static_dir(Some(explicit.clone()), Some(exe.clone()), &cwd),
+        Some(explicit)
+    );
+
+    // `<exe>/web` beats `<exe>/../web` (the local target/web layout).
+    assert_eq!(
+        resolve_static_dir(None, Some(exe.clone()), &cwd),
+        Some(root.join("bin/web"))
+    );
+    std::fs::remove_dir_all(root.join("bin/web")).unwrap();
+    build(&root.join("web"));
+    assert_eq!(
+        resolve_static_dir(None, Some(exe.clone()), &cwd),
+        Some(root.join("web"))
+    );
+
+    // A folder with a page but no wasm is not a build (e.g. the repo's web/ sources):
+    // it is skipped for the checkout's target/web.
+    let not_a_build = root.join("web");
+    std::fs::remove_file(not_a_build.join("app.wasm")).unwrap();
+    build(&cwd.join("target/web"));
+    assert_eq!(
+        resolve_static_dir(None, Some(exe.clone()), &cwd),
+        Some(cwd.join("target/web"))
+    );
+
+    std::fs::remove_dir_all(&cwd).unwrap();
+    assert_eq!(resolve_static_dir(None, Some(exe), &cwd), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn config_refuses_a_non_loopback_bind() {
     let config = WebConfig {
         bind: "0.0.0.0:7333".parse().unwrap(),

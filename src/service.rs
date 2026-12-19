@@ -559,6 +559,16 @@ fn web_config_from_env() -> Result<crate::collab::web::WebConfig, String> {
         provider_dir: std::env::var_os("CRTALO_WEB_PROFILE_DIR").map(PathBuf::from),
         ..Default::default()
     };
+    if config.static_dir.is_none() {
+        config.static_dir = crate::collab::web::resolve_static_dir(
+            None,
+            std::env::current_exe().ok(),
+            &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        );
+        if let Some(dir) = &config.static_dir {
+            eprintln!("Crtalo service: browser build found at {}", dir.display());
+        }
+    }
     if let Ok(bind) = std::env::var("CRTALO_WEB_BIND")
         && !bind.is_empty()
     {
