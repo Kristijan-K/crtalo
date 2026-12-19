@@ -7,11 +7,16 @@ use crate::scene::{
 };
 use rune::{Phase, TextEdit};
 
+/// Whether `e` is a line or arrow, the only kinds smart-grid routing applies to.
+fn is_connector(e: &Element) -> bool {
+    matches!(e.kind.as_str(), "line" | "arrow")
+}
+
 /// Drops stored interior route vertices left behind by smart-grid routing or a pinned drag,
-/// keeping only a connector's two ends. Switching to Straight, Curved or changing Smart grid then
-/// starts from the real endpoints instead of drawing through old elbow waypoints.
+/// keeping only a connector's two ends. Only call this for a connector that was smart-routed:
+/// hand-placed via points on an ordinary route are the person's and must be kept.
 fn keep_connector_endpoints(e: &mut Element) {
-    if !matches!(e.kind.as_str(), "line" | "arrow") || e.points.len() <= 2 {
+    if !is_connector(e) || e.points.len() <= 2 {
         return;
     }
     let first = e.points[0];
@@ -58,6 +63,28 @@ impl AppState {
             return Mixed::Value(default);
         }
         mixed(self.selected_styles().map(&get), default)
+    }
+
+    /// A connector-only style field across the selected lines and arrows, or `default` when
+    /// nothing is selected. Shapes in a mixed selection keep their own style out of routing
+    /// controls, so opening the connector panel does not read them as "mixed".
+    pub fn connector_style_value<T: PartialEq>(
+        &self,
+        get: impl Fn(&Style) -> T,
+        default: T,
+    ) -> Mixed<T> {
+        if self.selected.is_empty() {
+            return Mixed::Value(default);
+        }
+        mixed(
+            self.store
+                .document
+                .elements
+                .iter()
+                .filter(|e| self.selected.contains(&e.id) && is_connector(e))
+                .map(|e| get(&e.style)),
+            default,
+        )
     }
 
     pub fn brush_value(&self) -> Mixed<Brush> {
@@ -138,6 +165,34 @@ impl AppState {
             }
         }
         self.commit(next);
+        if self.tool_draws() {
+            on_defaults(&mut self.defaults);
+        }
+    }
+
+    /// Like [`Self::apply_element`], but only edits selected lines and arrows. Connector routing
+    /// controls use this so mixed selections do not write connector style fields onto shapes.
+    fn apply_connectors(
+        &mut self,
+        on_element: impl Fn(&mut Element),
+        on_defaults: impl FnOnce(&mut Defaults),
+    ) {
+        if self.selected.is_empty() {
+            on_defaults(&mut self.defaults);
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let mut any = false;
+        for e in &mut next.elements {
+            if self.selected.contains(&e.id) && is_connector(e) {
+                on_element(e);
+                e.author.get_or_insert(Author::User);
+                any = true;
+            }
+        }
+        if any {
+            self.commit(next);
+        }
         if self.tool_draws() {
             on_defaults(&mut self.defaults);
         }
@@ -296,13 +351,18 @@ impl AppState {
 
     pub fn set_route(&mut self, route: Route) {
         let clear_smart = matches!(route, Route::Straight | Route::Curved);
-        self.apply_element(
+        self.apply_connectors(
             move |e| {
+                let was_smart = e.style.smart_grid;
                 e.style.route = route;
                 if clear_smart {
                     e.style.smart_grid = false;
                     e.style.pinned_segment = None;
-                    keep_connector_endpoints(e);
+                    // Only smart-routed vertices are ours to drop; a manual via route keeps
+                    // its waypoints when the person switches between Straight and Curved.
+                    if was_smart {
+                        keep_connector_endpoints(e);
+                    }
                 }
             },
             move |d| {
@@ -314,31 +374,37 @@ impl AppState {
         );
     }
 
-    /// Sets the elbow corner radius on the selection, or on the defaults when nothing is selected.
-    /// The radius is kept finite and non-negative.
+    /// Sets the elbow corner radius on the selected connectors, or on the defaults when nothing
+    /// is selected. The radius is kept finite and non-negative.
     pub fn set_corner_radius(&mut self, radius: f32) {
         if !radius.is_finite() {
             return;
         }
         let radius = radius.clamp(0.0, 1_000_000.0);
-        self.apply(
-            move |s| s.corner_radius = radius,
+        self.apply_connectors(
+            move |e| e.style.corner_radius = radius,
             move |d| d.corner_radius = radius,
         );
     }
 
-    /// Turns smart-grid routing on or off for the selection, or for new connectors when nothing
-    /// is selected. With a drawing tool active the change also goes into the defaults. Turning
-    /// it on implies the elbow route; both ways drop stored route vertices so the connector
-    /// starts cleanly from its two ends.
+    /// Turns smart-grid routing on or off for the selected connectors, or for new connectors
+    /// when nothing is selected. With a drawing tool active the change also goes into the
+    /// defaults. Turning it on implies the elbow route; turning it off drops the smart router's
+    /// stored vertices and pin so the connector starts cleanly from its two ends without losing
+    /// manual waypoints on connectors that were never smart-routed.
     pub fn set_smart_grid(&mut self, on: bool) {
-        self.apply_element(
+        self.apply_connectors(
             move |e| {
+                let was_smart = e.style.smart_grid;
                 e.style.smart_grid = on;
                 if on {
                     e.style.route = Route::Elbow;
+                } else {
+                    if was_smart {
+                        keep_connector_endpoints(e);
+                    }
+                    e.style.pinned_segment = None;
                 }
-                keep_connector_endpoints(e);
             },
             move |d| {
                 d.smart_grid = on;
@@ -350,53 +416,63 @@ impl AppState {
     }
 
     /// Sets the smart-grid step in world units (zero follows the document grid).
+    #[cfg(test)]
     pub fn set_grid_step(&mut self, step: f32) {
         if !step.is_finite() {
             return;
         }
         let step = step.clamp(0.0, 1_000_000.0);
-        self.apply(move |s| s.grid_step = step, move |d| d.grid_step = step);
+        self.apply_connectors(
+            move |e| e.style.grid_step = step,
+            move |d| d.grid_step = step,
+        );
     }
 
     /// Sets the spacing between parallel smart-grid routes in world units.
+    #[cfg(test)]
     pub fn set_line_spacing(&mut self, spacing: f32) {
         if !spacing.is_finite() {
             return;
         }
         let spacing = spacing.clamp(1.0, 1_000_000.0);
-        self.apply(
-            move |s| s.line_spacing = spacing,
+        self.apply_connectors(
+            move |e| e.style.line_spacing = spacing,
             move |d| d.line_spacing = spacing,
         );
     }
 
     /// Sets the clearance smart-grid routes keep from shapes and other routes, in world units.
+    #[cfg(test)]
     pub fn set_clearance(&mut self, clearance: f32) {
         if !clearance.is_finite() {
             return;
         }
         let clearance = clearance.clamp(0.0, 1_000_000.0);
-        self.apply(
-            move |s| s.clearance = clearance,
+        self.apply_connectors(
+            move |e| e.style.clearance = clearance,
             move |d| d.clearance = clearance,
         );
     }
 
     /// Turns crossing avoidance on or off for smart-grid routing.
     pub fn set_avoid_crossings(&mut self, on: bool) {
-        self.apply(
-            move |s| s.avoid_crossings = on,
+        self.apply_connectors(
+            move |e| e.style.avoid_crossings = on,
             move |d| d.avoid_crossings = on,
         );
     }
 
     /// Sets how crossings are drawn where two routed connectors meet.
     pub fn set_line_jump(&mut self, jump: LineJump) {
-        self.apply(move |s| s.line_jump = jump, move |d| d.line_jump = jump);
+        self.apply_connectors(
+            move |e| e.style.line_jump = jump,
+            move |d| d.line_jump = jump,
+        );
     }
 
     /// Pins a segment of the selected connector in world coordinates, or clears the pin with
     /// `None` so the router chooses again. Pins belong to one connector, not to the defaults.
+    #[cfg(test)]
     pub fn set_pinned_segment(&mut self, segment: Option<[[f32; 2]; 2]>) {
         let segment = segment.filter(|points| {
             points
@@ -404,7 +480,7 @@ impl AppState {
                 .flatten()
                 .all(|n| n.is_finite() && n.abs() <= 1_000_000.0)
         });
-        self.apply(move |s| s.pinned_segment = segment, |_| {});
+        self.apply_connectors(move |e| e.style.pinned_segment = segment, |_| {});
     }
 
     pub fn set_arrow_start(&mut self, head: Option<Arrowhead>) {
@@ -485,6 +561,43 @@ impl AppState {
             if let Some(before) = self.style_drag.take() {
                 let after = std::mem::replace(&mut self.store.document, before);
                 self.commit(after);
+            }
+            if self.tool_draws() {
+                on_defaults(&mut self.defaults);
+            }
+        }
+    }
+
+    /// Like [`Self::style_slider`], but only previews and commits on selected connectors. Used
+    /// by the smart-grid and elbow controls so a shape in a mixed selection is left alone.
+    pub fn connector_style_slider(
+        &mut self,
+        phase: Phase,
+        mut on_style: impl FnMut(&mut Style),
+        on_defaults: impl FnOnce(&mut Defaults),
+    ) {
+        if self.selected.is_empty() {
+            on_defaults(&mut self.defaults);
+            return;
+        }
+        if phase == Phase::Down && self.style_drag.is_none() {
+            self.style_drag = Some(self.store.document.clone());
+        }
+        let mut any = false;
+        for e in &mut self.store.document.elements {
+            if self.selected.contains(&e.id) && is_connector(e) {
+                on_style(&mut e.style);
+                any = true;
+            }
+        }
+        if phase == Phase::Up {
+            if let Some(before) = self.style_drag.take() {
+                if any {
+                    let after = std::mem::replace(&mut self.store.document, before);
+                    self.commit(after);
+                } else {
+                    self.store.document = before;
+                }
             }
             if self.tool_draws() {
                 on_defaults(&mut self.defaults);
@@ -1005,5 +1118,155 @@ mod smart_grid_style_tests {
         assert!(!e.style.smart_grid);
         assert!(!s.defaults.smart_grid);
         assert_eq!(s.defaults.route, Route::Curved);
+    }
+
+    #[test]
+    fn route_changes_preserve_manual_waypoints_on_a_mixed_selection() {
+        let mut s = state();
+        let mut smart = Element::new("arrow", 100.0, 100.0);
+        smart.id = "smart".into();
+        smart.x = 100.0;
+        smart.y = 100.0;
+        smart.w = 300.0;
+        smart.h = 180.0;
+        smart.points = vec![[0.0, 0.0], [60.0, 0.0], [60.0, 180.0], [300.0, 180.0]];
+        smart.style.route = Route::Elbow;
+        smart.style.smart_grid = true;
+        smart.style.pinned_segment = Some([[160.0, 280.0], [260.0, 280.0]]);
+        let manual_points = vec![[0.0, 0.0], [80.0, 20.0], [160.0, 40.0], [300.0, 180.0]];
+        let mut manual = Element::new("arrow", 100.0, 100.0);
+        manual.id = "manual".into();
+        manual.x = 100.0;
+        manual.y = 100.0;
+        manual.w = 300.0;
+        manual.h = 180.0;
+        manual.points = manual_points.clone();
+        manual.style.route = Route::Elbow;
+        s.store.document.elements.push(smart);
+        s.store.document.elements.push(manual);
+        s.selected = vec!["smart".into(), "manual".into()];
+        s.tool = Tool::Select;
+
+        s.set_route(Route::Curved);
+        let smart = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "smart")
+            .unwrap();
+        let manual = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "manual")
+            .unwrap();
+        assert_eq!(smart.style.route, Route::Curved);
+        assert!(!smart.style.smart_grid);
+        assert_eq!(smart.style.pinned_segment, None);
+        assert_eq!(smart.points, vec![[0.0, 0.0], [300.0, 180.0]]);
+        assert_eq!(manual.style.route, Route::Curved);
+        assert!(!manual.style.smart_grid);
+        assert_eq!(
+            manual.points, manual_points,
+            "manual via points survive a route change in a mixed selection"
+        );
+
+        s.set_route(Route::Straight);
+        let manual = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "manual")
+            .unwrap();
+        assert_eq!(manual.style.route, Route::Straight);
+        assert_eq!(manual.points, manual_points);
+    }
+
+    #[test]
+    fn connector_controls_in_a_mixed_selection_leave_shapes_untouched() {
+        let mut s = state();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.id = "a".into();
+        arrow.x = 100.0;
+        arrow.y = 100.0;
+        arrow.w = 200.0;
+        arrow.h = 100.0;
+        arrow.points = vec![[0.0, 0.0], [80.0, 0.0], [80.0, 100.0], [200.0, 100.0]];
+        arrow.style.route = Route::Elbow;
+        arrow.style.smart_grid = true;
+        arrow.style.pinned_segment = Some([[180.0, 200.0], [280.0, 200.0]]);
+        let mut rect = Element::new("rect", 300.0, 100.0);
+        rect.id = "r".into();
+        rect.style.route = Route::Curved;
+        rect.style.corner_radius = 7.0;
+        rect.style.grid_step = 3.0;
+        s.store.document.elements.push(arrow);
+        s.store.document.elements.push(rect);
+        s.selected = vec!["a".into(), "r".into()];
+        s.tool = Tool::Select;
+
+        assert!(matches!(
+            s.style_value(|st| st.smart_grid, s.defaults.smart_grid),
+            super::Mixed::Mixed
+        ));
+        assert_eq!(
+            s.connector_style_value(|st| st.smart_grid, s.defaults.smart_grid),
+            super::Mixed::Value(true),
+            "connector controls read only the selected connectors"
+        );
+
+        s.set_smart_grid(false);
+        s.connector_style_slider(Phase::Down, |st| st.grid_step = 8.0, |_| {});
+        s.connector_style_slider(Phase::Up, |st| st.grid_step = 8.0, |_| {});
+        let arrow = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        let rect = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "r")
+            .unwrap();
+        assert!(!arrow.style.smart_grid);
+        assert_eq!(arrow.style.pinned_segment, None);
+        assert_eq!(arrow.points, vec![[0.0, 0.0], [200.0, 100.0]]);
+        assert_eq!(arrow.style.grid_step, 8.0);
+        assert_eq!(rect.style.route, Route::Curved);
+        assert_eq!(rect.style.corner_radius, 7.0);
+        assert_eq!(rect.style.grid_step, 3.0);
+        assert_eq!(rect.style.pinned_segment, None);
+        assert_eq!(
+            rect.author, None,
+            "a shape in a mixed selection is not marked edited by connector controls"
+        );
+    }
+
+    #[test]
+    fn smart_grid_off_keeps_manual_waypoints_of_a_non_smart_connector() {
+        let mut s = state();
+        let manual_points = vec![[0.0, 0.0], [50.0, 0.0], [100.0, 50.0]];
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.id = "a".into();
+        arrow.x = 100.0;
+        arrow.y = 100.0;
+        arrow.w = 100.0;
+        arrow.h = 50.0;
+        arrow.points = manual_points.clone();
+        arrow.style.route = Route::Straight;
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["a".into()];
+
+        s.set_smart_grid(false);
+        let e = &s.store.document.elements[0];
+        assert!(!e.style.smart_grid);
+        assert_eq!(e.points, manual_points);
     }
 }

@@ -475,18 +475,22 @@ fn slider_row(
 /// defaults when nothing is selected, exactly as the other style rows do.
 fn smart_grid_section(s: &AppState, p: &Palette) -> El {
     let d = &s.defaults;
-    let smart_grid = s.style_value(|st| st.smart_grid, d.smart_grid);
-    let avoid = s.style_value(|st| st.avoid_crossings, d.avoid_crossings);
-    let jump = s.style_value(|st| st.line_jump, d.line_jump);
-    let step = match s.style_value(|st| st.grid_step.to_bits(), d.grid_step.to_bits()) {
+    let smart_grid = s.connector_style_value(|st| st.smart_grid, d.smart_grid);
+    let avoid = s.connector_style_value(|st| st.avoid_crossings, d.avoid_crossings);
+    let jump = s.connector_style_value(|st| st.line_jump, d.line_jump);
+    let step = match s.connector_style_value(|st| st.grid_step.to_bits(), d.grid_step.to_bits()) {
         Mixed::Value(bits) => f32::from_bits(bits),
         Mixed::Mixed => d.grid_step,
     };
-    let spacing = match s.style_value(|st| st.line_spacing.to_bits(), d.line_spacing.to_bits()) {
+    let spacing = match s
+        .connector_style_value(|st| st.line_spacing.to_bits(), d.line_spacing.to_bits())
+    {
         Mixed::Value(bits) => f32::from_bits(bits),
         Mixed::Mixed => d.line_spacing,
     };
-    let clearance = match s.style_value(|st| st.clearance.to_bits(), d.clearance.to_bits()) {
+    let clearance = match s
+        .connector_style_value(|st| st.clearance.to_bits(), d.clearance.to_bits())
+    {
         Mixed::Value(bits) => f32::from_bits(bits),
         Mixed::Mixed => d.clearance,
     };
@@ -505,8 +509,8 @@ fn smart_grid_section(s: &AppState, p: &Palette) -> El {
             smart_grid == Mixed::Value(true),
             p,
             |s: &mut AppState| {
-                let on =
-                    s.style_value(|st| st.smart_grid, s.defaults.smart_grid) == Mixed::Value(true);
+                let on = s.connector_style_value(|st| st.smart_grid, s.defaults.smart_grid)
+                    == Mixed::Value(true);
                 s.set_smart_grid(!on);
             },
         ))
@@ -518,7 +522,7 @@ fn smart_grid_section(s: &AppState, p: &Palette) -> El {
             p,
             |s, phase, frac| {
                 let step = (frac * GRID_STEP_MAX).round();
-                s.style_slider(
+                s.connector_style_slider(
                     phase,
                     move |st| st.grid_step = step,
                     move |d| d.grid_step = step,
@@ -534,7 +538,7 @@ fn smart_grid_section(s: &AppState, p: &Palette) -> El {
             |s, phase, frac| {
                 let spacing =
                     (LINE_SPACING_MIN + frac * (LINE_SPACING_MAX - LINE_SPACING_MIN)).round();
-                s.style_slider(
+                s.connector_style_slider(
                     phase,
                     move |st| st.line_spacing = spacing,
                     move |d| d.line_spacing = spacing,
@@ -549,7 +553,7 @@ fn smart_grid_section(s: &AppState, p: &Palette) -> El {
             p,
             |s, phase, frac| {
                 let clearance = (frac * CLEARANCE_MAX).round();
-                s.style_slider(
+                s.connector_style_slider(
                     phase,
                     move |st| st.clearance = clearance,
                     move |d| d.clearance = clearance,
@@ -562,7 +566,7 @@ fn smart_grid_section(s: &AppState, p: &Palette) -> El {
             avoid == Mixed::Value(true),
             p,
             |s: &mut AppState| {
-                let on = s.style_value(|st| st.avoid_crossings, s.defaults.avoid_crossings)
+                let on = s.connector_style_value(|st| st.avoid_crossings, s.defaults.avoid_crossings)
                     == Mixed::Value(true);
                 s.set_avoid_crossings(!on);
             },
@@ -614,7 +618,7 @@ fn line_jump_choice(current: Mixed<LineJump>, p: &Palette) -> El {
 /// The elbow corner controls for connectors: the Sharp, Soft and Round presets and the radius
 /// slider. The radius is the connector style's `corner_radius`, which elbow routing uses.
 fn corners_section(s: &AppState, p: &Palette) -> El {
-    let radius = match s.style_value(
+    let radius = match s.connector_style_value(
         |st| st.corner_radius.to_bits(),
         s.defaults.corner_radius.to_bits(),
     ) {
@@ -657,7 +661,7 @@ fn corners_section(s: &AppState, p: &Palette) -> El {
             p,
             |s, phase, frac| {
                 let radius = (frac * ELBOW_RADIUS_MAX).round();
-                s.style_slider(
+                s.connector_style_slider(
                     phase,
                     move |st| st.corner_radius = radius,
                     move |d| d.corner_radius = radius,
@@ -1121,7 +1125,7 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 "route-choice",
                 Route::ALL,
                 Route::name,
-                s.style_value(|st| st.route, s.defaults.route),
+                s.connector_style_value(|st| st.route, s.defaults.route),
                 p,
                 |s, r| s.set_route(r),
             ),
@@ -1920,6 +1924,51 @@ mod tests {
             !rt.state.defaults.smart_grid && rt.state.defaults.route == Route::Straight,
             "a Select-tool edit leaves the defaults alone"
         );
+    }
+
+    #[test]
+    fn smart_grid_toggle_on_a_mixed_selection_reads_and_edits_only_the_connector() {
+        let mut s = crate::app::tests::state();
+        let mut arrow = crate::scene::Element::new("arrow", 120.0, 140.0);
+        arrow.id = "conn".into();
+        arrow.x = 120.0;
+        arrow.y = 140.0;
+        arrow.w = 260.0;
+        arrow.h = 160.0;
+        arrow.points = vec![[0.0, 0.0], [80.0, 0.0], [80.0, 160.0], [260.0, 160.0]];
+        arrow.style.route = Route::Elbow;
+        arrow.style.smart_grid = true;
+        let mut rect = crate::scene::Element::new("rect", 500.0, 300.0);
+        rect.id = "box".into();
+        rect.style.route = Route::Curved;
+        rect.style.corner_radius = 7.0;
+        s.store.document.elements.push(arrow);
+        s.store.document.elements.push(rect);
+        s.selected = vec!["conn".into(), "box".into()];
+        let mut rt = tall_rt(s);
+        assert!(has_key(&rt, "smart-grid-toggle"));
+        tap(&mut rt, "smart-grid-toggle");
+        let arrow = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "conn")
+            .unwrap();
+        let rect = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "box")
+            .unwrap();
+        assert!(!arrow.style.smart_grid, "the smart connector turns off");
+        assert_eq!(arrow.points.len(), 2);
+        assert_eq!(rect.style.route, Route::Curved);
+        assert_eq!(rect.style.corner_radius, 7.0);
+        assert_eq!(rect.author, None);
     }
 }
 

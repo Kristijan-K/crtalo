@@ -9,6 +9,19 @@ use kurbo::Affine;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+/// Keeps only a connector's two end points, dropping interior route vertices left by smart-grid
+/// routing or a pinned drag. Manual via points on a non-smart connector are never dropped here.
+fn keep_connector_endpoints(e: &mut Element) {
+    if !matches!(e.kind.as_str(), "line" | "arrow") || e.points.len() <= 2 {
+        return;
+    }
+    let first = e.points[0];
+    let last = *e.points.last().expect("at least two points");
+    e.points.clear();
+    e.points.push(first);
+    e.points.push(last);
+}
+
 const IDS: Field = ("ids", &["id", "group", "elements"]);
 
 /// Moves, scales or turns an element's geometry.
@@ -488,6 +501,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                     problems.add(&path, format!("{} is not a connector", e.id));
                     continue;
                 }
+                let was_smart = e.style.smart_grid;
                 // A coloured region's colour is its fill; its outline is deliberately invisible.
                 if e.kind == "freehand" && e.style.stroke == "transparent" && look.fill.is_none() {
                     let mut look = look.clone();
@@ -530,8 +544,16 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                     Some(crate::scene::Route::Straight | crate::scene::Route::Curved)
                 ) {
                     e.style.smart_grid = false;
+                    e.style.pinned_segment = None;
                 } else if smart.smart_grid == Some(true) {
                     e.style.route = crate::scene::Route::Elbow;
+                }
+                // A smart connector stores its routed vertices in `points`; switching it to a
+                // non-smart route or turning smart grid off must drop those vertices so the new
+                // route uses its two real ends. Manual via points on ordinary connectors stay.
+                if was_smart && !e.style.smart_grid {
+                    keep_connector_endpoints(e);
+                    e.style.pinned_segment = None;
                 }
                 // A style the assistant gives is its own choice; the editor records the person's the same way.
                 e.author.get_or_insert(crate::scene::Author::Ai);
@@ -1137,6 +1159,94 @@ mod tests {
             "an explicit non-smart route wins"
         );
         assert!(!rel.style.smart_grid);
+    }
+
+    #[test]
+    fn route_changes_clear_residual_smart_vertices_but_keep_manual_waypoints() {
+        use crate::scene::Route;
+
+        let mut d = diagram();
+        {
+            let rel = d
+                .document_mut()
+                .elements
+                .iter_mut()
+                .find(|e| e.id == "rel")
+                .unwrap();
+            rel.style.route = Route::Elbow;
+            rel.style.smart_grid = true;
+            rel.style.pinned_segment = Some([[10.0, 20.0], [110.0, 20.0]]);
+            rel.points = vec![[0.0, 0.0], [50.0, 0.0], [50.0, 50.0], [100.0, 50.0]];
+        }
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["rel"],"route":"straight"}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(rel.style.route, Route::Straight);
+        assert!(!rel.style.smart_grid);
+        assert_eq!(rel.style.pinned_segment, None);
+        assert_eq!(
+            rel.points,
+            vec![[0.0, 0.0], [100.0, 50.0]],
+            "smart-routed vertices are dropped when switching to straight"
+        );
+
+        {
+            let rel = d
+                .document_mut()
+                .elements
+                .iter_mut()
+                .find(|e| e.id == "rel")
+                .unwrap();
+            rel.style.route = Route::Elbow;
+            rel.style.smart_grid = true;
+            rel.style.pinned_segment = Some([[10.0, 20.0], [110.0, 20.0]]);
+            rel.points = vec![[0.0, 0.0], [50.0, 0.0], [50.0, 50.0], [100.0, 50.0]];
+        }
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["rel"],"smart_grid":false}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert!(!rel.style.smart_grid);
+        assert_eq!(rel.style.route, Route::Elbow);
+        assert_eq!(rel.style.pinned_segment, None);
+        assert_eq!(rel.points, vec![[0.0, 0.0], [100.0, 50.0]]);
+
+        let mut d = diagram();
+        let manual_points = vec![[0.0, 0.0], [50.0, 0.0], [50.0, 50.0], [100.0, 50.0]];
+        {
+            let rel = d
+                .document_mut()
+                .elements
+                .iter_mut()
+                .find(|e| e.id == "rel")
+                .unwrap();
+            rel.style.route = Route::Straight;
+            rel.style.smart_grid = false;
+            rel.points = manual_points.clone();
+        }
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["rel"],"route":"curved"}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(rel.style.route, Route::Curved);
+        assert!(!rel.style.smart_grid);
+        assert_eq!(rel.points, manual_points, "manual via points are kept");
+
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["rel"],"route":"straight"}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(rel.style.route, Route::Straight);
+        assert_eq!(rel.points, manual_points);
     }
 
     #[test]

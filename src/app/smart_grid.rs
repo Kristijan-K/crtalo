@@ -792,7 +792,7 @@ mod tests {
         // A connector that is not smart, or not the only selection, has no segment handles.
         let mut disabled = elbow();
         disabled.style.smart_grid = false;
-        let mut off = rt_for(setup(disabled));
+        let off = rt_for(setup(disabled));
         assert!(!has(&off, "connector-segment-handle-rel-1"));
         let multi = rt_for({
             let mut s = setup(elbow());

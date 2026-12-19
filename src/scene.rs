@@ -202,8 +202,10 @@ names!(
 );
 names!(Dash { Solid = "solid", Dashed = "dashed", Dotted = "dotted" });
 names!(Route { Straight = "straight", Curved = "curved", Elbow = "elbow" });
-/// How a routed connector draws a crossing with another routed connector.
-names!(LineJump { None = "none", Bridge = "bridge", Gap = "gap" });
+names!(
+    /// How a routed connector draws a crossing with another routed connector.
+    LineJump { None = "none", Bridge = "bridge", Gap = "gap" }
+);
 
 /// Default smart-grid routing step: zero follows the document's `meta.grid_size`.
 pub const DEFAULT_GRID_STEP: f32 = 0.0;
