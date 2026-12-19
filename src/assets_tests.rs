@@ -389,7 +389,7 @@ fn current_epoch_ready_images_are_not_evicted_by_loading_or_older_epoch_prune() 
         let _ = img.wait();
         Picture::Ready(img)
     };
-    let key = |label: &str| -> PictureKey { (dir.0.clone(), label.to_owned(), 0, 0) };
+    let key = |label: &str| -> PictureKey { (dir.0.clone(), label.to_owned(), 0, 0, 0) };
 
     let old_a = key("old_a");
     let old_b = key("old_b");

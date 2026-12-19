@@ -5,7 +5,7 @@
 //! them in one shared, content-addressed folder under the app data directory, which every lookup
 //! also searches. Names come only from content hashes, so nothing in a document can name a path,
 //! and nothing is read through a symlink.
-use crate::scene::{ColorSwap, Document, valid_asset};
+use crate::scene::{ColorSwap, Document, Obscure, valid_asset};
 use crate::svg_colors;
 use rune::{Image, ImageCache, Waker};
 use sha2::{Digest, Sha256};
@@ -56,8 +56,9 @@ struct Slot {
 }
 
 /// One decoded picture: its folder and name, then the colour map hash (0 for a picture with no
-/// colour swaps, and for anything not an SVG) and the raster size in pixels (0 for non-SVG).
-type PictureKey = (PathBuf, String, u64, u32);
+/// colour swaps, and for anything not an SVG), the raster size in pixels (0 for non-SVG), and
+/// the obscure-regions hash (0 for an unprocessed picture).
+type PictureKey = (PathBuf, String, u64, u32, u64);
 
 /// The raster size an SVG is drawn at when nothing asks for another: what it was before sizes.
 const DEFAULT_SVG_PIXELS: u32 = 1024;
@@ -83,7 +84,11 @@ fn nearby_ready(decoded: &Decoded, key: &PictureKey) -> Option<Picture> {
         .slots
         .iter()
         .filter(|(other, _)| {
-            other.0 == key.0 && other.1 == key.1 && other.2 == key.2 && other.3 != key.3
+            other.0 == key.0
+                && other.1 == key.1
+                && other.2 == key.2
+                && other.3 != key.3
+                && other.4 == key.4
         })
         .filter_map(|(other, slot)| match &slot.picture {
             Picture::Ready(image) if image.is_ready() => Some((other.3.abs_diff(key.3), image)),
@@ -744,6 +749,36 @@ impl Assets {
     /// `px` pixels on its longer side (see [`svg_pixels`]). Each distinct colour map and size has
     /// its own decoded copy; while a new one decodes, the nearest ready copy is drawn.
     pub fn picture_as(&self, name: &str, colors: &[ColorSwap], px: u32) -> Picture {
+        self.picture_inner(name, colors, px, 0, None)
+    }
+
+    /// The picture for an asset with its obscure regions applied to its own pixels, drawn at the
+    /// same colour swaps and SVG size as [`picture_as`]. Decoded and processed once on the same
+    /// worker thread and cached under a key that includes the regions' hash. With no regions this
+    /// is exactly [`picture_as`].
+    pub fn picture_fx(
+        &self,
+        name: &str,
+        colors: &[ColorSwap],
+        px: u32,
+        natural: [f32; 2],
+        regions: &[Obscure],
+    ) -> Picture {
+        if regions.is_empty() {
+            return self.picture_as(name, colors, px);
+        }
+        let fx = crate::picture_fx::regions_hash(regions);
+        self.picture_inner(name, colors, px, fx, Some((natural, regions.to_vec())))
+    }
+
+    fn picture_inner(
+        &self,
+        name: &str,
+        colors: &[ColorSwap],
+        px: u32,
+        fx: u64,
+        fx_work: Option<([f32; 2], Vec<Obscure>)>,
+    ) -> Picture {
         let svg = name.ends_with(".svg");
         let key: PictureKey = (
             self.folder.clone(),
@@ -754,6 +789,7 @@ impl Assets {
                 0
             },
             if svg { px } else { 0 },
+            fx,
         );
         let colors: Vec<ColorSwap> = if svg { colors.to_vec() } else { Vec::new() };
         let folders = self.folders();
@@ -822,12 +858,28 @@ impl Assets {
                 Ok((bytes, ("svg", _))) => {
                     // Rasterized here at the wanted size: Rune's own SVG path stops at 1024 pixels.
                     let bytes = svg_colors::recolour_bytes(&colors, bytes);
-                    match rune::image::svg_rgba(&bytes, px) {
-                        Ok((w, h, rgba)) => Picture::Ready(cache.rgba(w, h, rgba)),
-                        Err(e) => Picture::Broken(e.to_string()),
+                    match fx_work {
+                        Some((natural, regions)) => {
+                            match processed_svg_rgba(&bytes, px, natural, &regions) {
+                                Ok((w, h, rgba)) => Picture::Ready(cache.rgba(w, h, rgba)),
+                                Err(e) => Picture::Broken(e),
+                            }
+                        }
+                        None => match rune::image::svg_rgba(&bytes, px) {
+                            Ok((w, h, rgba)) => Picture::Ready(cache.rgba(w, h, rgba)),
+                            Err(e) => Picture::Broken(e.to_string()),
+                        },
                     }
                 }
-                Ok((bytes, _)) => Picture::Ready(cache.load(bytes)),
+                Ok((bytes, _)) => match fx_work {
+                    Some((natural, regions)) => {
+                        match processed_raster_rgba(&bytes, natural, &regions) {
+                            Ok((w, h, rgba)) => Picture::Ready(cache.rgba(w, h, rgba)),
+                            Err(e) => Picture::Broken(e),
+                        }
+                    }
+                    None => Picture::Ready(cache.load(bytes)),
+                },
                 Err(e) => Picture::Broken(e),
             };
             // Hold the loading permit through decode as well as file reading. Otherwise a
@@ -887,6 +939,62 @@ fn settle(slot: &mut Slot) -> Picture {
         slot.since = Instant::now();
     }
     slot.picture.clone()
+}
+
+/// A raster processed with its obscure regions: decode upright as EXIF orientation says, apply
+/// the pixel effects, and return straight-alpha RGBA8 for `ImageCache::rgba`.
+fn processed_raster_rgba(
+    bytes: &[u8],
+    natural: [f32; 2],
+    regions: &[Obscure],
+) -> Result<(u32, u32, Vec<u8>), String> {
+    let picture = decode_raster_rgba(bytes)?;
+    processed_picture(picture, natural, regions)
+}
+
+/// An SVG recoloured and rasterized at `px`, then processed with its obscure regions.
+fn processed_svg_rgba(
+    bytes: &[u8],
+    px: u32,
+    natural: [f32; 2],
+    regions: &[Obscure],
+) -> Result<(u32, u32, Vec<u8>), String> {
+    let (w, h, rgba) = rune::image::svg_rgba(bytes, px).map_err(|e| e.to_string())?;
+    let picture = image::RgbaImage::from_raw(w, h, rgba)
+        .ok_or_else(|| "The SVG could not be rasterized".to_owned())?;
+    processed_picture(picture, natural, regions)
+}
+
+fn processed_picture(
+    mut picture: image::RgbaImage,
+    natural: [f32; 2],
+    regions: &[Obscure],
+) -> Result<(u32, u32, Vec<u8>), String> {
+    crate::picture_fx::apply(&mut picture, natural, regions);
+    let (w, h) = picture.dimensions();
+    Ok((w, h, picture.into_raw()))
+}
+
+/// Decode PNG, JPEG or WebP bytes to upright RGBA8 with the same EXIF orientation and limits the
+/// renderer uses for an unprocessed picture.
+fn decode_raster_rgba(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+    use image::ImageDecoder as _;
+    let format =
+        image::guess_format(bytes).map_err(|e| format!("The image cannot be read: {e}"))?;
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let bad = |e: image::ImageError| format!("The image cannot be read: {e}");
+    let mut decoder = reader.into_decoder().map_err(bad)?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut decoded = image::DynamicImage::from_decoder(decoder).map_err(bad)?;
+    decoded.apply_orientation(orientation);
+    Ok(decoded.to_rgba8())
 }
 
 #[cfg(test)]
