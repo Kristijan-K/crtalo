@@ -7,6 +7,20 @@ use crate::scene::{
 };
 use rune::{Phase, TextEdit};
 
+/// Drops stored interior route vertices left behind by smart-grid routing or a pinned drag,
+/// keeping only a connector's two ends. Switching to Straight, Curved or changing Smart grid then
+/// starts from the real endpoints instead of drawing through old elbow waypoints.
+fn keep_connector_endpoints(e: &mut Element) {
+    if !matches!(e.kind.as_str(), "line" | "arrow") || e.points.len() <= 2 {
+        return;
+    }
+    let first = e.points[0];
+    let last = *e.points.last().expect("at least two points");
+    e.points.clear();
+    e.points.push(first);
+    e.points.push(last);
+}
+
 /// A value read across the selection: the same on every element, or mixed (shown as "mixed",
 /// and left untouched until the user picks one explicitly).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -281,7 +295,23 @@ impl AppState {
     }
 
     pub fn set_route(&mut self, route: Route) {
-        self.apply(move |s| s.route = route, move |d| d.route = route);
+        let clear_smart = matches!(route, Route::Straight | Route::Curved);
+        self.apply_element(
+            move |e| {
+                e.style.route = route;
+                if clear_smart {
+                    e.style.smart_grid = false;
+                    e.style.pinned_segment = None;
+                    keep_connector_endpoints(e);
+                }
+            },
+            move |d| {
+                d.route = route;
+                if clear_smart {
+                    d.smart_grid = false;
+                }
+            },
+        );
     }
 
     /// Sets the elbow corner radius on the selection, or on the defaults when nothing is selected.
@@ -298,9 +328,25 @@ impl AppState {
     }
 
     /// Turns smart-grid routing on or off for the selection, or for new connectors when nothing
-    /// is selected. With a drawing tool active the change also goes into the defaults.
+    /// is selected. With a drawing tool active the change also goes into the defaults. Turning
+    /// it on implies the elbow route; both ways drop stored route vertices so the connector
+    /// starts cleanly from its two ends.
     pub fn set_smart_grid(&mut self, on: bool) {
-        self.apply(move |s| s.smart_grid = on, move |d| d.smart_grid = on);
+        self.apply_element(
+            move |e| {
+                e.style.smart_grid = on;
+                if on {
+                    e.style.route = Route::Elbow;
+                }
+                keep_connector_endpoints(e);
+            },
+            move |d| {
+                d.smart_grid = on;
+                if on {
+                    d.route = Route::Elbow;
+                }
+            },
+        );
     }
 
     /// Sets the smart-grid step in world units (zero follows the document grid).
@@ -581,7 +627,7 @@ mod text_size_tests {
 mod smart_grid_style_tests {
     use crate::app::Tool;
     use crate::app::tests::state;
-    use crate::scene::{Author, Element, LineJump};
+    use crate::scene::{Author, Element, LineJump, Route};
     use rune::Phase;
 
     #[test]
@@ -597,6 +643,7 @@ mod smart_grid_style_tests {
         s.set_corner_radius(8.0);
 
         assert!(s.defaults.smart_grid);
+        assert_eq!(s.defaults.route, Route::Elbow);
         assert_eq!(s.defaults.grid_step, 8.0);
         assert_eq!(s.defaults.line_spacing, 12.0);
         assert_eq!(s.defaults.clearance, 32.0);
@@ -606,6 +653,7 @@ mod smart_grid_style_tests {
 
         let arrow = s.defaults.element("arrow", 200.0, 200.0);
         assert!(arrow.style.smart_grid);
+        assert_eq!(arrow.style.route, Route::Elbow);
         assert_eq!(arrow.style.grid_step, 8.0);
         assert_eq!(arrow.style.line_spacing, 12.0);
         assert_eq!(arrow.style.clearance, 32.0);
@@ -616,6 +664,7 @@ mod smart_grid_style_tests {
 
         let line = s.defaults.element("line", 200.0, 200.0);
         assert!(line.style.smart_grid);
+        assert_eq!(line.style.route, Route::Elbow);
         assert_eq!(line.style.grid_step, 8.0);
 
         // Other kinds keep their own geometry defaults.
@@ -645,6 +694,7 @@ mod smart_grid_style_tests {
             .find(|e| e.id == "a")
             .unwrap();
         assert!(e.style.smart_grid);
+        assert_eq!(e.style.route, Route::Elbow);
         assert_eq!(e.author, Some(Author::User));
         assert!(
             !s.defaults.smart_grid,
@@ -662,16 +712,15 @@ mod smart_grid_style_tests {
             "unselected elements are untouched"
         );
         assert!(s.store.undo());
-        assert!(
-            !s.store
-                .document
-                .elements
-                .iter()
-                .find(|e| e.id == "a")
-                .unwrap()
-                .style
-                .smart_grid
-        );
+        let undone = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        assert!(!undone.style.smart_grid);
+        assert_eq!(undone.style.route, Route::Straight);
         assert!(s.store.redo());
 
         s.set_grid_step(24.0);
@@ -727,12 +776,18 @@ mod smart_grid_style_tests {
         s.set_line_jump(LineJump::Bridge);
         s.set_corner_radius(8.0);
         assert!(s.defaults.smart_grid);
+        assert_eq!(s.defaults.route, Route::Elbow);
         assert_eq!(s.defaults.grid_step, 12.0);
         assert_eq!(s.defaults.line_spacing, 20.0);
         assert_eq!(s.defaults.clearance, 28.0);
         assert!(!s.defaults.avoid_crossings);
         assert_eq!(s.defaults.line_jump, LineJump::Bridge);
         assert_eq!(s.defaults.corner_radius, 8.0);
+        assert_eq!(
+            s.store.document.elements[0].style.route,
+            Route::Elbow,
+            "the selected connector also follows smart grid to elbow"
+        );
 
         // A pin is specific to the connector and never becomes a default.
         s.set_pinned_segment(Some([[0.0, 0.0], [50.0, 0.0]]));
@@ -809,5 +864,146 @@ mod smart_grid_style_tests {
         s.set_pinned_segment(Some([[f32::NAN, 0.0], [1.0, 1.0]]));
         assert_eq!(s.store.document.elements[0].style.pinned_segment, None);
         assert!(s.store.document.validate().is_ok());
+    }
+
+    #[test]
+    fn smart_grid_on_implies_elbow_and_off_collapses_stored_route_vertices() {
+        let mut s = state();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.id = "a".into();
+        arrow.x = 100.0;
+        arrow.y = 100.0;
+        arrow.w = 100.0;
+        arrow.h = 50.0;
+        arrow.points = vec![[0.0, 0.0], [50.0, 0.0], [100.0, 50.0]];
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["a".into()];
+        s.tool = Tool::Select;
+
+        s.set_smart_grid(true);
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        assert!(e.style.smart_grid);
+        assert_eq!(e.style.route, Route::Elbow, "smart grid implies elbow");
+
+        // The router stores the resolved route as points. Turning smart grid off drops those
+        // waypoints so the connector is a clean two-end geometry again.
+        s.set_smart_grid(false);
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        assert!(!e.style.smart_grid);
+        assert_eq!(e.style.route, Route::Elbow);
+        assert_eq!(e.points.len(), 2);
+    }
+
+    #[test]
+    fn set_route_straight_or_curved_clears_smart_grid_and_waypoints_on_selection() {
+        let mut s = state();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.id = "a".into();
+        arrow.x = 100.0;
+        arrow.y = 100.0;
+        arrow.w = 200.0;
+        arrow.h = 100.0;
+        arrow.points = vec![[0.0, 0.0], [80.0, 0.0], [80.0, 100.0], [200.0, 100.0]];
+        arrow.style.route = Route::Elbow;
+        arrow.style.smart_grid = true;
+        arrow.style.pinned_segment = Some([[180.0, 200.0], [280.0, 200.0]]);
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["a".into()];
+        s.tool = Tool::Select;
+
+        s.set_route(Route::Curved);
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        assert_eq!(e.style.route, Route::Curved);
+        assert!(!e.style.smart_grid);
+        assert_eq!(e.style.pinned_segment, None);
+        assert_eq!(e.points, vec![[0.0, 0.0], [200.0, 100.0]]);
+        let path = crate::geometry::arrow_points(&s.store.document, e);
+        assert_eq!(path.first().copied(), Some([100.0, 100.0]));
+        assert_eq!(path.last().copied(), Some([300.0, 200.0]));
+        assert!(
+            !s.defaults.smart_grid && s.defaults.route == Route::Straight,
+            "the Select tool leaves the defaults alone"
+        );
+
+        // Switching back to straight starts from the two ends, not the old elbow vertices.
+        s.set_route(Route::Straight);
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        assert_eq!(e.style.route, Route::Straight);
+        assert!(!e.style.smart_grid);
+        assert_eq!(e.points.len(), 2);
+        assert_eq!(
+            crate::geometry::connector_vertices(&s.store.document, e),
+            vec![[100.0, 100.0], [300.0, 200.0]]
+        );
+    }
+
+    #[test]
+    fn route_and_smart_grid_changes_on_defaults_keep_the_invariant() {
+        let mut s = state();
+        s.tool = Tool::Arrow;
+        s.set_smart_grid(true);
+        assert!(s.defaults.smart_grid);
+        assert_eq!(s.defaults.route, Route::Elbow);
+        s.set_route(Route::Straight);
+        assert!(!s.defaults.smart_grid);
+        assert_eq!(s.defaults.route, Route::Straight);
+        s.set_smart_grid(true);
+        s.set_route(Route::Curved);
+        assert!(!s.defaults.smart_grid);
+        assert_eq!(s.defaults.route, Route::Curved);
+        let line = s.defaults.element("line", 0.0, 0.0);
+        assert!(!line.style.smart_grid);
+        assert_eq!(line.style.route, Route::Curved);
+
+        // Smart-grid defaults always create elbow connectors, even if the route field is stale.
+        s.defaults.smart_grid = true;
+        s.defaults.route = Route::Curved;
+        let arrow = s.defaults.element("arrow", 0.0, 0.0);
+        assert!(arrow.style.smart_grid);
+        assert_eq!(arrow.style.route, Route::Elbow);
+    }
+
+    #[test]
+    fn set_route_on_a_selection_with_a_connector_tool_also_clears_defaults_smart_grid() {
+        let mut s = state();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.id = "a".into();
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["a".into()];
+        s.tool = Tool::Arrow;
+        s.set_smart_grid(true);
+        assert!(s.defaults.smart_grid);
+        assert_eq!(s.defaults.route, Route::Elbow);
+
+        s.set_route(Route::Curved);
+        let e = &s.store.document.elements[0];
+        assert_eq!(e.style.route, Route::Curved);
+        assert!(!e.style.smart_grid);
+        assert!(!s.defaults.smart_grid);
+        assert_eq!(s.defaults.route, Route::Curved);
     }
 }

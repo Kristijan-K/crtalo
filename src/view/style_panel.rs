@@ -1112,18 +1112,7 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
 
     let mut body = col().key("style-body").gap(p.sp(10.0).max(6.0)).w_full();
 
-    if s.can_edit_source() {
-        body = body.child(section(p, "SOURCE", edit_source_button(p)));
-    }
-
-    if let Some(colours) = svg_colours(s, p) {
-        body = body.child(section(p, "COLOURS", colours));
-    }
-
-    if let Some(colours) = stamp_colours(s, p) {
-        body = body.child(section(p, "STAMP COLOURS", colours));
-    }
-
+    // Connector routing belongs at the top of the panel, right under its title area.
     if want.connector {
         body = body.child(section(
             p,
@@ -1139,6 +1128,18 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         ));
         body = body.child(smart_grid_section(s, p));
         body = body.child(corners_section(s, p));
+    }
+
+    if s.can_edit_source() {
+        body = body.child(section(p, "SOURCE", edit_source_button(p)));
+    }
+
+    if let Some(colours) = svg_colours(s, p) {
+        body = body.child(section(p, "COLOURS", colours));
+    }
+
+    if let Some(colours) = stamp_colours(s, p) {
+        body = body.child(section(p, "STAMP COLOURS", colours));
     }
 
     let stroke_label = if want.text_only {
@@ -1718,13 +1719,16 @@ mod tests {
         rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
     }
 
-    fn tap(rt: &mut rune::Runtime<AppState>, key: &str) {
-        let [x, y, w, h] = rt
-            .elements()
+    fn rect_of(rt: &rune::Runtime<AppState>, key: &str) -> [f32; 4] {
+        rt.elements()
             .into_iter()
             .find(|e| e.key.as_deref() == Some(key))
             .unwrap_or_else(|| panic!("{key} is not on screen"))
-            .rect;
+            .rect
+    }
+
+    fn tap(rt: &mut rune::Runtime<AppState>, key: &str) {
+        let [x, y, w, h] = rect_of(rt, key);
         rt.pointer_down(x + w / 2.0, y + h / 2.0);
         rt.pointer_up(x + w / 2.0, y + h / 2.0);
         rt.frame(0.02);
@@ -1776,10 +1780,26 @@ mod tests {
         let mut rt = tall_rt(s);
         tap(&mut rt, "smart-grid-toggle");
         assert!(rt.state.defaults.smart_grid);
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
         tap(&mut rt, "smart-grid-toggle");
         assert!(!rt.state.defaults.smart_grid);
         tap(&mut rt, "smart-grid-toggle");
         assert!(rt.state.defaults.smart_grid);
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+
+        tap(&mut rt, "route-choice-curved");
+        assert_eq!(rt.state.defaults.route, Route::Curved);
+        assert!(!rt.state.defaults.smart_grid);
+        tap(&mut rt, "smart-grid-toggle");
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+        assert!(rt.state.defaults.smart_grid);
+        tap(&mut rt, "route-choice-straight");
+        assert_eq!(rt.state.defaults.route, Route::Straight);
+        assert!(!rt.state.defaults.smart_grid);
+        tap(&mut rt, "route-choice-elbow");
+        tap(&mut rt, "smart-grid-toggle");
+        assert!(rt.state.defaults.smart_grid);
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
 
         tap(&mut rt, "avoid-crossings-toggle");
         assert!(!rt.state.defaults.avoid_crossings);
@@ -1826,6 +1846,7 @@ mod tests {
             .unwrap()
             .style;
         assert!(style.smart_grid);
+        assert_eq!(style.route, Route::Elbow);
         assert!(!style.avoid_crossings);
         assert_eq!(style.line_jump, LineJump::Bridge);
         assert_eq!(style.corner_radius, 8.0);
@@ -1833,7 +1854,72 @@ mod tests {
             !rt.state.defaults.smart_grid,
             "a Select-tool edit stays on the selection, not the next connector"
         );
+        assert_eq!(rt.state.defaults.route, Route::Straight);
         assert_eq!(rt.state.defaults.line_jump, LineJump::None);
+    }
+
+    #[test]
+    fn connector_routing_controls_sit_at_the_top_and_route_choices_clear_smart_state() {
+        // With the Arrow tool active, the routing controls are at the top of the panel at the
+        // normal window size and change the defaults with their route invariant.
+        let mut s = crate::app::tests::state();
+        s.tool = Tool::Arrow;
+        let mut rt = crate::app::tests::rt_for(s);
+        assert!(rect_of(&rt, "smart-grid-toggle")[1] < rect_of(&rt, "style-section-STROKE")[1]);
+        assert!(rect_of(&rt, "corner-preset-round")[1] < rect_of(&rt, "style-section-STROKE")[1]);
+        tap(&mut rt, "smart-grid-toggle");
+        assert!(rt.state.defaults.smart_grid);
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+        tap(&mut rt, "route-choice-straight");
+        assert_eq!(rt.state.defaults.route, Route::Straight);
+        assert!(!rt.state.defaults.smart_grid);
+        tap(&mut rt, "smart-grid-toggle");
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+        tap(&mut rt, "route-choice-curved");
+        assert_eq!(rt.state.defaults.route, Route::Curved);
+        assert!(!rt.state.defaults.smart_grid);
+
+        // A selected smart elbow whose stored route points came from routing/pinning returns to
+        // a clean two-end connector when Curved or Straight is chosen from the panel.
+        let mut s = crate::app::tests::state();
+        let mut arrow = crate::scene::Element::new("arrow", 120.0, 140.0);
+        arrow.id = "conn".into();
+        arrow.x = 120.0;
+        arrow.y = 140.0;
+        arrow.w = 260.0;
+        arrow.h = 160.0;
+        arrow.points = vec![[0.0, 0.0], [80.0, 0.0], [80.0, 160.0], [260.0, 160.0]];
+        arrow.style.route = Route::Elbow;
+        arrow.style.smart_grid = true;
+        arrow.style.pinned_segment = Some([[200.0, 300.0], [340.0, 300.0]]);
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["conn".into()];
+        let mut rt = crate::app::tests::rt_for(s);
+        assert!(rect_of(&rt, "smart-grid-toggle")[1] < rect_of(&rt, "style-section-STROKE")[1]);
+
+        tap(&mut rt, "route-choice-curved");
+        let e = &rt.state.store.document.elements[0];
+        assert_eq!(e.style.route, Route::Curved);
+        assert!(!e.style.smart_grid);
+        assert_eq!(e.style.pinned_segment, None);
+        assert_eq!(e.points, vec![[0.0, 0.0], [260.0, 160.0]]);
+        let path = crate::geometry::arrow_points(&rt.state.store.document, e);
+        assert_eq!(path.first().copied(), Some([120.0, 140.0]));
+        assert_eq!(path.last().copied(), Some([380.0, 300.0]));
+
+        tap(&mut rt, "route-choice-straight");
+        let e = &rt.state.store.document.elements[0];
+        assert_eq!(e.style.route, Route::Straight);
+        assert!(!e.style.smart_grid);
+        assert_eq!(e.points.len(), 2);
+        assert_eq!(
+            crate::geometry::connector_vertices(&rt.state.store.document, e),
+            vec![[120.0, 140.0], [380.0, 300.0]]
+        );
+        assert!(
+            !rt.state.defaults.smart_grid && rt.state.defaults.route == Route::Straight,
+            "a Select-tool edit leaves the defaults alone"
+        );
     }
 }
 

@@ -209,7 +209,11 @@ impl Defaults {
         }
         if matches!(kind, "line" | "arrow") {
             e.style.dash = self.dash;
-            e.style.route = self.route;
+            e.style.route = if self.smart_grid {
+                Route::Elbow
+            } else {
+                self.route
+            };
             e.style.corner_radius = self.corner_radius;
             e.style.smart_grid = self.smart_grid;
             e.style.grid_step = self.grid_step;
