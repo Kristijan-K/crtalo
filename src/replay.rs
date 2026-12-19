@@ -543,16 +543,39 @@ fn plan(
         if !keep(i) || member_of[i].is_some() {
             continue;
         }
-        if document.elements[i].kind == "timeline" {
-            let groups: Vec<&Link> = links.iter().filter(|link| link.timeline == i).collect();
-            parts.extend(timeline_parts(document, i, &groups, mine, theme));
-            continue;
-        }
-        if document.elements[i].kind == "chart" {
-            parts.extend(chart_parts(document, &index, i, mine, theme));
+        if let Some(kind) = crate::source_element::of(&document.elements[i]) {
+            match kind.kind() {
+                "timeline" => {
+                    let groups: Vec<&Link> =
+                        links.iter().filter(|link| link.timeline == i).collect();
+                    parts.extend(timeline_parts(document, i, &groups, mine, theme));
+                }
+                "chart" => parts.extend(chart_parts(document, &index, i, mine, theme)),
+                _ => parts.extend(source_parts(document, &index, i, kind, mine, theme)),
+            }
             continue;
         }
         parts.extend(element_parts(document, &index, i, mine, theme));
+    }
+    parts
+}
+
+/// A source kind's parts from its pen-order children: a timeline and a chart keep their own
+/// replay plans above, while later kinds (a diagram block) inherit this through their adapter.
+fn source_parts(
+    document: &Document,
+    index: &Index,
+    i: usize,
+    kind: &dyn crate::source_element::SourceKind,
+    mine: Option<&HandProfile>,
+    theme: &Theme,
+) -> Vec<Part> {
+    let ctx = crate::source_element::Ctx::new(Some(document), theme.dark);
+    let mut parts = Vec::new();
+    for (child, _share) in kind.replay_parts(&document.elements[i], &ctx) {
+        let mut child_parts = element_parts_of(&child, index, i, mine, theme);
+        shorten_jumps(&mut child_parts);
+        parts.extend(chain_fill(child_parts));
     }
     parts
 }
@@ -1470,7 +1493,7 @@ impl ReplayPlan {
                 continue;
             }
             if own.is_empty() {
-                if element.kind == "timeline" || element.kind == "chart" {
+                if crate::source_element::is_source(&element.kind) {
                     out.elements.push(element.clone());
                 }
                 continue;
@@ -1503,10 +1526,16 @@ impl ReplayPlan {
             }
             if let Some(until) = self.clock_until(own, &pose) {
                 // A chart's clock runs in its shares of the replay (0 to 1). It is absent until it has begun.
-                if element.kind == "chart" {
+                let kind = crate::source_element::of(element);
+                if kind.is_some_and(|kind| kind.kind() == "chart") {
                     if until > 0.0 {
-                        over.push(tag_source(with_reveal(element, until), element));
+                        let frame = kind
+                            .map(|kind| kind.with_progress(element, until))
+                            .unwrap_or_else(|| element.clone());
+                        over.push(tag_source(frame, element));
                     }
+                } else if let Some(kind) = kind {
+                    over.push(tag_source(kind.with_progress(element, until), element));
                 } else {
                     over.push(tag_source(with_until(element, until), element));
                 }
@@ -1611,15 +1640,6 @@ fn with_until(element: &Element, until: f32) -> Element {
     e
 }
 
-/// The chart as it stands at a share (0 to 1) of its replay.
-fn with_reveal(element: &Element, reveal: f32) -> Element {
-    let mut e = element.clone();
-    if let Some(chart) = e.chart.as_mut() {
-        chart.reveal = Some(reveal);
-    }
-    e
-}
-
 /// A synthetic replay stroke keeps its original ID for `--only` filtering.
 fn tag_source(mut part: Element, source: &Element) -> Element {
     part.source = Some(SourceData {
@@ -1688,7 +1708,7 @@ fn solid_reveals(
     for (ei, e) in document.elements.iter().enumerate() {
         // A chart's fills are its expanded children's (a bar's hatch, a slice's wash). The chart has no region of
         // its own, so its children are drawn as the passes they are, and never as one solid fill of the chart.
-        if e.kind == "chart" {
+        if crate::source_element::of(e).is_some_and(|kind| !kind.uses_own_fill()) {
             continue;
         }
         let fills: Vec<usize> = by_source[ei]

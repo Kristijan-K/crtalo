@@ -61,9 +61,9 @@ pub enum TextField {
     CodeTitle,
     TableCell { row: usize, col: usize },
     Markdown,
-    Timeline,
-    Chart,
-    Source,
+    /// Source text of a source element, by its kind (`timeline`, `chart`, ...). The empty kind
+    /// is the kept original source of a pasted element (`e.source`).
+    Source(&'static str),
     ImageAlt,
     ImageSource,
 }
@@ -77,9 +77,8 @@ impl TextField {
             TextField::CodeTitle => "code title".to_owned(),
             TextField::TableCell { row, col } => format!("table R{}C{}", row + 1, col + 1),
             TextField::Markdown => "note".to_owned(),
-            TextField::Timeline => "timeline".to_owned(),
-            TextField::Chart => "chart".to_owned(),
-            TextField::Source => "source".to_owned(),
+            TextField::Source("") => "source".to_owned(),
+            TextField::Source(kind) => kind.to_owned(),
             TextField::ImageAlt => "picture text".to_owned(),
             TextField::ImageSource => "picture source".to_owned(),
         }
@@ -223,14 +222,13 @@ pub fn fields_of(e: &Element) -> Vec<(TextField, String)> {
     if let Some(markdown) = &e.markdown {
         out.push((TextField::Markdown, markdown.text.clone()));
     }
-    if let Some(timeline) = &e.timeline {
-        out.push((TextField::Timeline, timeline.text.clone()));
-    }
-    if let Some(chart) = &e.chart {
-        out.push((TextField::Chart, chart.text.clone()));
+    if let Some(kind) = crate::source_element::of(e)
+        && let Some(text) = kind.source(e)
+    {
+        out.push((TextField::Source(kind.kind()), text.to_owned()));
     }
     if let Some(source) = &e.source {
-        out.push((TextField::Source, source.text.clone()));
+        out.push((TextField::Source(""), source.text.clone()));
     }
     if let Some(image) = &e.image {
         if let Some(alt) = &image.alt {
@@ -255,9 +253,15 @@ fn field_mut(e: &mut Element, field: TextField) -> Option<&mut String> {
             .and_then(|t| t.rows.get_mut(row))
             .and_then(|r| r.get_mut(col)),
         TextField::Markdown => e.markdown.as_mut().map(|m| &mut m.text),
-        TextField::Timeline => e.timeline.as_mut().map(|t| &mut t.text),
-        TextField::Chart => e.chart.as_mut().map(|c| &mut c.text),
-        TextField::Source => e.source.as_mut().map(|s| &mut s.text),
+        TextField::Source(kind) => {
+            if kind.is_empty() {
+                e.source.as_mut().map(|s| &mut s.text)
+            } else {
+                crate::source_element::of(e)
+                    .filter(|k| k.kind() == kind)
+                    .and_then(|k| k.source_mut(e))
+            }
+        }
         TextField::ImageAlt => e.image.as_mut().and_then(|i| i.alt.as_mut()),
         TextField::ImageSource => e
             .image

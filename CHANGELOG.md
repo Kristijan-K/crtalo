@@ -18,6 +18,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - **Connector flow foundation.** Connectors can save and validate animated flow settings (dots, dashes, comet or pulse, speed, spacing, direction, colour, size, scenes and delay), backed by a pure particle engine for the editor and replays.
 
+### Changed
+
+- **Source elements share one registry.** Timeline and chart rendering, export, replay, inspection, query, search and marking now route through a single source-element dispatcher, so forthcoming diagram blocks and UML kinds plug into the same paths without adding branches; existing drawings look unchanged.
+
 ## [0.16.2] - 2026-12-18
 
 ### Highlights

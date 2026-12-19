@@ -166,8 +166,9 @@ pub fn texts(element: &Element) -> Vec<String> {
     }
     push(element.markdown.as_ref().map(|m| m.text.as_str()));
     push(element.code.as_ref().map(|c| c.text.as_str()));
-    push(element.chart.as_ref().map(|c| c.text.as_str()));
-    push(element.timeline.as_ref().map(|t| t.text.as_str()));
+    if let Some(kind) = crate::source_element::of(element) {
+        push(kind.source(element));
+    }
     push(element.source.as_ref().map(|s| s.text.as_str()));
     push(element.image.as_ref().and_then(|i| i.alt.as_deref()));
     out

@@ -518,10 +518,15 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         // placed against the mark it keeps, and a path is built from its bindings. Only paths
         // have no cheap box that stands in for their strokes.
         let mut known = None;
-        if stored.kind == "chart" && !stored.pin {
-            let bounds = chart_cull_bounds(stored);
+        if !stored.pin
+            && let Some(kind) = crate::source_element::of(stored)
+        {
+            let bounds = kind.reach(stored);
             if culled(context, margin, fringe(bounds, zoom)) {
                 continue;
+            }
+            if kind.kind() != "chart" {
+                known = Some(bounds);
             }
         } else if !stored.pin && !geometry::is_path(stored) {
             // The strokes are not read for anything that is not a path, so this is the exact
@@ -720,19 +725,6 @@ fn freehand_cull_bounds(e: &Element) -> Option<[f32; 4]> {
     ])
 }
 
-/// A chart's generous world box for culling before its link is parsed: a circle around its
-/// centre covers any rotation, and the margin covers titles, labels and an error card.
-fn chart_cull_bounds(e: &Element) -> [f32; 4] {
-    let centre = geometry::centre(e);
-    let reach = e.w.abs().hypot(e.h.abs()) / 2.0 + 24.0;
-    [
-        centre[0] - reach,
-        centre[1] - reach,
-        centre[0] + reach,
-        centre[1] + reach,
-    ]
-}
-
 /// The scroll of a Markdown card in the live window, clamped to its content. None for every other
 /// element, and for every card where the caller did not ask for scrolling.
 fn markdown_scroll(context: &RenderContext, e: &Element) -> Option<f32> {
@@ -785,8 +777,8 @@ pub(crate) fn can_batch_vector(e: &Element) -> bool {
     match e.kind.as_str() {
         // Laid out, painted as boxes, or made of other elements.
         "image" | "table" | "code" | "markdown" | "sticky" | "frame" | "lane" | "text"
-        | "timeline" | "chart" | "database" | "ui_button" | "ui_input" | "ui_card" | "ui_modal"
-        | "ui_navbar" => false,
+        | "database" | "ui_button" | "ui_input" | "ui_card" | "ui_modal" | "ui_navbar" => false,
+        kind if crate::source_element::is_source(kind) => false,
         // Ink keeps its own node. Its batched drawing paints the same polygons, but not the same
         // pixels: the node is placed at a fractional offset and its anti-aliased edges differ.
         // `render::tests` measures the difference. Opaque ink and marker are batchable in
@@ -1167,8 +1159,9 @@ fn parts(
         "scene" => Vec::new(),
         "frame" => vec![turn(cards::frame(local, e, theme), e)],
         "lane" => vec![turn(cards::lane(local, e, theme), e)],
-        "timeline" => timeline_parts(local, e, theme, version, mine),
-        "chart" => chart_parts(local, e, theme, version, mine),
+        kind if crate::source_element::is_source(kind) => {
+            source_parts(local, e, theme, version, mine)
+        }
         "database" => {
             let (body, rim) = crate::architecture::database_paths(e);
             let paths = |part: &Element| {
@@ -1225,8 +1218,61 @@ fn parts(
     }
 }
 
-/// A timeline's parts: each ordinary element it expands to, drawn just as that element would be.
-/// Timelines ignore rotation, so their children are placed in world coordinates.
+/// A source element's parts: each ordinary element it expands to, drawn just as that element
+/// would be. Sources ignore rotation, so their children are placed in world coordinates.
+fn source_parts(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> Vec<El> {
+    let children = source_children(e, theme, version, local.link_error.as_deref());
+    expanded_parts(local, &children, theme, version, mine)
+}
+
+/// The cached children of a source element, or its error card.
+fn source_children(
+    e: &Element,
+    theme: &Theme,
+    version: u32,
+    link_error: Option<&str>,
+) -> Rc<Vec<Element>> {
+    let Some(kind) = crate::source_element::of(e) else {
+        return Rc::new(Vec::new());
+    };
+    let ctx = crate::source_element::Ctx::new(None, theme.dark);
+    expanded(expanded_key(e, version, link_error), || {
+        #[cfg(test)]
+        EXPANDED_BUILDS.set(EXPANDED_BUILDS.get() + 1);
+        match link_error {
+            Some(message) => kind.error_parts(
+                e,
+                &crate::source_element::SourceError::new(message.to_owned()),
+            ),
+            None => match kind.expand(e, &ctx, kind.reveal(e)) {
+                Ok(children) => children,
+                Err(err) => kind.error_parts(e, &err),
+            },
+        }
+    })
+}
+
+/// The children render builds for a source element, for the dispatcher acceptance test.
+#[cfg(test)]
+pub(crate) fn source_children_for_test(
+    e: &Element,
+    theme: &Theme,
+    version: u32,
+    link_error: Option<&str>,
+) -> Vec<Element> {
+    source_children(e, theme, version, link_error)
+        .as_ref()
+        .clone()
+}
+
+/// Test hooks preserving the pre-dispatcher names: both route through `source_parts`.
+#[cfg(test)]
 fn timeline_parts(
     local: &Local,
     e: &Element,
@@ -1234,16 +1280,10 @@ fn timeline_parts(
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
 ) -> Vec<El> {
-    let until = e.timeline.as_ref().and_then(|t| t.until);
-    let children = expanded(expanded_key(e, version, None), || {
-        #[cfg(test)]
-        EXPANDED_BUILDS.set(EXPANDED_BUILDS.get() + 1);
-        crate::timeline::expand(e, until)
-    });
-    expanded_parts(local, &children, theme, version, mine)
+    source_parts(local, e, theme, version, mine)
 }
 
-/// A chart's parts: the ordinary elements it expands to, drawn as a timeline's are.
+#[cfg(test)]
 fn chart_parts(
     local: &Local,
     e: &Element,
@@ -1251,19 +1291,7 @@ fn chart_parts(
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
 ) -> Vec<El> {
-    let reveal = e.chart.as_ref().and_then(|c| c.reveal);
-    let children = expanded(
-        expanded_key(e, version, local.link_error.as_deref()),
-        || {
-            #[cfg(test)]
-            EXPANDED_BUILDS.set(EXPANDED_BUILDS.get() + 1);
-            match &local.link_error {
-                Some(message) => crate::chart::error_parts(e, message),
-                None => crate::chart::expand(e, reveal),
-            }
-        },
-    );
-    expanded_parts(local, &children, theme, version, mine)
+    source_parts(local, e, theme, version, mine)
 }
 
 /// Draws each ordinary element a timeline or chart expands to, as that element would be drawn.
@@ -1409,7 +1437,7 @@ fn element_version(
         .hash(&mut version);
     // A scrolled card is another drawing, so its scroll is part of what it was drawn from.
     scroll.map(f32::to_bits).hash(&mut version);
-    if e.kind == "freehand" || e.kind == "timeline" || e.kind == "chart" {
+    if e.kind == "freehand" || crate::source_element::is_source(&e.kind) {
         doc_version.hash(&mut version);
     }
     if e.hand == Some(Hand::Mine) {

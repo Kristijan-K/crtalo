@@ -197,8 +197,7 @@ pub fn new_element(id: String, kind: &str, rect: [f32; 4]) -> Element {
     e.table = None;
     e.code = None;
     e.markdown = None;
-    e.chart = None;
-    e.timeline = None;
+    crate::source_element::clear(&mut e);
     e.lane = None;
     e
 }
