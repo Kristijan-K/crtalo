@@ -65,6 +65,9 @@ fn style_lines(paint: &Paint, indent: &str) -> Vec<String> {
     {
         out.push(format!("{indent}style.font-color: {}", d2_quote(text)));
     }
+    if let Some(bold) = paint.bold {
+        out.push(format!("{indent}style.bold: {bold}"));
+    }
     if let Some(width) = paint.width {
         out.push(format!("{indent}style.stroke-width: {width}"));
     }
@@ -350,6 +353,9 @@ fn print_cluster(
         .unwrap_or_else(|| format!("c{c}"));
     let title = graph.clusters[c].title.trim();
     out.push_str(&format!("{indent}{key}: {} {{\n", d2_quote(title)));
+    if let Some(direction) = graph.clusters[c].direction {
+        out.push_str(&format!("    direction: {}\n", direction.name()));
+    }
     for line in cluster_style_lines(&graph.clusters[c], "    ") {
         out.push_str(&line);
         out.push('\n');
@@ -586,10 +592,13 @@ mod tests {
     fn graph_round_trip_keeps_nodes_containers_shapes_and_styles() {
         let source = "direction: down
 a: \"Team a\" {
+  direction: right
+  style.bold: true
   api: \"API service\" {
     shape: cylinder
     style.fill: \"#ffcc00\"
     style.stroke: \"#112233\"
+    style.bold: true
   }
   ui: Web {
     shape: hexagon
@@ -638,6 +647,16 @@ a.api -> db.id: \"reads\"
         let api_back = find(&back, "API service");
         assert_eq!(api_back.id, api.id, "{printed}");
         assert_eq!(api_back.cluster, api.cluster, "{printed}");
+        assert_eq!(
+            back.clusters[api.cluster.unwrap()].direction,
+            graph.clusters[api.cluster.unwrap()].direction,
+            "{printed}"
+        );
+        assert_eq!(
+            back.clusters[api.cluster.unwrap()].paint.bold,
+            graph.clusters[api.cluster.unwrap()].paint.bold,
+            "{printed}"
+        );
     }
 
     #[test]

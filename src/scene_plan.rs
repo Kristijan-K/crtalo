@@ -82,6 +82,9 @@ pub struct ScenePlan {
     scenes: Vec<Scene>,
     beats: Vec<Beat>,
     style: Style,
+    /// `(scene id, start, end)` video times for flow scene gating. The last scene's flow runs
+    /// until its own hold ends; flows with no scenes run for the whole video.
+    flow_starts: Vec<(String, f32, f32)>,
 }
 
 impl ScenePlan {
@@ -143,12 +146,19 @@ impl ScenePlan {
                 beats
             }
         };
+        let flow_starts = scene_flow_starts(&scenes, &beats);
         Some(ScenePlan {
             replay,
             scenes,
             beats,
             style,
+            flow_starts,
         })
+    }
+
+    /// `(scene id, start, end)` video times for flow scene gating, one per scene in scene order.
+    pub fn flow_starts(&self) -> &[(String, f32, f32)] {
+        &self.flow_starts
     }
 
     /// Seconds the replay lasts.
@@ -276,6 +286,30 @@ impl ScenePlan {
         self.replay
             .moment(document, self.at(t).ink_seconds, show_tip)
     }
+}
+
+/// The video time each scene is on screen, for flow scene gating and delays.
+fn scene_flow_starts(scenes: &[Scene], beats: &[Beat]) -> Vec<(String, f32, f32)> {
+    let spans: Vec<(usize, f32, f32)> = scenes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, _)| {
+            let mut own = beats.iter().filter(|beat| beat.scene == Some(index));
+            let first = own.next()?;
+            let end = own
+                .map(|beat| beat.start + beat.duration)
+                .fold(first.start + first.duration, f32::max);
+            Some((index, first.start, end))
+        })
+        .collect();
+    spans
+        .iter()
+        .enumerate()
+        .map(|(position, &(index, start, end))| {
+            let until = spans.get(position + 1).map_or(end, |&(_, next, _)| next);
+            (scenes[index].id.clone(), start, until)
+        })
+        .collect()
 }
 
 /// The ink seconds each key's parts cover, as (first start, last end).

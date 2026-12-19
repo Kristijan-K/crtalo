@@ -33,6 +33,11 @@ pub struct Lines {
     pub split: bool,
 }
 
+/// The weight a label is set in: bold when the element's style asks for it.
+pub fn weight(e: &Element, base: f32) -> f32 {
+    if e.style.bold { base.max(700.0) } else { base }
+}
+
 /// How a run of text looks, independent of zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Type {
@@ -682,7 +687,7 @@ pub fn fit_new_text_box(e: &mut Element) {
     let look = Type {
         font: geometry::font(e),
         size: geometry::font_size(e),
-        weight: 550.0,
+        weight: weight(e, 550.0),
     };
     let line_h = (look.size * LINE).max(1.0);
     let align = geometry::align(e);
@@ -741,7 +746,7 @@ pub fn fit_text_box(e: &mut Element) {
     let look = Type {
         font: geometry::font(e),
         size: geometry::font_size(e),
-        weight: 550.0,
+        weight: weight(e, 550.0),
     };
     let line_h = (look.size * LINE).max(1.0);
     let align = geometry::align(e);
@@ -815,7 +820,7 @@ pub fn height_needed(e: &Element) -> Option<f32> {
     let look = Type {
         font: geometry::font(e),
         size,
-        weight: if e.kind == "sticky" { 450.0 } else { 550.0 },
+        weight: weight(e, if e.kind == "sticky" { 450.0 } else { 550.0 }),
     };
     let width = placed.as_ref().map_or(e.w, |p| p.width);
     let lines = wrap(content, look, width, MAX_LINES).lines.len().max(1) as f32;
@@ -837,7 +842,7 @@ pub fn place_text(e: &Element, content: &str) -> Option<Placed> {
     let look = Type {
         font: geometry::font(e),
         size: geometry::font_size(e),
-        weight: if e.kind == "sticky" { 450.0 } else { 550.0 },
+        weight: weight(e, if e.kind == "sticky" { 450.0 } else { 550.0 }),
     };
     let align = geometry::align(e);
     if e.kind == "text" {
@@ -897,7 +902,7 @@ pub fn place_on_line_text(e: &Element, content: &str, middle: Point) -> Option<P
     let look = Type {
         font: geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),
-        weight: 500.0,
+        weight: weight(e, 500.0),
     };
     let wrapped = wrap(content, look, 180.0_f32.max(look.size * 8.0), 8);
     let width = wrapped

@@ -591,6 +591,13 @@ fn the_showcase_is_valid_and_hit_where_it_is_drawn() {
     d.elements.push(Element::new("timeline", 2200.0, 200.0));
     d.elements.push(Element::new("chart", 2200.0, 700.0));
     d.elements.push(Element::new("diagram", 2200.0, 1200.0));
+    let mut glyph = Element::new("shape", 3200.0, 200.0);
+    glyph.id = "glyph".into();
+    glyph.shape = Some(crate::scene::ShapeData {
+        parts: crate::shape::rect_parts(),
+        ..Default::default()
+    });
+    d.elements.push(glyph);
     let mut card = Element::new("markdown", 1500.0, 700.0);
     card.markdown.as_mut().unwrap().text = "# Note\n\nA card of **Markdown**.".into();
     d.elements.push(card);

@@ -132,6 +132,17 @@ pub fn outline(e: &Element, tolerance: f32) -> Vec<Point> {
                 [e.x, c[1]],
             ]
         }
+        "shape" => crate::shape::outline_rings(e)
+            .and_then(|(rings, _)| {
+                rings.first().map(|ring| {
+                    ring.iter()
+                        .map(|p| [e.x + p[0], e.y + p[1]])
+                        .collect::<Vec<Point>>()
+                })
+            })
+            .unwrap_or_else(|| {
+                rounded_rect([e.x, e.y, e.w, e.h], e.style.corner_radius, tolerance)
+            }),
         _ => rounded_rect([e.x, e.y, e.w, e.h], e.style.corner_radius, tolerance),
     };
     points.into_iter().map(|p| turned(e, p)).collect()
@@ -1020,6 +1031,34 @@ pub fn edge(e: &Element, towards: Point) -> Point {
     let c = centre(e);
     let local = rotate(towards, c, -e.rotation);
     let (dx, dy) = (local[0] - c[0], local[1] - c[1]);
+    if e.kind == "shape"
+        && let Some((rings, _)) = crate::shape::outline_rings(e)
+    {
+        let origin = [e.w / 2.0, e.h / 2.0];
+        let dir = [local[0] - e.x - origin[0], local[1] - e.y - origin[1]];
+        if dir[0].hypot(dir[1]) > 1e-5 {
+            let mut best: Option<f32> = None;
+            for ring in rings.iter() {
+                let n = ring.len();
+                if n < 2 {
+                    continue;
+                }
+                for i in 0..n {
+                    let a = ring[i];
+                    let b = ring[(i + 1) % n];
+                    if let Some(t) = ray_segment(origin, dir, a, b)
+                        && best.is_none_or(|bt| t < bt)
+                    {
+                        best = Some(t);
+                    }
+                }
+            }
+            if let Some(t) = best {
+                let p = [e.x + origin[0] + dir[0] * t, e.y + origin[1] + dir[1] * t];
+                return turned(e, p);
+            }
+        }
+    }
     let (nx, ny) = (dx.abs() / hw, dy.abs() / hh);
     let scale = match e.kind.as_str() {
         "ellipse" => nx.hypot(ny),
@@ -1028,6 +1067,19 @@ pub fn edge(e: &Element, towards: Point) -> Point {
     }
     .max(0.001);
     turned(e, [c[0] + dx / scale, c[1] + dy / scale])
+}
+
+/// `origin + t * dir` meeting segment `a`-`b`, returning the smallest non-negative `t`.
+fn ray_segment(origin: Point, dir: Point, a: Point, b: Point) -> Option<f32> {
+    let e = [b[0] - a[0], b[1] - a[1]];
+    let denom = dir[0] * e[1] - dir[1] * e[0];
+    if denom.abs() < 1e-9 {
+        return None;
+    }
+    let o = [a[0] - origin[0], a[1] - origin[1]];
+    let t = (o[0] * e[1] - o[1] * e[0]) / denom;
+    let u = (o[0] * dir[1] - o[1] * dir[0]) / denom;
+    (t >= -1e-6 && (-1e-6..=1.0 + 1e-6).contains(&u)).then_some(t.max(0.0))
 }
 
 /// The axis direction a free end leaves in.
@@ -1650,7 +1702,7 @@ pub fn end_label_placed(
     let look = crate::render::text::Type {
         font: font(e),
         size: e.style.font_size.unwrap_or(13.0) * END_LABEL_SCALE,
-        weight: 500.0,
+        weight: crate::render::text::weight(e, 500.0),
     };
     let wrapped = crate::render::text::wrap(content, look, 180.0_f32.max(look.size * 8.0), 8);
     let width = wrapped
@@ -2400,6 +2452,9 @@ fn ink_key(e: &Element) -> u64 {
         timeline: _,
         chart: _,
         diagram: _,
+        shape: _,
+        stencil: _,
+        ports: _,
         source: _,
     } = e;
     let Style {
@@ -2570,6 +2625,26 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
 fn contains(e: &Element, p: Point, margin: f32) -> bool {
     let c = centre(e);
     let local = rotate(p, c, -e.rotation);
+    if e.kind == "shape"
+        && let Some((rings, rule)) = crate::shape::outline_rings(e)
+    {
+        let q = [local[0] - e.x, local[1] - e.y];
+        let sum: i32 = rings.iter().map(|ring| winding(q, ring)).sum();
+        let inside = match rule {
+            crate::packs::format::FillRule::NonZero => sum != 0,
+            crate::packs::format::FillRule::EvenOdd => sum % 2 != 0,
+        };
+        let edge_dist = rings
+            .iter()
+            .map(|ring| ring_distance(q, ring))
+            .fold(f32::INFINITY, f32::min);
+        let filled =
+            e.style.fill != "transparent" && e.style.fill_style != crate::scene::FillStyle::None;
+        if filled {
+            return inside || edge_dist <= margin.max(0.5);
+        }
+        return edge_dist <= 6.0_f32.max(margin);
+    }
     let (hw, hh) = (
         (e.w / 2.0 + margin).max(0.01),
         (e.h / 2.0 + margin).max(0.01),
@@ -2580,6 +2655,17 @@ fn contains(e: &Element, p: Point, margin: f32) -> bool {
         "diamond" => nx + ny <= 1.0,
         _ => nx <= 1.0 && ny <= 1.0,
     }
+}
+
+/// The smallest distance from a point to a closed ring of points.
+fn ring_distance(p: Point, ring: &[Point]) -> f32 {
+    if ring.len() < 2 {
+        return f32::INFINITY;
+    }
+    let n = ring.len();
+    (0..n)
+        .map(|i| segment_distance(p, ring[i], ring[(i + 1) % n]))
+        .fold(f32::INFINITY, f32::min)
 }
 
 /// The topmost visible element under a point. Tests use it; the editor uses `hit_where`.

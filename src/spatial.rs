@@ -172,6 +172,9 @@ fn hash_element(f: &mut Fp, e: &Element) {
         timeline,
         chart,
         diagram,
+        shape,
+        stencil,
+        ports,
     } = e;
     f.string(id);
     f.string(kind);
@@ -224,6 +227,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         arrow_end,
         arrow_size,
         font,
+        bold,
         font_size,
         align,
         text_color,
@@ -266,6 +270,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
     f.opt_string(arrow_end.map(|a| a.name()));
     f.opt_f32(*arrow_size);
     f.opt_string(font.map(|font| font.name()));
+    f.bool(*bold);
     f.opt_f32(*font_size);
     f.opt_string(align.map(|align| align.name()));
     f.opt_string(text_color.as_deref());
@@ -454,6 +459,57 @@ fn hash_element(f: &mut Fp, e: &Element) {
         f.opt_f32(*reveal);
     } else {
         f.word(0);
+    }
+    if let Some(shape) = shape {
+        f.word(1);
+        f.bool(shape.keep_aspect);
+        f.string(match shape.label_at {
+            crate::packs::format::LabelAt::Inside => "inside",
+            crate::packs::format::LabelAt::Below => "below",
+            crate::packs::format::LabelAt::Above => "above",
+            crate::packs::format::LabelAt::Right => "right",
+            crate::packs::format::LabelAt::None => "none",
+        });
+        match shape.label_box {
+            Some(box_) => {
+                f.word(1);
+                for v in box_ {
+                    f.f32(v);
+                }
+            }
+            None => f.word(0),
+        }
+        f.word(shape.parts.len() as u64);
+        for part in &shape.parts {
+            f.string(&part.d);
+            f.word(part.paint as u64);
+            match part.dash {
+                Some(dash) => {
+                    f.word(1);
+                    f.word(dash as u64);
+                }
+                None => f.word(0),
+            }
+            f.opt_f32(part.width);
+            f.word(part.fill_rule as u64);
+        }
+    } else {
+        f.word(0);
+    }
+    match stencil {
+        Some(stencil) => {
+            f.word(1);
+            f.string(&stencil.pack);
+            f.string(&stencil.id);
+            f.string(&stencil.version);
+        }
+        None => f.word(0),
+    }
+    f.word(ports.len() as u64);
+    for port in ports {
+        f.string(&port.name);
+        f.f32(port.at[0]);
+        f.f32(port.at[1]);
     }
 }
 

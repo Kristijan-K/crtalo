@@ -273,6 +273,16 @@ const FLOW_IDLE: Duration = Duration::from_secs(60);
 /// The most flowing connectors one editor frame draws.
 pub(crate) const FLOW_FRAME_CAP: usize = 300;
 
+/// A headless document replay: the source drawing, the prepared plan, the optional scene plan and
+/// the frame time `poll` last drew. See `replay_frame` and `replay_flow_frame`.
+struct HeadlessReplay {
+    source: Document,
+    tip: bool,
+    plan: crate::replay::ReplayPlan,
+    scenes: Option<SceneReplay>,
+    seconds: Cell<f32>,
+}
+
 pub struct AppState {
     pub store: Store,
     /// The live camera the interactive editor drives: the pan, zoom and drag offsets that move
@@ -521,12 +531,7 @@ pub struct AppState {
     /// The panels drawn over the canvas, as `[left, top, right, bottom]` window points, from the
     /// last view. A file dropped over one is placed beside it.
     pub chrome: std::cell::RefCell<Vec<[f32; 4]>>,
-    replay: Option<(
-        Document,
-        bool,
-        crate::replay::ReplayPlan,
-        Option<SceneReplay>,
-    )>,
+    replay: Option<HeadlessReplay>,
     pub client: Option<Client>,
     /// The AI requests and chats working on this drawing, in the order they were made. See jobs.rs.
     pub jobs: Vec<jobs::Job>,
@@ -726,7 +731,13 @@ impl AppState {
                 captions: headless.replay_captions,
                 dark: headless.dark,
             });
-            (document, tip, prepared, scenes)
+            HeadlessReplay {
+                source: document,
+                tip,
+                plan: prepared,
+                scenes,
+                seconds: Cell::new(0.0),
+            }
         });
         let mut assets = match (&headless.assets, &file) {
             (Some(folder), _) => Assets::at(folder.clone()),
@@ -1270,7 +1281,7 @@ impl AppState {
         if self
             .replay
             .as_ref()
-            .is_some_and(|replay| replay.3.is_some())
+            .is_some_and(|replay| replay.scenes.is_some())
         {
             return self.store.document.viewport.clone();
         }
@@ -1278,7 +1289,7 @@ impl AppState {
         let document = self
             .replay
             .as_ref()
-            .map_or(&self.store.document, |replay| &replay.0);
+            .map_or(&self.store.document, |replay| &replay.source);
         self.headless.viewport(document, size)
     }
 
@@ -1508,8 +1519,12 @@ impl AppState {
             context.only = self.headless.only.as_ref();
         }
         let now = Instant::now();
-        if let Some(frame) = self.presentation_flow_frame(now) {
+        if let Some(frame) = self.replay_flow_frame() {
             context.flow = Some(frame);
+        } else if let Some(frame) = self.presentation_flow_frame(now) {
+            context.flow = Some(frame);
+        } else if let Some(bar) = &self.replay_bar {
+            context.flow = Some(bar.flow_frame());
         } else if self.tiled_view() {
             context.flow = Some(crate::render::FlowFrame {
                 seconds: self.editor_flow_seconds(now),
@@ -1517,6 +1532,27 @@ impl AppState {
             });
         }
         context
+    }
+
+    /// The connector-flow clock for a headless document replay, or `None` outside one or when
+    /// `--replay-flow off` turned particles off. The frame time was recorded by `poll`.
+    fn replay_flow_frame(&self) -> Option<crate::render::FlowFrame<'_>> {
+        let replay = self.replay.as_ref()?;
+        if !self.headless.replay_flow {
+            return None;
+        }
+        let clock = match &replay.scenes {
+            Some(scene) => crate::flow::FlowClock::Scenes {
+                starts: scene.plan.flow_starts(),
+            },
+            None => crate::flow::FlowClock::Replay {
+                drawn_at: replay.plan.drawn_at(),
+            },
+        };
+        Some(crate::render::FlowFrame {
+            seconds: replay.seconds.get(),
+            clock,
+        })
     }
 
     /// Commit `document` as one step. Returns whether it is now the current document.
@@ -1651,15 +1687,16 @@ pub fn replay_frame(
 
 pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let expired = s.prune_paste_choice();
-    if let Some((document, tip, plan, scenes)) = &s.replay {
+    if let Some(replay) = &s.replay {
         let seconds = s.headless.until.unwrap_or(clock as f32);
+        replay.seconds.set(seconds);
         let canvas = s.replay_canvas();
         s.store.document = replay_frame(
-            plan,
-            scenes.as_ref(),
-            document,
+            &replay.plan,
+            replay.scenes.as_ref(),
+            &replay.source,
             seconds,
-            *tip,
+            replay.tip,
             s.headless.replay_from,
             canvas,
         );

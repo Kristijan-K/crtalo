@@ -594,6 +594,7 @@ struct D2Style {
     fill: Option<String>,
     stroke: Option<String>,
     text: Option<String>,
+    bold: Option<bool>,
     width: Option<f32>,
     dash: Option<Dash>,
     opacity: Option<f32>,
@@ -604,6 +605,7 @@ impl D2Style {
         self.fill = other.fill.clone().or(self.fill.take());
         self.stroke = other.stroke.clone().or(self.stroke.take());
         self.text = other.text.clone().or(self.text.take());
+        self.bold = other.bold.or(self.bold);
         self.width = other.width.or(self.width);
         self.dash = other.dash.or(self.dash);
         self.opacity = other.opacity.or(self.opacity);
@@ -625,6 +627,14 @@ impl D2Style {
             "font-color" | "color" => {
                 if let Some(c) = colour::css(&value).filter(|c| c != "transparent") {
                     self.text = Some(c);
+                }
+            }
+            "bold" => {
+                let lower = value.trim().to_ascii_lowercase();
+                match lower.as_str() {
+                    "true" | "yes" | "1" | "on" => self.bold = Some(true),
+                    "false" | "no" | "0" | "off" => self.bold = Some(false),
+                    _ => {}
                 }
             }
             "stroke-width" => {
@@ -683,6 +693,7 @@ impl D2Style {
             stroke: fade(&self.stroke),
             fill: fade(&self.fill),
             text,
+            bold: self.bold,
             width: self.width,
             dash: self.dash,
         }
@@ -742,7 +753,7 @@ struct Builder {
     cluster_classes: Vec<Vec<String>>,
     raw_edges: Vec<RawEdge>,
     classes: HashMap<String, ClassDef>,
-    direction: Option<Direction>,
+    root_direction: Option<Direction>,
     blocks: HashMap<String, String>,
 }
 
@@ -762,7 +773,7 @@ impl Builder {
             cluster_classes: Vec::new(),
             raw_edges: Vec::new(),
             classes: HashMap::new(),
-            direction: None,
+            root_direction: None,
             blocks,
         }
     }
@@ -944,7 +955,7 @@ impl Builder {
         rows
     }
 
-    fn direction(&mut self, raw: &str, line: u32) {
+    fn direction(&mut self, raw: &str, line: u32, target: Target) {
         let value = unquote_d2(raw);
         let parsed = match value.trim().to_ascii_lowercase().as_str() {
             "right" | "lr" => Some(Direction::Right),
@@ -957,17 +968,14 @@ impl Builder {
             self.warn(format!("line {line}: unknown direction {value:?}"));
             return;
         };
-        match self.direction {
-            None => {
-                self.direction = Some(parsed);
-            }
-            Some(existing) if existing != parsed => {
+        match target {
+            Target::Root => self.root_direction = Some(parsed),
+            Target::Cluster(c) => self.g.clusters[c].direction = Some(parsed),
+            Target::Node(_) => {
                 self.warn(format!(
-                    "line {line}: per-container direction is not supported; using {}",
-                    existing.name()
+                    "line {line}: direction applies to the diagram or a container"
                 ));
             }
-            _ => {}
         }
     }
 
@@ -1169,7 +1177,7 @@ impl Builder {
         if segs.len() == 1 {
             match segs[0].as_str() {
                 "direction" => {
-                    self.direction(value, line);
+                    self.direction(value, line, target);
                     return Ok(());
                 }
                 "shape" => {
@@ -1910,7 +1918,7 @@ impl Builder {
             style.merge(&self.cluster_styles[c]);
             self.g.clusters[c].paint = style.paint();
         }
-        if let Some(direction) = self.direction {
+        if let Some(direction) = self.root_direction {
             self.g.direction = direction;
         }
         if self.g.nodes.is_empty() {

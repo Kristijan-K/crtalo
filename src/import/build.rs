@@ -414,6 +414,7 @@ fn input_for(graph: &Graph, scale: f32) -> Input {
                 },
             })
             .collect(),
+        group_directions: graph.clusters.iter().map(|c| c.direction).collect(),
         direction: graph.direction,
         undirected: graph.undirected,
         gap: if across { 30.0 } else { 40.0 },
@@ -496,6 +497,9 @@ pub fn drawn(graph: &Graph, placed: &layout::Placed, hand: Hand) -> Drawn {
                     .to_owned()
             });
             let t = canvas.text([r[0] + 14.0, r[1] + 9.0], &cluster.title, 13.0, &color);
+            if let Some(bold) = cluster.paint.bold {
+                t.style.bold = bold;
+            }
             t.parent = Some(id.clone());
         }
         cluster_ids[c] = Some((id.clone(), r));
@@ -617,6 +621,9 @@ fn draw_edge(
         e.style.dash = d;
     }
     e.style.text_color = paint.text.clone();
+    if let Some(bold) = paint.bold {
+        e.style.bold = bold;
+    }
     // Multiplicities sit beside the line, just off the node.
     let ends = [(&edge.from_text, false), (&edge.to_text, true)];
     for (content, last) in ends {
@@ -654,6 +661,9 @@ fn apply(style: &mut Style, paint: &Paint, is_table: bool) {
     }
     if !is_table && let Some(c) = &paint.text {
         style.text_color = Some(c.clone());
+    }
+    if let Some(bold) = paint.bold {
+        style.bold = bold;
     }
     if let Some(w) = paint.width {
         style.stroke_width = w;
@@ -1050,6 +1060,9 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
                 apply(&mut e.style, &node.paint, is_table);
             } else if !is_table && let Some(c) = node.paint.text.clone() {
                 e.style.text_color = Some(c);
+            }
+            if !is_table && let Some(bold) = node.paint.bold {
+                e.style.bold = bold;
             }
         } else {
             e.parent = Some(main.clone());

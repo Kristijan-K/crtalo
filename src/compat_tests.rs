@@ -6,13 +6,14 @@
 //! every struct a drawing serialises inside an element. Its gaps: a value of an enum is not a JSON
 //! key, so only the variant keys of `Anchor` are covered, and `TimelineData::until` and
 //! `ChartData::reveal` are never written (`serde(skip)`), so they have no key to list.
+use crate::packs::format::{Dash as PartDash, FillRule, LabelAt, Paint};
 use crate::persistence;
 use crate::scene::{
     Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, CodeData, ConnectorExtras, Dash,
     DiagramData, DiagramLang, Document, Element, Flow, FlowDirection, FlowLook, Font, Hand,
     ImageData, LaneData, LaneOrientation, LineJump, MarkdownData, Meta, Obscure, ObscureKind,
-    PictureSource, Relation, Route, SceneSettings, SourceData, Stage, Style, TableData,
-    TimelineData, Trace, Transition, Viewport,
+    PictureSource, Port, Relation, Route, SceneSettings, ShapeData, ShapePart, SourceData, Stage,
+    StencilRef, Style, TableData, TimelineData, Trace, Transition, Viewport,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +53,7 @@ fn kitchen_sink() -> Document {
             arrow_end: Some(Arrowhead::Triangle),
             arrow_size: Some(8.0),
             font: Some(Font::Mono),
+            bold: true,
             font_size: Some(14.0),
             align: Some(Align::Right),
             text_color: Some("#101010".into()),
@@ -168,6 +170,27 @@ fn kitchen_sink() -> Document {
             direction: Some(crate::import::graph::Direction::Right),
             reveal: Some(0.5),
         }),
+        shape: Some(ShapeData {
+            parts: vec![ShapePart {
+                d: "M0 0 L1 0 L1 1 L0 1 Z".into(),
+                paint: Paint::Stroke,
+                dash: Some(PartDash::Dashed),
+                width: Some(1.5),
+                fill_rule: FillRule::EvenOdd,
+            }],
+            keep_aspect: true,
+            label_at: LabelAt::Below,
+            label_box: Some([0.1, 0.2, 0.5, 0.3]),
+        }),
+        stencil: Some(StencilRef {
+            pack: "bpmn".into(),
+            id: "task".into(),
+            version: "1.0.0".into(),
+        }),
+        ports: vec![Port {
+            name: "e".into(),
+            at: [1.0, 0.5],
+        }],
         component: None,
         style_ref: None,
         palette: None,

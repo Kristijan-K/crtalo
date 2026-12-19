@@ -1722,45 +1722,8 @@ pub fn create_master_and_replace(
     Ok((master_id, root_id))
 }
 
-/// Element id to template id, for clones of one master present in the document.
-fn template_of(document: &Document, master_id: &str) -> HashMap<String, String> {
-    document
-        .elements
-        .iter()
-        .filter_map(|e| {
-            e.component
-                .as_ref()
-                .filter(|l| l.master_id == master_id)
-                .map(|l| (e.id.clone(), l.template_id.clone()))
-        })
-        .collect()
-}
-
-fn refresh_port_anchors(document: &mut Document, master: &ComponentMaster) {
-    let lookup = template_of(document, &master.id);
-    for e in &mut document.elements {
-        let Some(b) = &mut e.bindings else { continue };
-        for (target, port, anchor) in [
-            (&mut b.start_id, &mut b.start_port, &mut b.start_anchor),
-            (&mut b.end_id, &mut b.end_port, &mut b.end_anchor),
-        ] {
-            let Some(port_name) = port.clone() else {
-                continue;
-            };
-            let Some(tid) = target.clone() else { continue };
-            let Some(template_id) = lookup.get(&tid) else {
-                continue;
-            };
-            match master
-                .ports
-                .iter()
-                .find(|p| same_name(&p.name, &port_name) && p.template_id == *template_id)
-            {
-                Some(found) => *anchor = Some(crate::scene::Anchor::At(found.at)),
-                None => *port = None,
-            }
-        }
-    }
+fn refresh_port_anchors(document: &mut Document, _master: &ComponentMaster) {
+    crate::ports::refresh(document);
 }
 
 fn update_instance_inner(
@@ -2440,65 +2403,7 @@ pub fn bind_port(
     target_id: &str,
     port: Option<&str>,
 ) -> Result<(), String> {
-    let target = document
-        .elements
-        .iter()
-        .find(|e| e.id == target_id)
-        .ok_or_else(|| format!("No element called {target_id}"))?
-        .clone();
-    let (at, port_name) = match port {
-        Some(name) => {
-            let link = target
-                .component
-                .as_ref()
-                .ok_or("A named connection point belongs to a component instance element")?;
-            let m = master(document, &link.master_id)
-                .ok_or("That element instance master is not in this drawing")?;
-            let found = m
-                .ports
-                .iter()
-                .find(|p| same_name(&p.name, name) && p.template_id == link.template_id)
-                .ok_or_else(|| {
-                    format!(
-                        "Master {} has no connection point {name} on that part. Its points on that part are: {}",
-                        m.name,
-                        m.ports
-                            .iter()
-                            .filter(|p| p.template_id == link.template_id)
-                            .map(|p| p.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                })?;
-            (
-                Some(crate::scene::Anchor::At(found.at)),
-                Some(found.name.clone()),
-            )
-        }
-        None => (None, None),
-    };
-    let connector = document
-        .elements
-        .iter_mut()
-        .find(|e| e.id == connector_id)
-        .ok_or_else(|| format!("No element called {connector_id}"))?;
-    if connector_id == target_id {
-        return Err("A connector cannot bind to itself".into());
-    }
-    let bindings = connector.bindings.get_or_insert_with(Default::default);
-    match end {
-        End::Start => {
-            bindings.start_id = Some(target_id.to_owned());
-            bindings.start_anchor = at;
-            bindings.start_port = port_name;
-        }
-        End::End => {
-            bindings.end_id = Some(target_id.to_owned());
-            bindings.end_anchor = at;
-            bindings.end_port = port_name;
-        }
-    }
-    Ok(())
+    crate::ports::bind(document, connector_id, end, target_id, port)
 }
 
 /// Defines a design token.

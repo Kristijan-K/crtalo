@@ -41,6 +41,7 @@ fn style_paint(style: &crate::scene::Style) -> Paint {
         stroke: (style.stroke != "auto").then(|| style.stroke.clone()),
         fill: (style.fill != "auto").then(|| style.fill.clone()),
         text: style.text_color.clone(),
+        bold: style.bold.then_some(true),
         width: ((style.stroke_width - 2.0).abs() > 0.001).then_some(style.stroke_width),
         dash: (style.dash != Dash::Solid).then_some(style.dash),
     }
@@ -140,6 +141,7 @@ pub(crate) fn extract(elements: &[Element]) -> Extracted {
                 stroke: (style.stroke != "auto").then(|| style.stroke.clone()),
                 fill: None,
                 text: style.text_color.clone(),
+                bold: style.bold.then_some(true),
                 width: ((style.stroke_width - 2.0).abs() > 0.001).then_some(style.stroke_width),
                 dash: None,
             },
