@@ -63,6 +63,7 @@ mod selftest;
 mod service;
 mod service_manager;
 mod setup_assistant;
+mod icons;
 mod shape;
 mod shortcut_text;
 mod source_element;
