@@ -7,7 +7,7 @@ use super::smart_grid;
 use super::snapping::{self, set_point_guides, snap_point};
 use super::{AppState, Modal};
 use crate::geometry::{self, Point};
-use crate::scene::{Author, Bindings, Brush, Document, Element, Viewport};
+use crate::scene::{Arrowhead, Author, Bindings, Brush, Document, Element, Viewport};
 use crate::spatial::DocCache;
 use rune::{Cursor, Drag, Phase, WheelEvent};
 use std::collections::{HashMap, HashSet};
@@ -3763,13 +3763,30 @@ impl AppState {
         e.style.line_jump = self.defaults.line_jump;
         e.style.arrow_start = self.defaults.arrow_start;
         e.style.arrow_end = self.defaults.arrow_end;
-        if self.defaults.relation.is_some() {
-            e.connector = Some(crate::scene::ConnectorExtras {
-                relation: self.defaults.relation,
-                start_label: None,
-                end_label: None,
-            });
-            if let Some(relation) = self.defaults.relation {
+        // An explicit relationship choice wins; otherwise a connector started on a placed pack
+        // shape takes that shape's default relationship (a state → transition, an actor →
+        // association, a note → dependency).
+        let shape_relation = self.defaults.relation.or_else(|| {
+            let start_id = from.id.as_deref()?;
+            let start = self
+                .store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == start_id)?;
+            let stencil = start.stencil.as_ref()?;
+            crate::packs::default_relation(&stencil.pack, &stencil.id)
+        });
+        if let Some(relation) = shape_relation {
+            if self.defaults.relation.is_none() {
+                let (dash, tail, head, label) = crate::uml::relation::preset(relation);
+                e.style.dash = dash;
+                e.style.arrow_start = Some(tail.unwrap_or(Arrowhead::None));
+                e.style.arrow_end = Some(head.unwrap_or(Arrowhead::None));
+                if let Some(label) = label {
+                    e.label = Some(label.to_owned());
+                }
+            } else {
                 let replace = e.label.as_deref().is_none_or(|text| {
                     text.is_empty()
                         || crate::scene::Relation::ALL
@@ -3780,6 +3797,11 @@ impl AppState {
                     e.label = Some(label.to_owned());
                 }
             }
+            e.connector = Some(crate::scene::ConnectorExtras {
+                relation: Some(relation),
+                start_label: None,
+                end_label: None,
+            });
         }
         e
     }
@@ -6181,5 +6203,115 @@ mod port_snap_tests {
             None,
         );
         assert_eq!(anchor, Some([200.0, 150.0]));
+    }
+}
+
+#[cfg(test)]
+mod uml_default_relation_tests {
+    use super::*;
+    use crate::app::tests::state;
+    use crate::scene::{ConnectorExtras, Dash, Relation, StencilRef};
+
+    fn placed_shape(id: &str, stencil: &str) -> Element {
+        let mut e = Element::new("shape", 0.0, 0.0);
+        e.id = id.into();
+        e.x = 0.0;
+        e.y = 0.0;
+        e.w = 80.0;
+        e.h = 60.0;
+        e.stencil = Some(StencilRef {
+            pack: "uml".into(),
+            id: stencil.into(),
+            version: "1.0.0".into(),
+        });
+        e
+    }
+
+    fn connector_from(s: &AppState, id: &str) -> Element {
+        s.connector_element(
+            "arrow",
+            &ConnectorAttach {
+                at: [80.0, 30.0],
+                id: Some(id.into()),
+                ..ConnectorAttach::default()
+            },
+            &ConnectorAttach {
+                at: [200.0, 30.0],
+                ..ConnectorAttach::default()
+            },
+        )
+    }
+
+    #[test]
+    fn a_connector_started_on_a_uml_shape_takes_its_default_relation() {
+        let mut s = state();
+        s.store.document.elements = vec![
+            placed_shape("st", "state"),
+            placed_shape("act", "actor"),
+            placed_shape("note", "note"),
+            placed_shape("lolli", "interface-lollipop"),
+        ];
+
+        let transition = connector_from(&s, "st");
+        assert_eq!(
+            transition.connector,
+            Some(ConnectorExtras {
+                relation: Some(Relation::Transition),
+                start_label: None,
+                end_label: None,
+            })
+        );
+        assert_eq!(transition.style.dash, Dash::Solid);
+        assert_eq!(transition.style.arrow_start, Some(Arrowhead::None));
+        assert_eq!(transition.style.arrow_end, Some(Arrowhead::Arrow));
+
+        let association = connector_from(&s, "act");
+        assert_eq!(
+            association.connector.as_ref().and_then(|c| c.relation),
+            Some(Relation::Association)
+        );
+        assert_eq!(association.style.dash, Dash::Solid);
+        assert_eq!(association.style.arrow_start, Some(Arrowhead::None));
+        assert_eq!(association.style.arrow_end, Some(Arrowhead::None));
+
+        let dependency = connector_from(&s, "note");
+        assert_eq!(
+            dependency.connector.as_ref().and_then(|c| c.relation),
+            Some(Relation::Dependency)
+        );
+        assert_eq!(dependency.style.dash, Dash::Dashed);
+        assert_eq!(dependency.style.arrow_end, Some(Arrowhead::Arrow));
+
+        let realization = connector_from(&s, "lolli");
+        assert_eq!(
+            realization.connector.as_ref().and_then(|c| c.relation),
+            Some(Relation::Realization)
+        );
+        assert_eq!(realization.style.dash, Dash::Dashed);
+        assert_eq!(realization.style.arrow_end, Some(Arrowhead::TriangleOpen));
+    }
+
+    #[test]
+    fn an_explicit_relationship_choice_wins_over_the_shape_default() {
+        let mut s = state();
+        s.store.document.elements = vec![placed_shape("st", "state")];
+        s.defaults.relation = Some(Relation::Include);
+        let e = connector_from(&s, "st");
+        assert_eq!(
+            e.connector,
+            Some(ConnectorExtras {
+                relation: Some(Relation::Include),
+                start_label: None,
+                end_label: None,
+            })
+        );
+        assert_eq!(e.label.as_deref(), Some("«include»"));
+
+        s.defaults.relation = None;
+        let plain = connector_from(&s, "st");
+        assert_eq!(
+            plain.connector.as_ref().and_then(|c| c.relation),
+            Some(Relation::Transition)
+        );
     }
 }
