@@ -108,18 +108,28 @@ pub fn svg(elements: &[Element]) -> String {
                                 at(10.0, -0.45)
                             )
                         }
-                        A::Triangle => {
+                        A::Triangle | A::TriangleOpen => {
+                            let fill = if h == Some(A::TriangleOpen) {
+                                "none"
+                            } else {
+                                "#fff"
+                            };
                             out += &format!(
-                                "<polygon points='{} {:.1},{:.1} {}' fill='#fff' {st}/>\n",
+                                "<polygon points='{} {:.1},{:.1} {}' fill='{fill}' {st}/>\n",
                                 at(14.0, 0.5),
                                 p[0],
                                 p[1],
                                 at(14.0, -0.5)
                             )
                         }
-                        A::Diamond => {
+                        A::Diamond | A::DiamondOpen => {
+                            let fill = if h == Some(A::DiamondOpen) {
+                                "none"
+                            } else {
+                                "#20243a"
+                            };
                             out += &format!(
-                                "<polygon points='{} {:.1},{:.1} {} {}' fill='#20243a' {st}/>\n",
+                                "<polygon points='{} {:.1},{:.1} {} {}' fill='{fill}' {st}/>\n",
                                 at(9.0, 0.5),
                                 p[0],
                                 p[1],
@@ -330,7 +340,10 @@ fn test_themes() -> Vec<(&'static str, crate::render::Theme)> {
         ("crtalo-dark", crate::render::Theme::on_paper(None, true)),
     ];
     for (name, toml) in [
-        ("nord", include_str!("../../assets/themes/omarchy/nord.toml")),
+        (
+            "nord",
+            include_str!("../../assets/themes/omarchy/nord.toml"),
+        ),
         (
             "gruvbox",
             include_str!("../../assets/themes/omarchy/gruvbox.toml"),
@@ -351,7 +364,12 @@ fn test_themes() -> Vec<(&'static str, crate::render::Theme)> {
     themes
 }
 
-fn assert_theme_readable(theme_name: &str, case_name: &str, elements: &[Element], theme: &crate::render::Theme) {
+fn assert_theme_readable(
+    theme_name: &str,
+    case_name: &str,
+    elements: &[Element],
+    theme: &crate::render::Theme,
+) {
     use crate::render::Theme;
     use crate::scene::FillStyle;
     let paper = if theme.paper.a > 0.5 {
@@ -451,8 +469,16 @@ fn assert_theme_readable(theme_name: &str, case_name: &str, elements: &[Element]
 #[test]
 fn pasted_formats_meet_wcag_contrast_across_light_dark_and_omarchy_themes() {
     let cases: &[(&str, Format, &str)] = &[
-        ("csv", Format::Table, "Name,Role,Score\nAlice,Admin,98\nBob,User,84"),
-        ("tsv", Format::Table, "Name\tRole\tScore\nAlice\tAdmin\t98\nBob\tUser\t84"),
+        (
+            "csv",
+            Format::Table,
+            "Name,Role,Score\nAlice,Admin,98\nBob,User,84",
+        ),
+        (
+            "tsv",
+            Format::Table,
+            "Name\tRole\tScore\nAlice\tAdmin\t98\nBob\tUser\t84",
+        ),
         (
             "markdown_table",
             Format::Table,

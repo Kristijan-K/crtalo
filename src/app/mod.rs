@@ -25,8 +25,8 @@ pub mod files;
 mod gesture;
 pub mod guide;
 pub mod hand;
-pub mod help;
 pub mod headless;
+pub mod help;
 pub mod history;
 mod image_thumbs;
 mod images;
@@ -203,6 +203,29 @@ enum DocumentAction {
     },
 }
 
+/// Which end of a connector an inline edit is changing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectorLabelEnd {
+    Start,
+    End,
+}
+
+/// Buffers of the connector Start text and End text fields in the style panel. Boxed to keep
+/// AppState small enough for deeply recursive test frames.
+pub struct ConnectorLabelEdits {
+    pub start: RefCell<TextEdit>,
+    pub end: RefCell<TextEdit>,
+}
+
+impl Default for ConnectorLabelEdits {
+    fn default() -> Self {
+        Self {
+            start: RefCell::new(TextEdit::new("")),
+            end: RefCell::new(TextEdit::new("")),
+        }
+    }
+}
+
 pub struct AppState {
     pub store: Store,
     /// The live camera the interactive editor drives: the pan, zoom and drag offsets that move
@@ -230,6 +253,10 @@ pub struct AppState {
     pub prompt: TextEdit,
     pub edit: TextEdit,
     pub edit_id: Option<String>,
+    /// Set while the inline text editor is editing one of a connector's end labels.
+    pub edit_connector_label: Option<ConnectorLabelEnd>,
+    /// Buffers of the connector Start text and End text fields in the style panel.
+    pub connector_label_edits: Box<ConnectorLabelEdits>,
     /// The structured timeline editor's form. Window state only: never saved or undone.
     pub timeline_edit: timeline::TimelineEditor,
     /// The chart editor's panels and grid cell. Window state only: never saved or undone.
@@ -709,6 +736,8 @@ impl AppState {
             prompt: TextEdit::new(""),
             edit: TextEdit::new(""),
             edit_id: None,
+            edit_connector_label: None,
+            connector_label_edits: Box::default(),
             timeline_edit: timeline::TimelineEditor::default(),
             chart_edit: chart::ChartEditor::default(),
             table_edit: table::TableEditor::default(),
@@ -1275,13 +1304,9 @@ impl AppState {
         // Smart-grid connectors follow edits in the same undo step, without touching elements
         // a claim, lease or merge review owns. A no-op edit changes nothing, and drawings with
         // smart grid off pay only the cheap enabled scan.
-        if crate::canvas_api::auto_recompute::enabled(&document)
-            && document != self.store.document
+        if crate::canvas_api::auto_recompute::enabled(&document) && document != self.store.document
         {
-            crate::canvas_api::auto_recompute::recompute_for_claims(
-                &mut document,
-                &self.claims,
-            );
+            crate::canvas_api::auto_recompute::recompute_for_claims(&mut document, &self.claims);
         }
         // A person's edit may not change what an AI job owns or is working on. See jobs.rs.
         if let Some(message) = self.claim_refusal(&self.store.document, &document) {

@@ -6,10 +6,11 @@ use super::{Palette, button, panel, small};
 use crate::app::style::Mixed;
 use crate::app::{AppState, Popover, Tool};
 use crate::scene::{
-    Align, Arrowhead, Brush, Dash, ELBOW_CORNER_PRESETS, FillStyle, Font, Hand, LineJump, Route,
+    Align, Arrowhead, Brush, Dash, ELBOW_CORNER_PRESETS, FillStyle, Font, Hand, LineJump, Relation,
+    Route,
 };
 use crate::shortcut_text::shortcut_label;
-use rune::{Color, Cursor, El, Phase, canvas, col, el, row, text, text_input};
+use rune::{Color, Cursor, El, LineCap, Phase, Shape, canvas, col, el, row, text, text_input};
 
 const PANEL_W: f32 = 200.0;
 const DANGER: &str = "#d1443c";
@@ -470,6 +471,184 @@ fn slider_row(
         .child(slider(format!("{key}-slider"), frac, p, on))
 }
 
+/// A tiny icon for one relation: its dash and the heads its preset puts at the start and end.
+fn relation_icon(relation: Option<Relation>, color: Color) -> El {
+    let (dash, tail, head) = match relation {
+        Some(relation) => {
+            let (dash, tail, head, _) = crate::uml::relation::preset(relation);
+            (dash, tail, head)
+        }
+        None => (Dash::Solid, None, None),
+    };
+    let mut shape = Shape::new();
+    let shaft = if dash == Dash::Solid {
+        vec![vec![[3.0, 10.0], [18.0, 10.0]]]
+    } else if dash == Dash::Dashed {
+        vec![
+            vec![[3.0, 10.0], [7.0, 10.0]],
+            vec![[10.0, 10.0], [14.0, 10.0]],
+            vec![[17.0, 10.0], [20.0, 10.0]],
+        ]
+    } else {
+        vec![
+            vec![[3.0, 10.0], [4.5, 10.0]],
+            vec![[7.0, 10.0], [8.5, 10.0]],
+            vec![[11.0, 10.0], [12.5, 10.0]],
+            vec![[15.0, 10.0], [16.5, 10.0]],
+            vec![[19.0, 10.0], [20.5, 10.0]],
+        ]
+    };
+    for line in shaft {
+        shape = shape.stroke(line, 1.5, color);
+    }
+    let diamond = |shape: Shape, cx: f32, filled: bool| {
+        let pts = vec![[cx - 4.0, 10.0], [cx, 7.0], [cx + 4.0, 10.0], [cx, 13.0]];
+        if filled {
+            shape.fill(pts, color)
+        } else {
+            shape.stroke_with(pts, true, 1.4, LineCap::Round, color)
+        }
+    };
+    if let Some(tail) = tail {
+        shape = match tail {
+            Arrowhead::DiamondOpen => diamond(shape, 6.5, false),
+            Arrowhead::Diamond => diamond(shape, 6.5, true),
+            _ => shape,
+        };
+    }
+    if let Some(head) = head {
+        shape = match head {
+            Arrowhead::Arrow => shape
+                .stroke(vec![[21.0, 10.0], [16.0, 7.5]], 1.4, color)
+                .stroke(vec![[21.0, 10.0], [16.0, 12.5]], 1.4, color),
+            Arrowhead::TriangleOpen => shape.stroke_with(
+                vec![[21.0, 10.0], [14.5, 6.8], [14.5, 13.2]],
+                true,
+                1.4,
+                LineCap::Round,
+                color,
+            ),
+            _ => shape,
+        };
+    }
+    canvas(shape).size(24.0, 20.0)
+}
+
+/// The compact picker of the ten UML relationships plus None, as icon buttons.
+fn relation_choice(current: Mixed<Option<Relation>>, p: &Palette) -> El {
+    let mut r = row().key("relation-choice").gap(2.0).flex_wrap();
+    let none_active = current == Mixed::Value(None);
+    r = r.child(
+        row()
+            .key("relation-choice-none")
+            .center()
+            .w(p.sp(26.0).max(22.0))
+            .h(p.sp(22.0).max(18.0))
+            .radius(p.sp(5.0).max(4.0))
+            .fill(if none_active {
+                p.wash
+            } else {
+                Color::TRANSPARENT
+            })
+            .role("button")
+            .label("No relationship")
+            .focusable(true)
+            .help("No relationship — keep the style without a meaning")
+            .child(relation_icon(
+                None,
+                if none_active { p.accent } else { p.ink },
+            ))
+            .on_press(|s: &mut AppState| s.set_relation(None)),
+    );
+    for &relation in Relation::ALL {
+        let active = current == Mixed::Value(Some(relation));
+        let color = if active { p.accent } else { p.ink };
+        let title = crate::uml::relation::title(relation);
+        r = r.child(
+            row()
+                .key(format!("relation-choice-{}", relation.name()))
+                .center()
+                .w(p.sp(26.0).max(22.0))
+                .h(p.sp(22.0).max(18.0))
+                .radius(p.sp(5.0).max(4.0))
+                .fill(if active { p.wash } else { Color::TRANSPARENT })
+                .role("button")
+                .label(title)
+                .focusable(true)
+                .help(crate::uml::relation::hint(relation))
+                .child(relation_icon(Some(relation), color))
+                .on_press(move |s: &mut AppState| s.set_relation(Some(relation))),
+        );
+    }
+    r
+}
+
+/// A connector Start text or End text field in the style panel.
+fn connector_label_field(
+    key: &'static str,
+    title: &'static str,
+    edit: &rune::TextEdit,
+    p: &Palette,
+    start: bool,
+) -> El {
+    row()
+        .key(format!("{key}-row"))
+        .gap(6.0)
+        .items_center()
+        .w_full()
+        .child(small(p, title))
+        .child(el().grow(1.0))
+        .child(
+            text_input(edit, p.font_label())
+                .key(key)
+                .label(title)
+                .single_line()
+                .placeholder("—", p.muted)
+                .color(p.ink)
+                .caret(p.accent, p.wash)
+                .w(p.sp(84.0).max(64.0))
+                .h(p.sp(24.0).max(20.0))
+                .padding(p.sp(5.0).max(3.0))
+                .radius(p.sp(6.0).max(4.0))
+                .fill(p.wash)
+                .border(1.0, p.border)
+                .on_submit(move |s: &mut AppState, _| s.apply_connector_label(start))
+                .on_edit(move |s: &mut AppState| {
+                    if start {
+                        s.connector_label_edits.start.get_mut()
+                    } else {
+                        s.connector_label_edits.end.get_mut()
+                    }
+                }),
+        )
+}
+
+/// The UML relationship picker and the two end-text fields for connectors.
+fn relationship_section(s: &AppState, p: &Palette) -> El {
+    let relation = s.relation_value();
+    let start = s.connector_label_edits.start.borrow();
+    let end = s.connector_label_edits.end.borrow();
+    let body = col()
+        .gap(5.0)
+        .w_full()
+        .child(relation_choice(relation, p))
+        .child(connector_label_field(
+            "style-end-start",
+            "Start text",
+            &start,
+            p,
+            true,
+        ))
+        .child(connector_label_field(
+            "style-end-end",
+            "End text",
+            &end,
+            p,
+            false,
+        ));
+    section(p, "RELATIONSHIP", body)
+}
+
 /// The smart-grid routing controls for connectors: the switch, grid step, line spacing, clearance,
 /// crossing avoidance and how a crossing is drawn. They edit the selection, or the connector
 /// defaults when nothing is selected, exactly as the other style rows do.
@@ -482,18 +661,16 @@ fn smart_grid_section(s: &AppState, p: &Palette) -> El {
         Mixed::Value(bits) => f32::from_bits(bits),
         Mixed::Mixed => d.grid_step,
     };
-    let spacing = match s
-        .connector_style_value(|st| st.line_spacing.to_bits(), d.line_spacing.to_bits())
-    {
-        Mixed::Value(bits) => f32::from_bits(bits),
-        Mixed::Mixed => d.line_spacing,
-    };
-    let clearance = match s
-        .connector_style_value(|st| st.clearance.to_bits(), d.clearance.to_bits())
-    {
-        Mixed::Value(bits) => f32::from_bits(bits),
-        Mixed::Mixed => d.clearance,
-    };
+    let spacing =
+        match s.connector_style_value(|st| st.line_spacing.to_bits(), d.line_spacing.to_bits()) {
+            Mixed::Value(bits) => f32::from_bits(bits),
+            Mixed::Mixed => d.line_spacing,
+        };
+    let clearance =
+        match s.connector_style_value(|st| st.clearance.to_bits(), d.clearance.to_bits()) {
+            Mixed::Value(bits) => f32::from_bits(bits),
+            Mixed::Mixed => d.clearance,
+        };
     let step_text = px_text(if step > 0.0 {
         step
     } else {
@@ -566,7 +743,8 @@ fn smart_grid_section(s: &AppState, p: &Palette) -> El {
             avoid == Mixed::Value(true),
             p,
             |s: &mut AppState| {
-                let on = s.connector_style_value(|st| st.avoid_crossings, s.defaults.avoid_crossings)
+                let on = s
+                    .connector_style_value(|st| st.avoid_crossings, s.defaults.avoid_crossings)
                     == Mixed::Value(true);
                 s.set_avoid_crossings(!on);
             },
@@ -1110,6 +1288,9 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
     };
     // The hex fields show the current colours unless the person is typing in one.
     s.sync_hex();
+    if want.connector {
+        s.sync_connector_labels();
+    }
     let palette_colors = s.active_palette();
     let stroke_invalid = hex_invalid(&s.stroke_hex.borrow());
     let fill_invalid = hex_invalid(&s.fill_hex.borrow());
@@ -1468,6 +1649,9 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
 
     // The less common groups start collapsed under "More".
     let mut more: Vec<El> = Vec::new();
+    if want.connector {
+        more.push(relationship_section(s, p));
+    }
     if want.dash {
         more.push(section(
             p,
@@ -1487,9 +1671,11 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
             Some(Arrowhead::None),
             Some(Arrowhead::Arrow),
             Some(Arrowhead::Triangle),
+            Some(Arrowhead::TriangleOpen),
             Some(Arrowhead::Dot),
             Some(Arrowhead::Bar),
             Some(Arrowhead::Diamond),
+            Some(Arrowhead::DiamondOpen),
             Some(Arrowhead::One),
             Some(Arrowhead::Many),
         ];
@@ -1969,6 +2155,68 @@ mod tests {
         assert_eq!(rect.style.route, Route::Curved);
         assert_eq!(rect.style.corner_radius, 7.0);
         assert_eq!(rect.author, None);
+    }
+
+    #[test]
+    fn connector_relationship_presets_and_end_text_fields_edit_the_selection() {
+        let mut s = crate::app::tests::state();
+        let mut arrow = crate::scene::Element::new("arrow", 320.0, 320.0);
+        arrow.id = "rel".into();
+        arrow.points = vec![[0.0, 0.0], [200.0, 0.0]];
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["rel".into()];
+        s.style_more = true;
+        let mut rt = tall_rt(s);
+        for key in [
+            "style-section-RELATIONSHIP",
+            "relation-choice",
+            "relation-choice-none",
+            "relation-choice-generalization",
+            "relation-choice-realization",
+            "relation-choice-aggregation",
+            "style-end-start",
+            "style-end-start-row",
+            "style-end-end",
+            "style-end-end-row",
+            "arrow-end-choice-triangle_open",
+            "arrow-end-choice-diamond_open",
+        ] {
+            assert!(has_key(&rt, key), "missing {key}");
+        }
+        tap(&mut rt, "relation-choice-generalization");
+        let e = &rt.state.store.document.elements[0];
+        assert_eq!(
+            e.style.arrow_end,
+            Some(crate::scene::Arrowhead::TriangleOpen)
+        );
+        assert_eq!(
+            e.connector.as_ref().and_then(|c| c.relation),
+            Some(crate::scene::Relation::Generalization)
+        );
+        tap(&mut rt, "relation-choice-realization");
+        let e = &rt.state.store.document.elements[0];
+        assert_eq!(e.style.dash, crate::scene::Dash::Dashed);
+        rt.state.set_start_label("1");
+        rt.state.set_end_label("0..*");
+        let e = &rt.state.store.document.elements[0];
+        assert_eq!(
+            e.connector.as_ref().and_then(|c| c.start_label.as_deref()),
+            Some("1")
+        );
+        assert_eq!(
+            e.connector.as_ref().and_then(|c| c.end_label.as_deref()),
+            Some("0..*")
+        );
+        tap(&mut rt, "relation-choice-none");
+        let e = &rt.state.store.document.elements[0];
+        assert!(
+            e.connector.is_some(),
+            "end labels keep the extras after the relation clears"
+        );
+        assert_eq!(e.connector.as_ref().and_then(|c| c.relation), None);
+        rt.state.set_start_label("");
+        rt.state.set_end_label("");
+        assert!(rt.state.store.document.elements[0].connector.is_none());
     }
 }
 

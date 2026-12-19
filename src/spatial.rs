@@ -142,6 +142,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         style,
         points,
         bindings,
+        connector,
         rotation,
         group: _,
         parent,
@@ -292,6 +293,15 @@ fn hash_element(f: &mut Fp, e: &Element) {
             f.opt_string(bindings.end_id.as_deref());
             hash_anchor(f, bindings.start_anchor.as_ref());
             hash_anchor(f, bindings.end_anchor.as_ref());
+        }
+        None => f.word(0),
+    }
+    match connector {
+        Some(extras) => {
+            f.word(1);
+            f.opt_string(extras.relation.map(|r| r.name()));
+            f.opt_string(extras.start_label.as_deref());
+            f.opt_string(extras.end_label.as_deref());
         }
         None => f.word(0),
     }

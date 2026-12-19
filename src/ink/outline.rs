@@ -210,6 +210,15 @@ pub fn arrowhead(tip: [f32; 2], from: [f32; 2], style: Arrowhead, size: f32) -> 
             fill: Some(line(&[(0.0, 0.0), (0.95, 0.48), (0.95, -0.48)])),
             inset: part(0.9),
         },
+        Arrowhead::TriangleOpen => Head {
+            strokes: vec![
+                line(&[(0.0, 0.0), (0.95, 0.48)]),
+                line(&[(0.95, 0.48), (0.95, -0.48)]),
+                line(&[(0.95, -0.48), (0.0, 0.0)]),
+            ],
+            fill: None,
+            inset: part(0.9),
+        },
         Arrowhead::Dot => {
             let ring = |past: usize| -> Vec<(f64, f64)> {
                 (0..=12 + past)
@@ -229,13 +238,13 @@ pub fn arrowhead(tip: [f32; 2], from: [f32; 2], style: Arrowhead, size: f32) -> 
             strokes: vec![line(&[(0.0, 0.5), (0.0, -0.5)])],
             ..Head::default()
         },
-        Arrowhead::Diamond => {
+        Arrowhead::Diamond | Arrowhead::DiamondOpen => {
             let corners = [(0.0, 0.0), (0.6, 0.36), (1.2, 0.0), (0.6, -0.36)];
             Head {
                 strokes: (0..4)
                     .map(|i| line(&[corners[i], corners[(i + 1) % 4]]))
                     .collect(),
-                fill: Some(line(&corners)),
+                fill: (style == Arrowhead::Diamond).then(|| line(&corners)),
                 inset: part(1.18),
             }
         }

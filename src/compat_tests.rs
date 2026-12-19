@@ -8,10 +8,11 @@
 //! `ChartData::reveal` are never written (`serde(skip)`), so they have no key to list.
 use crate::persistence;
 use crate::scene::{
-    Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, CodeData, Dash, Document,
-    Element, Flow, FlowDirection, FlowLook, Font, Hand, ImageData, LaneData, LaneOrientation,
-    LineJump, MarkdownData, Meta, Obscure, ObscureKind, PictureSource, Route, SceneSettings,
-    SourceData, Stage, Style, TableData, TimelineData, Trace, Transition, Viewport,
+    Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, CodeData, ConnectorExtras, Dash,
+    Document, Element, Flow, FlowDirection, FlowLook, Font, Hand, ImageData, LaneData,
+    LaneOrientation, LineJump, MarkdownData, Meta, Obscure, ObscureKind, PictureSource, Relation,
+    Route, SceneSettings, SourceData, Stage, Style, TableData, TimelineData, Trace, Transition,
+    Viewport,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -72,6 +73,11 @@ fn kitchen_sink() -> Document {
             start_anchor: Some(Anchor::At([0.5, 0.25])),
             end_anchor: Some(Anchor::Line(3)),
             ..Bindings::default()
+        }),
+        connector: Some(ConnectorExtras {
+            relation: Some(Relation::Generalization),
+            start_label: Some("1".into()),
+            end_label: Some("0..*".into()),
         }),
         rotation: 15.0,
         group: Some("group".into()),

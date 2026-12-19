@@ -471,6 +471,9 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("route", &["routing"]),
             ("head", &["arrow_end"]),
             ("tail", &["arrow_start"]),
+            ("relation", &[]),
+            ("start_label", &["start_text"]),
+            ("end_label", &["end_text"]),
             ("flow", &[]),
         ];
         own.extend_from_slice(SMART_GRID_FIELDS);
@@ -495,11 +498,18 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let flow = super::shapes::read_flow(&object, &mut problems);
         let head = object.arrowhead("head", &mut problems);
         let tail = object.arrowhead("tail", &mut problems);
+        let relation = super::shapes::read_relation(&object, &mut problems);
+        let start_label =
+            super::shapes::read_connector_label(&object, "start_label", &mut problems);
+        let end_label = super::shapes::read_connector_label(&object, "end_label", &mut problems);
         for id in ids {
             if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
                 if (route.is_some()
                     || head.is_some()
                     || tail.is_some()
+                    || relation.is_some()
+                    || start_label.is_some()
+                    || end_label.is_some()
                     || smart.any()
                     || flow.is_some())
                     && !matches!(e.kind.as_str(), "line" | "arrow")
@@ -535,12 +545,51 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 if let Some(radius) = corner_radius {
                     e.style.corner_radius = radius;
                 }
-                if let Some(head) = head {
-                    e.style.arrow_end = Some(head);
+                match relation {
+                    Some(Some(relation)) => {
+                        super::shapes::apply_relation(
+                            e,
+                            Some(relation),
+                            look.dash.is_some(),
+                            head,
+                            tail,
+                        );
+                    }
+                    Some(None) => {
+                        if let Some(extras) = e.connector.as_mut() {
+                            extras.relation = None;
+                        }
+                        if let Some(head) = head {
+                            e.style.arrow_end = Some(head);
+                        }
+                        if let Some(tail) = tail {
+                            e.style.arrow_start = Some(tail);
+                        }
+                    }
+                    None => {
+                        if let Some(head) = head {
+                            e.style.arrow_end = Some(head);
+                        }
+                        if let Some(tail) = tail {
+                            e.style.arrow_start = Some(tail);
+                        }
+                    }
                 }
-                if let Some(tail) = tail {
-                    e.style.arrow_start = Some(tail);
+                if let Some(label) = &start_label
+                    && (label.is_some() || e.connector.is_some())
+                {
+                    e.connector
+                        .get_or_insert_with(crate::scene::ConnectorExtras::default)
+                        .start_label = label.clone();
                 }
+                if let Some(label) = &end_label
+                    && (label.is_some() || e.connector.is_some())
+                {
+                    e.connector
+                        .get_or_insert_with(crate::scene::ConnectorExtras::default)
+                        .end_label = label.clone();
+                }
+                super::shapes::tidy_connector_extras(e);
                 smart.apply(&mut e.style);
                 if let Some(flow) = &flow {
                     e.style.flow = flow.clone();

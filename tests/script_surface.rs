@@ -246,7 +246,7 @@ fn flow(engine: &str) {
         json!({
             "id": id,
             "revision": revision,
-            "code": "canvas.shapes({shapes:[{id:'a', kind:'rect', at:[40,40], box:[200,80], label:'Start'}, {id:'b', kind:'rect', at:[320,40], box:[200,80], label:'Done'}], arrows:[{from:'a', to:'b'}]}); return canvas.finish({summary:'two boxes'})"
+            "code": "canvas.shapes({shapes:[{id:'a', kind:'rect', at:[40,40], box:[200,80], label:'Start'}, {id:'b', kind:'rect', at:[320,40], box:[200,80], label:'Done'}], arrows:[{id:'rel', from:'a', to:'b', relation:'generalization', start_label:'1', end_label:'0..*'}]}); return canvas.finish({summary:'two boxes'})"
         }),
     );
     assert_eq!(
@@ -276,6 +276,24 @@ fn flow(engine: &str) {
         svg.contains("Start") && svg.contains("Done"),
         "the labels are drawn"
     );
+    assert!(
+        svg.contains(">1</text>") && svg.contains(">0..*</text>"),
+        "relation end labels are drawn: {svg}"
+    );
+    assert!(
+        svg.matches("<path").count() >= 3,
+        "a generalization arrow draws its shaft and head: {svg}"
+    );
+    // The service accepts relation edits through revise as well.
+    let revised = run(
+        &service,
+        json!({
+            "id": id,
+            "revision": edited["revision"],
+            "code": "canvas.revise({ style: [{ ids: ['rel'], relation: 'aggregation', start_label: 'whole', end_label: 'parts' }] }); return canvas.element('rel').connector"
+        }),
+    );
+    assert_eq!(revised["value"]["relation"], "aggregation", "{revised}");
 
     // A drawing run refuses the outside effect, and its answer says where to run it instead.
     let (refused, error) = call(

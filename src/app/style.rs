@@ -3,13 +3,30 @@
 use super::AppState;
 use super::command::{Defaults, Tool};
 use crate::scene::{
-    Align, Arrowhead, Author, Brush, Dash, Element, FillStyle, Font, Hand, LineJump, Route, Style,
+    Align, Arrowhead, Author, Brush, ConnectorExtras, Dash, Element, FillStyle, Font, Hand,
+    LineJump, Relation, Route, Style,
 };
 use rune::{Phase, TextEdit};
 
 /// Whether `e` is a line or arrow, the only kinds smart-grid routing applies to.
 fn is_connector(e: &Element) -> bool {
     matches!(e.kind.as_str(), "line" | "arrow")
+}
+
+/// Drop empty connector extras once their last setting is cleared.
+fn tidy_connector_extras(e: &mut Element) {
+    if e.connector.as_ref().is_some_and(ConnectorExtras::is_empty) {
+        e.connector = None;
+    }
+}
+
+/// Trim a connector end label; empty clears it and overlong text keeps its first 200 characters.
+fn clean_connector_label(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.chars().take(200).collect())
 }
 
 /// Drops stored interior route vertices left behind by smart-grid routing or a pinned drag,
@@ -489,6 +506,159 @@ impl AppState {
 
     pub fn set_arrow_end(&mut self, head: Option<Arrowhead>) {
         self.apply(move |s| s.arrow_end = head, move |d| d.arrow_end = head);
+    }
+
+    /// The UML relationship across the selected connectors, or the defaults.
+    pub fn relation_value(&self) -> Mixed<Option<Relation>> {
+        if self.selected.is_empty() {
+            return Mixed::Value(self.defaults.relation);
+        }
+        mixed(
+            self.store
+                .document
+                .elements
+                .iter()
+                .filter(|e| self.selected.contains(&e.id) && is_connector(e))
+                .map(|e| e.connector.as_ref().and_then(|extras| extras.relation)),
+            None,
+        )
+    }
+
+    /// The start or end text across the selected connectors.
+    pub fn connector_label_value(&self, start: bool) -> Mixed<String> {
+        if self.selected.is_empty() {
+            return Mixed::Value(String::new());
+        }
+        mixed(
+            self.store
+                .document
+                .elements
+                .iter()
+                .filter(|e| self.selected.contains(&e.id) && is_connector(e))
+                .map(|e| {
+                    let text = if start {
+                        e.connector.as_ref().and_then(|x| x.start_label.as_deref())
+                    } else {
+                        e.connector.as_ref().and_then(|x| x.end_label.as_deref())
+                    };
+                    text.unwrap_or("").to_owned()
+                }),
+            String::new(),
+        )
+    }
+
+    /// Chooses a UML relationship, writing its preset dash and heads and keeping the relation
+    /// meaning. Picking None clears the meaning but leaves the style alone.
+    pub fn set_relation(&mut self, relation: Option<Relation>) {
+        self.apply_connectors(
+            move |e| match relation {
+                Some(r) => {
+                    let (dash, tail, head, label) = crate::uml::relation::preset(r);
+                    e.style.dash = dash;
+                    e.style.arrow_start = Some(tail.unwrap_or(Arrowhead::None));
+                    e.style.arrow_end = Some(head.unwrap_or(Arrowhead::None));
+                    e.connector
+                        .get_or_insert_with(ConnectorExtras::default)
+                        .relation = Some(r);
+                    if let Some(label) = label {
+                        let replace = e.label.as_deref().is_none_or(|text| {
+                            text.is_empty()
+                                || Relation::ALL.iter().any(|other| {
+                                    crate::uml::relation::preset_label(*other) == Some(text)
+                                })
+                        });
+                        if replace {
+                            e.label = Some(label.to_owned());
+                        }
+                    }
+                }
+                None => {
+                    if let Some(extras) = e.connector.as_mut() {
+                        extras.relation = None;
+                    }
+                    tidy_connector_extras(e);
+                }
+            },
+            move |d| {
+                d.relation = relation;
+                if let Some(r) = relation {
+                    let (dash, tail, head, _) = crate::uml::relation::preset(r);
+                    d.dash = dash;
+                    d.arrow_start = Some(tail.unwrap_or(Arrowhead::None));
+                    d.arrow_end = Some(head.unwrap_or(Arrowhead::None));
+                }
+            },
+        );
+    }
+
+    /// Sets the start text of the selected connectors, or of new connectors when nothing is
+    /// selected. Empty text removes it; long text is kept to 200 characters.
+    pub fn set_start_label(&mut self, text: &str) {
+        let label = clean_connector_label(text);
+        let for_element = label.clone();
+        self.apply_connectors(
+            move |e| {
+                if for_element.is_none() && e.connector.is_none() {
+                    return;
+                }
+                e.connector
+                    .get_or_insert_with(ConnectorExtras::default)
+                    .start_label = for_element.clone();
+                tidy_connector_extras(e);
+            },
+            |_| {},
+        );
+    }
+
+    /// Sets the end text of the selected connectors, or of new connectors when nothing is selected.
+    pub fn set_end_label(&mut self, text: &str) {
+        let label = clean_connector_label(text);
+        let for_element = label.clone();
+        self.apply_connectors(
+            move |e| {
+                if for_element.is_none() && e.connector.is_none() {
+                    return;
+                }
+                e.connector
+                    .get_or_insert_with(ConnectorExtras::default)
+                    .end_label = for_element.clone();
+                tidy_connector_extras(e);
+            },
+            |_| {},
+        );
+    }
+
+    /// Keeps the style-panel start and end text fields in sync with the selection, unless the
+    /// person is typing in them.
+    pub fn sync_connector_labels(&self) {
+        let start = match self.connector_label_value(true) {
+            Mixed::Value(value) => value,
+            Mixed::Mixed => String::new(),
+        };
+        let end = match self.connector_label_value(false) {
+            Mixed::Value(value) => value,
+            Mixed::Mixed => String::new(),
+        };
+        if !self.connector_label_edits.start.borrow().focused {
+            *self.connector_label_edits.start.borrow_mut() = TextEdit::new(start);
+        }
+        if !self.connector_label_edits.end.borrow().focused {
+            *self.connector_label_edits.end.borrow_mut() = TextEdit::new(end);
+        }
+    }
+
+    /// Applies the start or end text field when its text is submitted.
+    pub fn apply_connector_label(&mut self, start: bool) {
+        let text = if start {
+            self.connector_label_edits.start.borrow().text.clone()
+        } else {
+            self.connector_label_edits.end.borrow().text.clone()
+        };
+        if start {
+            self.set_start_label(&text);
+        } else {
+            self.set_end_label(&text);
+        }
     }
 
     pub fn set_font(&mut self, font: Font) {

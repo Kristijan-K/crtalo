@@ -8,8 +8,7 @@ mod cards;
 mod shapes;
 pub(crate) use cards::{
     CodeTheme, SPOTLIGHT_DIM, code_theme, code_theme_for, frame_title_color, frame_title_place,
-    lane_title_color,
-    lane_title_place,
+    lane_title_color, lane_title_place,
 };
 #[cfg(test)]
 pub(crate) use ink::ink_builds;
@@ -764,7 +763,14 @@ fn opaque_paint(style: &Style) -> bool {
 pub(crate) fn can_batch_vector(e: &Element) -> bool {
     // A faded element, a pinned number and a wash all composite in ways a single opaque canvas
     // cannot reproduce, and a label is laid out as text at the zoom.
-    if e.hidden || e.pin || e.style.opacity < 0.999 || e.label.is_some() {
+    if e.hidden
+        || e.pin
+        || e.style.opacity < 0.999
+        || e.label.is_some()
+        || e.connector
+            .as_ref()
+            .is_some_and(|extras| extras.start_label.is_some() || extras.end_label.is_some())
+    {
         return false;
     }
     // An image is pixels; a hatch or marker fill is its own pass; a wash paints under the ink.
@@ -1471,6 +1477,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         style,
         points: own,
         bindings: _,
+        connector,
         rotation,
         group: _,
         parent: _,
@@ -1572,6 +1579,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     )
         .hash(state);
     crate::flow::hash_optional_flow(flow.as_ref(), state);
+    connector.hash(state);
     points(std::slice::from_ref(own), state);
     for p in pressure {
         p.to_bits().hash(state);
