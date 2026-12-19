@@ -19,7 +19,8 @@ A `canvas.shapes` call takes two lists, `shapes` and `arrows`. Each shape:
 Each arrow:
 
 - `from` and `to`: a shape id (the arrow stays attached when the shape moves), a point `[x, y]` for a free end, `{id: 'table', field: 'field_id'}` for ERD tables, or `{id: 'chart_or_tl', mark: 'mark_id'}` for chart data points and timeline milestones.
-- `label`, `color`, `dash` (`solid`, `dashed`, `dotted`), `route` (`straight`, `curved`, `elbow`).
+- `label`, `color`, `dash` (`solid`, `dashed`, `dotted`), `route` (`straight`, `curved`, `elbow`), `corner_radius` (rounds elbow corners).
+- `smart_grid: true` routes the arrow orthogonally on the smart grid and implies `route: 'elbow'`. Smart-grid options: `grid_step` (0 uses the document grid), `line_spacing` (space between parallel routes), `clearance` (distance kept from shapes and other routes), `avoid_crossings`, `pinned_segment: [[x1, y1], [x2, y2]]` in world coordinates, and `line_jump` (`none`, `bridge`, `gap`) for crossings. Change them later without redrawing: `canvas.revise({ style: [{ ids: ['rel'], smart_grid: true, line_jump: 'bridge', corner_radius: 16 }] })`.
 - `head` is the arrowhead at the `to` end; `tail` is the one at the `from` end. Values: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, and the cardinality marks `0..1`, `1`, `0..*`, `1..*`.
 - If you leave out an arrow's `id` the service names it (for example `s1`). Name the arrows you will refer to.
 
@@ -74,7 +75,7 @@ The pattern in `examples/login-sequence.json`:
 ## Flowcharts
 
 - `rect` for steps, `diamond` for a decision with two labelled arrows (for example `yes` and `no`), `ellipse` for the start and end.
-- Route a loop back with `elbow`, and check the result with `canvas.look`.
+- Route a loop back with `elbow`, or use `smart_grid: true` for an orthogonal route that stays clear of boxes; check the result with `canvas.look`.
 
 ## UI wireframes
 

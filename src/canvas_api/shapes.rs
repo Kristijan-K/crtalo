@@ -3,7 +3,7 @@ use super::args::{self, End, Field, Object, Problems, at};
 use super::draw::{Look, fields, parent, receipt, text_width};
 use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, marks, review};
 use crate::render::text::{fit_text_box, height_needed};
-use crate::scene::{Author, Bindings, Document, Element, FillStyle, Font, Route};
+use crate::scene::{Author, Bindings, Document, Element, FillStyle, Font, LineJump, Route};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -53,10 +53,21 @@ const ARROW: &[Field] = &[
     ("to", &["end", "target", "end_id"]),
     ("label", &["text"]),
     ("route", &["routing"]),
+    ("corner_radius", &["radius"]),
     ("head", &["arrow_end", "end_head"]),
     ("tail", &["arrow_start", "start_head"]),
     ("via", &["points", "waypoints"]),
     ("style", &[]),
+];
+
+pub(super) const SMART_GRID_FIELDS: &[Field] = &[
+    ("smart_grid", &["smartGrid"]),
+    ("grid_step", &["gridStep"]),
+    ("line_spacing", &["lineSpacing"]),
+    ("clearance", &[]),
+    ("avoid_crossings", &["avoidCrossings"]),
+    ("pinned_segment", &["pinnedSegment"]),
+    ("line_jump", &["lineJump"]),
 ];
 
 const STYLE: &[Field] = &[
@@ -64,13 +75,101 @@ const STYLE: &[Field] = &[
     ("fill", &[]),
     ("size", &["stroke_width"]),
     ("fill_style", &[]),
-    ("corner_radius", &[]),
+    ("corner_radius", &["radius", "cornerRadius"]),
     ("opacity", &[]),
     ("dash", &[]),
     ("text_color", &[]),
     ("font_size", &[]),
     ("fill_angle", &[]),
 ];
+
+/// Smart-grid routing fields of an arrow, parsed from creation args or a revise style patch.
+#[derive(Default, Clone)]
+pub(super) struct SmartGridStyle {
+    pub smart_grid: Option<bool>,
+    pub grid_step: Option<f32>,
+    pub line_spacing: Option<f32>,
+    pub clearance: Option<f32>,
+    pub avoid_crossings: Option<bool>,
+    pub pinned_segment: Option<[[f32; 2]; 2]>,
+    pub line_jump: Option<LineJump>,
+}
+
+impl SmartGridStyle {
+    pub(super) fn read(object: &Object, problems: &mut Problems) -> Self {
+        let limit = 0.0..=1_000_000.0;
+        let line_spacing = object
+            .number("line_spacing", limit.clone(), problems)
+            .and_then(|value| {
+                if value <= 0.0 {
+                    problems.add(object.path("line_spacing"), "must be greater than 0");
+                    None
+                } else {
+                    Some(value)
+                }
+            });
+        Self {
+            smart_grid: object.flag("smart_grid", problems),
+            grid_step: object.number("grid_step", limit.clone(), problems),
+            line_spacing,
+            clearance: object.number("clearance", limit, problems),
+            avoid_crossings: object.flag("avoid_crossings", problems),
+            pinned_segment: pinned_segment(object, problems),
+            line_jump: object.one_of("line_jump", LineJump::NAMES, LineJump::parse, &[], problems),
+        }
+    }
+
+    pub(super) fn any(&self) -> bool {
+        self.smart_grid.is_some()
+            || self.grid_step.is_some()
+            || self.line_spacing.is_some()
+            || self.clearance.is_some()
+            || self.avoid_crossings.is_some()
+            || self.pinned_segment.is_some()
+            || self.line_jump.is_some()
+    }
+
+    pub(super) fn apply(&self, style: &mut crate::scene::Style) {
+        if let Some(value) = self.smart_grid {
+            style.smart_grid = value;
+        }
+        if let Some(value) = self.grid_step {
+            style.grid_step = value;
+        }
+        if let Some(value) = self.line_spacing {
+            style.line_spacing = value;
+        }
+        if let Some(value) = self.clearance {
+            style.clearance = value;
+        }
+        if let Some(value) = self.avoid_crossings {
+            style.avoid_crossings = value;
+        }
+        if let Some(value) = self.pinned_segment {
+            style.pinned_segment = Some(value);
+        }
+        if let Some(value) = self.line_jump {
+            style.line_jump = value;
+        }
+    }
+}
+
+fn pinned_segment(object: &Object, problems: &mut Problems) -> Option<[[f32; 2]; 2]> {
+    let value = object.get("pinned_segment")?;
+    let path = object.path("pinned_segment");
+    let before = problems.len();
+    let points = args::points(value, &path, problems);
+    if problems.len() > before {
+        return None;
+    }
+    match points.as_slice() {
+        [a, b] => Some([*a, *b]),
+        _ => {
+            problems.add(path, "expected two world points [[x1,y1],[x2,y2]]");
+            None
+        }
+    }
+}
 
 /// The look fields, except that a shape's width is its size in the world, not its line.
 fn shape_fields(own: &[Field]) -> Vec<Field> {
@@ -139,7 +238,12 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     let mut auto_ids: std::collections::VecDeque<String> =
         draft.reserve_ids(auto_count, &explicit_ids).into();
     let shape_item_fields = shape_fields(SHAPE);
-    let arrow_item_fields = shape_fields(ARROW);
+    let arrow_item_fields = {
+        let mut own = ARROW.to_vec();
+        own.extend_from_slice(SMART_GRID_FIELDS);
+        shape_fields(&own)
+    };
+    let arrow_style_fields = [STYLE, SMART_GRID_FIELDS].concat();
     // check_id against the prebuilt taken set, with the same refusals.
     let check_taken = |id: &str,
                        path: String,
@@ -382,7 +486,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     for (i, item) in links.iter().enumerate() {
         let path = at("arrows", i);
         let mut object = Object::read(item, &path, &arrow_item_fields, &mut problems);
-        object.flatten("style", STYLE, &mut problems);
+        object.flatten("style", &arrow_style_fields, &mut problems);
         let look = Look::read(&object, &mut problems).or(&Look {
             fill: None,
             fill_style: None,
@@ -448,6 +552,8 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         let label = object.text("label", 2_000, &mut problems);
         let route = object.route(&mut problems);
+        let corner_radius = object.number("corner_radius", 0.0..=1_000.0, &mut problems);
+        let smart = SmartGridStyle::read(&object, &mut problems);
         let head = object.arrowhead("head", &mut problems);
         let tail = object.arrowhead("tail", &mut problems);
         let via = if object.has("via") {
@@ -500,9 +606,17 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         e.author = Some(Author::Ai);
         e.style.fill = "transparent".into();
         e.style.fill_style = FillStyle::None;
-        e.style.route = route.unwrap_or(Route::Straight);
+        e.style.route = if smart.smart_grid == Some(true) {
+            Route::Elbow
+        } else {
+            route.unwrap_or(Route::Straight)
+        };
+        if let Some(radius) = corner_radius {
+            e.style.corner_radius = radius;
+        }
         e.style.arrow_end = head;
         e.style.arrow_start = tail;
+        smart.apply(&mut e.style);
         e.parent = on.clone();
         look.apply(&mut e, draft);
         made_by_id.insert(e.id.clone(), made.len());
@@ -1020,6 +1134,86 @@ mod tests {
                     && p["problem"].as_str().is_some_and(|s| s.contains(expected))),
                 "missing {path}: {expected}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn smart_grid_arrow_args_apply_on_creation_and_imply_elbow() {
+        use crate::scene::LineJump;
+
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes":[
+                    {"id":"a","kind":"rect","at":[0,0],"box":[120,60]},
+                    {"id":"b","kind":"rect","at":[360,240],"box":[120,60]}
+                ],
+                "arrows":[
+                    {"id":"smart","from":"a","to":"b","smart_grid":true,"corner_radius":16,
+                     "grid_step":8,"line_spacing":12,"clearance":32,"avoid_crossings":false,
+                     "pinned_segment":[[130,30],[200,30]],"line_jump":"bridge"},
+                    {"id":"nested","from":"a","to":"b",
+                     "style":{"smart_grid":true,"line_jump":"gap","corner_radius":4}},
+                    {"id":"plain","from":"a","to":"b"}
+                ]
+            }),
+        );
+        let smart = d.element("smart").unwrap();
+        assert_eq!(
+            smart.style.route,
+            Route::Elbow,
+            "smart_grid:true implies elbow"
+        );
+        assert!(smart.style.smart_grid);
+        assert_eq!(smart.style.grid_step, 8.0);
+        assert_eq!(smart.style.line_spacing, 12.0);
+        assert_eq!(smart.style.clearance, 32.0);
+        assert!(!smart.style.avoid_crossings);
+        assert_eq!(
+            smart.style.pinned_segment,
+            Some([[130.0, 30.0], [200.0, 30.0]])
+        );
+        assert_eq!(smart.style.line_jump, LineJump::Bridge);
+        assert_eq!(smart.style.corner_radius, 16.0);
+        let nested = d.element("nested").unwrap();
+        assert_eq!(nested.style.route, Route::Elbow);
+        assert!(nested.style.smart_grid);
+        assert_eq!(nested.style.line_jump, LineJump::Gap);
+        assert_eq!(nested.style.corner_radius, 4.0);
+        let plain = d.element("plain").unwrap();
+        assert_eq!(plain.style.route, Route::Straight);
+        assert!(!plain.style.smart_grid);
+    }
+
+    #[test]
+    fn invalid_smart_grid_arrow_args_are_reported_together() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"a","kind":"rect","at":[0,0],"box":[120,60]},
+                {"id":"b","kind":"rect","at":[360,240],"box":[120,60]}
+            ]}),
+        );
+        let error = fails(
+            &mut d,
+            "shapes",
+            json!({"arrows":[{
+                "from":"a","to":"b","grid_step":-1,"line_spacing":0,"clearance":-2,
+                "pinned_segment":[[0,0]],"line_jump":"hop"
+            }]}),
+        );
+        for expected in [
+            "arrows[0].grid_step",
+            "arrows[0].line_spacing",
+            "arrows[0].clearance",
+            "arrows[0].pinned_segment",
+            "arrows[0].line_jump",
+        ] {
+            assert!(error.contains(expected), "missing {expected}: {error}");
         }
     }
 
