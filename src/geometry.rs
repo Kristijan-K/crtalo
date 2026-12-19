@@ -2114,10 +2114,12 @@ fn ink_key(e: &Element) -> u64 {
         font_size: _,
         align: _,
         text_color: _,
+        flow,
         ..
     } = style;
     let mut state = DefaultHasher::new();
     (id, kind, brush, hand, smooth, closed, d, time_ms).hash(&mut state);
+    crate::flow::hash_optional_flow(flow.as_ref(), &mut state);
     [*x, *y, *w, *h, *rotation, *stroke_width]
         .map(f32::to_bits)
         .hash(&mut state);

@@ -14,6 +14,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - Smart grid routing for elbow connectors. Adjust grid spacing, clearance and corner radius, pin a segment and distinguish crossings with bridges or gaps. Existing drawings keep their routing until you enable Smart grid.
 
+### Added
+
+- **Connector flow foundation.** Connectors can save and validate animated flow settings (dots, dashes, comet or pulse, speed, spacing, direction, colour, size, scenes and delay), backed by a pure particle engine for the editor and replays.
+
 ## [0.16.2] - 2026-12-18
 
 ### Highlights

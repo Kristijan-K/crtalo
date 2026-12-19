@@ -748,6 +748,62 @@ pub struct SourceData {
     pub text: String,
 }
 
+names!(FlowLook { Dots = "dots", Dashes = "dashes", Comet = "comet", Pulse = "pulse" });
+names!(FlowDirection { Forward = "forward", Reverse = "reverse", Both = "both" });
+
+/// Particles moving along a connector. Absent means no flow.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Flow {
+    #[serde(default, skip_serializing_if = "FlowLook::is_default")]
+    pub look: FlowLook,
+    /// World units per second along the path. 5..=1000, default 90.
+    #[serde(default = "flow_speed")]
+    pub speed: f32,
+    /// World units between particles. 8..=2000, default 36. `pulse` ignores it (one particle).
+    #[serde(default = "flow_spacing")]
+    pub spacing: f32,
+    #[serde(default, skip_serializing_if = "FlowDirection::is_default")]
+    pub direction: FlowDirection,
+    /// Particle colour; absent = the connector's stroke. `#rrggbb` or `$token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Particle size as a multiple of the stroke width. 1..=6, default 2.2.
+    #[serde(default = "flow_size")]
+    pub size: f32,
+    /// Scene ids during which the flow runs in presentations and scene replays. Empty = always.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<String>,
+    /// Seconds after its scene starts (or after the connector is drawn in a replay) before the
+    /// flow starts. 0..=60, default 0. Lets a slide show A→B, then B→C.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub delay: f32,
+}
+
+impl Default for Flow {
+    fn default() -> Self {
+        Self {
+            look: FlowLook::Dots,
+            speed: flow_speed(),
+            spacing: flow_spacing(),
+            direction: FlowDirection::Forward,
+            color: None,
+            size: flow_size(),
+            scenes: Vec::new(),
+            delay: 0.0,
+        }
+    }
+}
+
+fn flow_speed() -> f32 {
+    90.0
+}
+fn flow_spacing() -> f32 {
+    36.0
+}
+fn flow_size() -> f32 {
+    2.2
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Style {
     #[serde(default = "stroke_default")]
@@ -817,6 +873,9 @@ pub struct Style {
     pub align: Option<Align>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_color: Option<String>,
+    /// Particles moving along this connector. Only on lines and arrows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<Flow>,
 }
 fn stroke_default() -> String {
     "#5541bf".into()
@@ -869,6 +928,7 @@ impl Default for Style {
             font_size: None,
             align: None,
             text_color: None,
+            flow: None,
         }
     }
 }
@@ -1093,6 +1153,56 @@ impl Document {
         Ok(())
     }
 
+    /// Whether any connector's flow names a scene id that is not a scene element in this drawing.
+    pub fn has_dangling_flow_scenes(&self) -> bool {
+        let scenes: HashSet<&str> = self
+            .elements
+            .iter()
+            .filter(|e| e.kind == "scene")
+            .map(|e| e.id.as_str())
+            .collect();
+        self.elements.iter().any(|e| {
+            e.style
+                .flow
+                .as_ref()
+                .is_some_and(|flow| flow.scenes.iter().any(|id| !scenes.contains(id.as_str())))
+        })
+    }
+
+    /// Drops flow scene ids that name no scene element, returning a warning for each dropped id.
+    /// Saves call this so a dangling id never makes the document invalid and never survives into
+    /// the file.
+    pub fn drop_dangling_flow_scenes(&mut self) -> Vec<String> {
+        let scenes: HashSet<String> = self
+            .elements
+            .iter()
+            .filter(|e| e.kind == "scene")
+            .map(|e| e.id.clone())
+            .collect();
+        let mut warnings = Vec::new();
+        for e in &mut self.elements {
+            let Some(flow) = &mut e.style.flow else {
+                continue;
+            };
+            let mut dropped = Vec::new();
+            flow.scenes.retain(|id| {
+                if scenes.contains(id) {
+                    true
+                } else {
+                    dropped.push(id.clone());
+                    false
+                }
+            });
+            for id in dropped {
+                warnings.push(format!(
+                    "Connector {}: dropped flow scene {id:?}, which is not a scene in this drawing",
+                    e.id
+                ));
+            }
+        }
+        warnings
+    }
+
     /// The per-element checks of [`Document::validate`] for one element, without the
     /// duplicate-id and binding checks that need the whole document.
     pub(crate) fn validate_element(&self, element: &Element) -> Result<(), String> {
@@ -1153,6 +1263,11 @@ impl Document {
                 .font_size
                 .is_some_and(|n| !(1.0..=2_000.0).contains(&n))
             || element.style.fill_angle.is_some_and(|n| !n.is_finite())
+            || element
+                .style
+                .flow
+                .as_ref()
+                .is_some_and(|flow| !valid_flow(element, flow))
             || !element.rotation.is_finite()
             || !valid_stroke(element)
             || !valid_content(element)
@@ -1296,6 +1411,30 @@ fn valid_content(e: &Element) -> bool {
         && e.chart
             .as_ref()
             .is_none_or(|c| c.text.chars().count() <= crate::chart::MAX_CHARS)
+}
+
+fn valid_flow(element: &Element, flow: &Flow) -> bool {
+    matches!(element.kind.as_str(), "line" | "arrow")
+        && flow.speed.is_finite()
+        && (5.0..=1000.0).contains(&flow.speed)
+        && flow.spacing.is_finite()
+        && (8.0..=2000.0).contains(&flow.spacing)
+        && flow.size.is_finite()
+        && (1.0..=6.0).contains(&flow.size)
+        && flow.delay.is_finite()
+        && (0.0..=60.0).contains(&flow.delay)
+        && flow.color.as_deref().is_none_or(valid_flow_color)
+        && flow.scenes.len() <= 64
+        && flow
+            .scenes
+            .iter()
+            .all(|id| !id.is_empty() && id.len() <= 128)
+}
+
+fn valid_flow_color(s: &str) -> bool {
+    valid_color(s)
+        || s.strip_prefix('$')
+            .is_some_and(|name| !name.is_empty() && name.len() <= 64)
 }
 
 pub fn valid_color(s: &str) -> bool {
@@ -1734,6 +1873,9 @@ pub fn detach_deleted(
 ) -> Result<(), String> {
     if e.parent.as_deref().is_some_and(|id| deleted.contains(id)) {
         e.parent = None;
+    }
+    if let Some(flow) = &mut e.style.flow {
+        flow.scenes.retain(|id| !deleted.contains(id.as_str()));
     }
     crate::chart_source::unlink_deleted(document, e, deleted)?;
     let Some(bindings) = &e.bindings else {
@@ -2496,6 +2638,184 @@ mod timeline_serde_tests {
             let back: Document = serde_json::from_str(&text).unwrap();
             assert_eq!(back, document);
         }
+    }
+
+    #[test]
+    fn flow_round_trips_through_save_and_load_validation() {
+        let mut document = Document::default();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.style.flow = Some(Flow {
+            look: FlowLook::Comet,
+            speed: 120.0,
+            spacing: 40.0,
+            direction: FlowDirection::Both,
+            color: Some("#ff8800".into()),
+            size: 3.0,
+            scenes: vec!["s1".into()],
+            delay: 0.5,
+        });
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        document.elements.push(arrow.clone());
+        document.elements.push(scene);
+        document.validate().unwrap();
+        let bytes = crate::persistence::document_bytes(&document).unwrap();
+        let saved = String::from_utf8(bytes).unwrap();
+        assert!(saved.contains("\"flow\""), "{saved}");
+        let loaded: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.elements[0].style.flow, arrow.style.flow);
+        loaded.validate().unwrap();
+
+        // A defaulted flow spells out nothing it can omit and reads back from `{}`.
+        let text = r#"{"version":2,"meta":{"title":""},"elements":[{"id":"a","kind":"arrow","x":0.0,"y":0.0,"w":10.0,"h":10.0,"style":{"flow":{}}}]}"#;
+        let doc: Document = serde_json::from_str(text).unwrap();
+        let flow = doc.elements[0].style.flow.as_ref().unwrap();
+        assert_eq!(flow.look, FlowLook::Dots);
+        assert_eq!(flow.speed, 90.0);
+        assert_eq!(flow.spacing, 36.0);
+        assert_eq!(flow.direction, FlowDirection::Forward);
+        assert_eq!(flow.size, 2.2);
+        assert_eq!(flow.delay, 0.0);
+        assert_eq!(flow.color, None);
+        assert!(flow.scenes.is_empty());
+    }
+
+    #[test]
+    fn save_drops_dangling_flow_scenes_with_warnings() {
+        let mut document = Document::default();
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        let mut arrow = Element::new("arrow", 10.0, 10.0);
+        arrow.id = "a1".into();
+        arrow.style.flow = Some(Flow {
+            scenes: vec!["s1".into(), "gone".into(), "gone".into()],
+            ..Flow::default()
+        });
+        document.elements.push(scene);
+        document.elements.push(arrow);
+        assert!(document.has_dangling_flow_scenes());
+
+        let bytes = crate::persistence::document_bytes(&document).unwrap();
+        let saved: Document = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            saved.elements[1].style.flow.as_ref().unwrap().scenes,
+            vec!["s1".to_string()]
+        );
+        assert!(!saved.has_dangling_flow_scenes());
+        saved.validate().unwrap();
+
+        let mut cleaned = document.clone();
+        let warnings = cleaned.drop_dangling_flow_scenes();
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("connector") || warnings[0].contains("Connector"));
+        assert!(warnings[0].contains("gone"));
+        assert_eq!(
+            cleaned.elements[1].style.flow.as_ref().unwrap().scenes,
+            vec!["s1".to_string()]
+        );
+        assert!(!cleaned.has_dangling_flow_scenes());
+        assert!(cleaned.drop_dangling_flow_scenes().is_empty());
+    }
+
+    #[test]
+    fn invalid_flow_is_refused() {
+        let validate = |kind: &str, flow: Flow| {
+            let mut document = Document::default();
+            let mut e = Element::new(kind, 10.0, 10.0);
+            e.style.flow = Some(flow);
+            document.elements.push(e);
+            document.validate()
+        };
+        let valid = |flow: Flow| validate("arrow", flow).is_ok();
+        let base = Flow::default();
+        assert!(validate("arrow", base.clone()).is_ok());
+        assert!(validate("line", base.clone()).is_ok());
+        assert!(validate("rect", base.clone()).is_err());
+        assert!(!valid(Flow {
+            speed: 4.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            speed: 1001.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            spacing: 7.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            size: 6.5,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            delay: 61.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            speed: f32::NAN,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            color: Some("red".into()),
+            ..base.clone()
+        }));
+        assert!(valid(Flow {
+            color: Some("$brand".into()),
+            ..base.clone()
+        }));
+        assert!(valid(Flow {
+            color: Some("#ff8800".into()),
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            scenes: vec!["s".repeat(129)],
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            scenes: vec!["s".into(); 65],
+            ..base.clone()
+        }));
+        assert!(valid(Flow {
+            scenes: vec!["s".into(); 64],
+            ..base.clone()
+        }));
+        // A dangling scene id is tolerated: scenes can vanish without invalidating the drawing.
+        assert!(valid(Flow {
+            scenes: vec!["gone".into()],
+            ..base
+        }));
+    }
+
+    #[test]
+    fn deleting_a_scene_drops_it_from_flow_scenes() {
+        let mut document = Document::default();
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        let mut arrow = Element::new("arrow", 10.0, 10.0);
+        arrow.style.flow = Some(Flow {
+            scenes: vec!["s1".into(), "s2".into()],
+            ..Flow::default()
+        });
+        document.elements.push(scene);
+        document.elements.push(arrow);
+        document.validate().unwrap();
+        let patch = Patch {
+            base_revision: 0,
+            operation_id: "delete-scene".into(),
+            summary: "Delete scene".into(),
+            delete_ids: vec!["s1".into()],
+            upsert_elements: vec![],
+            components: None,
+            tokens: None,
+            named_styles: None,
+            lineage: None,
+        };
+        let next = apply_patch(&document, &patch, &[], false).unwrap();
+        assert_eq!(
+            next.elements[0].style.flow.as_ref().unwrap().scenes,
+            vec!["s2".to_string()]
+        );
+        next.validate().unwrap();
     }
 
     #[test]
