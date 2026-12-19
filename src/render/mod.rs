@@ -1485,6 +1485,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         font_size,
         align,
         text_color,
+        flow,
     } = style;
     let bits = |v: &Option<f32>| v.map(f32::to_bits);
     (
@@ -1513,6 +1514,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         bits(arrow_size),
     )
         .hash(state);
+    crate::flow::hash_optional_flow(flow.as_ref(), state);
     points(std::slice::from_ref(own), state);
     for p in pressure {
         p.to_bits().hash(state);

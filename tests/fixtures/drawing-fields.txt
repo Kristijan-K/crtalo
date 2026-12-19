@@ -81,6 +81,15 @@ elements[].style.dash baseline
 elements[].style.fill baseline
 elements[].style.fill_angle baseline
 elements[].style.fill_style baseline
+elements[].style.flow baseline
+elements[].style.flow.color baseline
+elements[].style.flow.delay baseline
+elements[].style.flow.direction baseline
+elements[].style.flow.look baseline
+elements[].style.flow.scenes baseline
+elements[].style.flow.size baseline
+elements[].style.flow.spacing baseline
+elements[].style.flow.speed baseline
 elements[].style.font baseline
 elements[].style.font_size baseline
 elements[].style.opacity baseline

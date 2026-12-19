@@ -225,6 +225,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         font_size,
         align,
         text_color,
+        flow,
     } = style;
     f.f32(*stroke_width);
     f.string(stroke);
@@ -243,6 +244,23 @@ fn hash_element(f: &mut Fp, e: &Element) {
     f.opt_f32(*font_size);
     f.opt_string(align.map(|align| align.name()));
     f.opt_string(text_color.as_deref());
+    match flow {
+        Some(flow) => {
+            f.word(1);
+            f.string(flow.look.name());
+            f.f32(flow.speed);
+            f.f32(flow.spacing);
+            f.string(flow.direction.name());
+            f.opt_string(flow.color.as_deref());
+            f.f32(flow.size);
+            f.word(flow.scenes.len() as u64);
+            for scene in &flow.scenes {
+                f.string(scene);
+            }
+            f.f32(flow.delay);
+        }
+        None => f.word(0),
+    }
 
     match bindings {
         Some(bindings) => {
