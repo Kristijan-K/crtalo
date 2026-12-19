@@ -9,7 +9,7 @@ use rune::{El, LineCap, Shape, canvas, col, row, text};
 const CLEARANCE: f32 = 88.0;
 /// The top of the window the title bar and tools take up; the bar stays clear of it.
 const ABOVE_CHROME: f32 = 120.0;
-const BAR_WIDTH: f32 = 600.0;
+const BAR_WIDTH: f32 = 660.0;
 const DANGER: &str = "#ae303c";
 
 fn direction_label(direction: Direction) -> &'static str {
@@ -87,6 +87,21 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
                 .key("diagram-fit-box")
                 .help("Resize the box to the diagram's natural size")
                 .on_press(|s: &mut AppState| s.diagram_fit_box()),
+        )
+        .child(
+            button(
+                p,
+                match data.lang {
+                    crate::scene::DiagramLang::Mermaid => "Convert to D2",
+                    crate::scene::DiagramLang::D2 => "Convert to Mermaid",
+                },
+                false,
+            )
+            .key("diagram-convert-lang")
+            .help("Rewrite the block's source in the other diagram language")
+            .on_press(|s: &mut AppState| {
+                s.diagram_convert_language();
+            }),
         );
     let mut more = row()
         .key("diagram-more")
