@@ -114,7 +114,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "canvas.place",
-        "canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); return canvas.ids()",
+        "canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); canvas.place({ uml_sequence: 'sequenceDiagram\\nparticipant A as Alice\\nparticipant B as Bob\\nA->>B: Hello', at: [40, 420] }); return canvas.ids()",
     ),
     (
         "canvas.pins",
@@ -156,6 +156,14 @@ const EXAMPLES: &[(&str, &str)] = &[
     (
         "canvas.diagram_edit",
         "const p = canvas.place({ diagram: { lang: 'mermaid', text: 'flowchart LR\\n  A[Start] --> B[End]' }, at: [40, 200], box: [400, 240], element_id: 'flow' }); canvas.diagram_edit({ element_id: 'flow', text: 'flowchart LR\\n  A[Start] --> B[End]\\n  B --> C[Done]', direction: 'down' }); return canvas.ids()",
+    ),
+    (
+        "canvas.uml_edit",
+        "canvas.shapes({ shapes: [{ id: 'Order', kind: 'uml_class', at: [100, 100], uml: { name: 'Order', kind: 'class', attributes: ['- id: OrderId'], operations: ['+ place(): void'] } }] }); canvas.uml_edit({ element_id: 'Order', add_attribute: '- total: Money' }); return canvas.ids()",
+    ),
+    (
+        "canvas.sequence_edit",
+        "canvas.place({ uml_sequence: 'sequenceDiagram\\nparticipant A as Alice\\nparticipant B as Bob\\nA->>B: Hello', at: [600, 200], element_id: 'seq' }); canvas.sequence_edit({ element_id: 'seq', add_message: { from: 'B', to: 'A', label: 'Hi', kind: 'reply' } }); return canvas.ids()",
     ),
     (
         "canvas.diagram_source",

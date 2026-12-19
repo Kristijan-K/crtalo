@@ -5,6 +5,7 @@ use super::draw::{check_id, receipt};
 use super::{Draft, Host, Outcome, ToolResult, geometry, look, review};
 use crate::scene::{
     Author, CodeData, DiagramData, DiagramLang, Document, Element, Hand, ImageData, MarkdownData,
+    SequenceData,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -130,6 +131,7 @@ const FIELDS: &[Field] = &[
     ("timeline", &[]),
     ("chart", &[]),
     ("diagram", &[]),
+    ("uml_sequence", &[]),
     ("keep", &[]),
     ("at", &["position", "pos"]),
     ("box", &["size", "wh"]),
@@ -177,6 +179,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         .chain(TEXT_FORMATS)
         .chain(CHART_KEY)
         .chain(DIAGRAM_KEY)
+        .chain(&["uml_sequence"])
         .copied()
         .filter(|f| call.has(f))
         .collect();
@@ -202,7 +205,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         problems.add(
             "arguments",
             if given.is_empty() {
-                "give one of image, code, markdown, stamp, template, mermaid, diagram, svg, sql, compose, openapi, excalidraw, table, timeline or chart"
+                "give one of image, code, markdown, stamp, template, mermaid, diagram, svg, sql, compose, openapi, excalidraw, table, timeline, chart or uml_sequence"
                     .to_owned()
             } else {
                 format!("give only one of {}", given.join(", "))
@@ -391,6 +394,31 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
                 });
                 vec![e]
             }
+            "uml_sequence" => {
+                let source = text.unwrap_or_default();
+                let (_, notes) = crate::uml::sequence::parse_text(&source)
+                    .map_err(|err| Problems::one("uml_sequence", err.full()))?;
+                warnings.extend(
+                    notes
+                        .into_iter()
+                        .take(10)
+                        .map(|say| json!({"code":"import","say":say})),
+                );
+                let mut e = Element::new("uml_sequence", 0.0, 0.0);
+                e.hand = Some(hand);
+                e.uml_sequence = Some(SequenceData {
+                    text: source,
+                    reveal: None,
+                });
+                crate::uml::sequence::sync_size(&mut e);
+                [e.w, e.h] = match size {
+                    // A single number is the width; the height keeps the natural diagram shape.
+                    Some([w, _]) if width_only => [w, e.h * w / e.w.max(1.0)],
+                    Some(box_size) => box_size,
+                    None => [e.w, e.h],
+                };
+                vec![e]
+            }
             "code" => {
                 let text = text.unwrap_or_default();
                 let columns = text
@@ -451,7 +479,11 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     if elements.is_empty() {
         return Err(Problems::one(*what, "contains nothing to place"));
     }
-    if matches!(*what, "code" | "markdown" | "chart" | "diagram") || block_source.is_some() {
+    if matches!(
+        *what,
+        "code" | "markdown" | "chart" | "diagram" | "uml_sequence"
+    ) || block_source.is_some()
+    {
         let e = &mut elements[0];
         [e.x, e.y] = at.unwrap_or([centre[0] - e.w / 2.0, centre[1] - e.h / 2.0]);
         e.id = match &id {
@@ -1336,5 +1368,77 @@ mod diagram_place_tests {
             json!({"diagram": {"lang": "plantuml", "text": "a -> b"}}),
         );
         assert!(error.contains("plantuml"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod uml_sequence_place_tests {
+    use crate::canvas_api::testing::{fails, run};
+    use crate::canvas_api::{Draft, Mode, Profile};
+    use crate::scene::Document;
+    use serde_json::json;
+
+    const SRC: &str = "sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello\nalt ok\nB-->>A: Hi\nend\n";
+
+    #[test]
+    fn a_uml_sequence_places_at_natural_size_and_scales_uniformly_from_one_width() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        let value = run(
+            &mut d,
+            "place",
+            json!({"uml_sequence": SRC, "at": [60, 80], "element_id": "seq", "hand": "clean"}),
+        );
+        assert_eq!(value["ids"], json!(["seq"]));
+        assert_eq!(value["placed"], "uml_sequence");
+        let e = d.element("seq").unwrap();
+        let natural = crate::uml::sequence::natural_size(e).unwrap();
+        assert_eq!([e.x, e.y], [60.0, 80.0]);
+        assert!((e.w - natural[0]).abs() < 0.01 && (e.h - natural[1]).abs() < 0.01);
+        assert_eq!(e.uml_sequence.as_ref().unwrap().text, SRC);
+        // One box number is the width and keeps the diagram's shape.
+        let mut w = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut w,
+            "place",
+            json!({"uml_sequence": SRC, "at": [0, 0], "box": 400, "element_id": "seq"}),
+        );
+        let e = w.element("seq").unwrap();
+        assert!((e.w - 400.0).abs() < 0.01);
+        assert!((e.h / e.w - natural[1] / natural[0]).abs() < 0.01);
+        // Two numbers give the box exactly.
+        let mut boxed = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut boxed,
+            "place",
+            json!({"uml_sequence": SRC, "at": [0, 0], "box": [500, 240], "element_id": "seq"}),
+        );
+        let e = boxed.element("seq").unwrap();
+        assert_eq!([e.w, e.h], [500.0, 240.0]);
+    }
+
+    #[test]
+    fn a_bad_uml_sequence_source_is_refused_without_adding_anything() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        let error = fails(
+            &mut d,
+            "place",
+            json!({"uml_sequence": "flowchart LR\nA-->B\n", "at": [0, 0]}),
+        );
+        assert!(error.contains("not a Mermaid sequence"), "{error}");
+        assert!(d.document.elements.is_empty());
+        // A sequence with an unsupported line reports it as an import warning.
+        let value = run(
+            &mut d,
+            "place",
+            json!({"uml_sequence": "sequenceDiagram\nA->>B: hi\nnonsense here\n", "at": [0, 0]}),
+        );
+        assert!(
+            value["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w["code"] == "import"),
+            "{value}"
+        );
     }
 }

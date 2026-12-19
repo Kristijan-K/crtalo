@@ -116,7 +116,7 @@ pub(super) fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Valu
             // edit like the tools below and previews (and applies) normally.
             if !preview::EDITING_TOOLS.contains(&name) {
                 return Err(failure(format!(
-                    "preview:true is only supported for editing tools (draw, fill, letter, shapes, revise, place, pins, scenes, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit, diagram_edit, components and script); {name} changes nothing to save, so call it normally"
+                    "preview:true is only supported for editing tools (draw, fill, letter, shapes, revise, place, pins, scenes, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit, diagram_edit, uml_edit, sequence_edit, components and script); {name} changes nothing to save, so call it normally"
                 )));
             }
             return preview::drawing_preview(s, name, args);
