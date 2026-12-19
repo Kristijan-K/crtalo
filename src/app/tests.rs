@@ -9345,6 +9345,7 @@ fn a_slide_time_override_is_the_plan_built_with_that_time() {
         640.0,
         Rest::Overview,
         Style::Slides,
+        &Default::default(),
     )
     .expect("a slide plan");
     assert!((bar.duration - expected.duration()).abs() < 1e-3);

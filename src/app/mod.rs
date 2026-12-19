@@ -705,6 +705,7 @@ impl AppState {
         let canvas = headless
             .size
             .unwrap_or_else(crate::export::spec::default_canvas_size);
+        let replay_narration = headless.narration.clone();
         let replay = replay_settings.map(|(document, pace, hold, tip)| {
             let prepared = crate::replay::ReplayPlan::only_themed_pace(
                 &document,
@@ -717,16 +718,13 @@ impl AppState {
             let scenes = headless
                 .replay_scenes
                 .then(|| {
-                    crate::scene_plan::ScenePlan::new(
+                    headless.scene_plan(
                         &document,
                         pace,
                         hold,
                         mine_hand.as_ref(),
+                        canvas,
                         headless.dark,
-                        canvas[0] / canvas[1],
-                        canvas[0],
-                        headless.replay_rest,
-                        headless.replay_style,
                     )
                 })
                 .flatten();
@@ -736,10 +734,15 @@ impl AppState {
                 eprintln!("Crtalo: {message}");
                 std::process::exit(2);
             }
-            let scenes = scenes.map(|plan| SceneReplay {
-                plan,
-                captions: headless.replay_captions,
-                dark: headless.dark,
+            let scenes = scenes.map(|mut plan| {
+                if let Some(narration) = &replay_narration {
+                    plan.set_narration_captions(narration.cues.clone(), narration.burned);
+                }
+                SceneReplay {
+                    plan,
+                    captions: headless.replay_captions,
+                    dark: headless.dark,
+                }
             });
             HeadlessReplay {
                 source: document,

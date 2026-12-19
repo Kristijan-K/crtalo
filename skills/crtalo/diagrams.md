@@ -26,6 +26,8 @@ Each arrow:
 - If you leave out an arrow's `id` the service names it (for example `s1`). Name the arrows you will refer to.
 - In the editor, elements with named ports (pack stencils and component instances) show port dots while you drag a connector end; the end snaps to a port within 12 screen pixels and the binding keeps a fractional anchor through resizes. Hold Alt while placing the end to skip port snapping and bind to the edge.
 
+Crtalo also ships bundled **shape packs** for diagrams: Flowchart (process, decision, terminator, data, document, storage, connectors and logic shapes), BPMN 2.0 (events with markers, task types, sub-processes, gateways, data objects and artifacts), UML (use case, structure, state and activity notation with default relationship presets), C4 model, Network line icons and generic Cloud shapes. Each stencil is a unit-box vector drawing with a category, keywords, default size, label placement, style and named ports (`n`, `e`, `s`, `w` or shape-specific); shapes with slanted edges carry ports on the real outline. See `docs/features/shape-packs.md` for the pack contents, format and `crtalo pack` command line; the Shapes panel and `canvas.stencils` lookup are documented with those packages.
+
 ```js
 canvas.shapes({
   shapes: [
@@ -97,7 +99,7 @@ The pattern in `examples/login-wireframe.json`:
 
 ## Diagram blocks in the editor
 
-Supported Mermaid sources (flowchart, sequence, state, class, ER, pie and xychart) and D2 sources can stay as one **Diagram block** instead of loose shapes. Insert one with the Insert menu (`/` then `G`) or paste the source; the paste chooser offers **Diagram block** by default and **Shapes** beside it for the loose import. The source is editable: double-click the block or press Ctrl+E, with a debounced live preview while typing and parse errors shown in the editor. The block bar switches direction, re-lays out dragged nodes, fits the box to the diagram, copies source text, shows warnings and converts to loose shapes in one undo step. With a block selected, click a node inside it to drag or arrow-nudge that node; placed positions survive source edits and external arrows bind with `{id: block, mark: node id}`. In the Layers list an unlabelled block reads for example `Diagram · Mermaid flowchart`.
+Supported Mermaid sources (flowchart, sequence, state, class, ER, pie and xychart) and D2 sources can stay as one **Diagram block** instead of loose shapes. Insert one with the Insert menu (`/` then `G`) or paste the source; the paste chooser offers **Diagram block** by default and **Shapes** beside it for the loose import. The source is editable: double-click the block or press Ctrl+E, with a debounced live preview while typing and parse errors shown in the editor. The block bar switches direction, re-lays out dragged nodes, fits the box to the diagram, converts between Mermaid and D2 source with the printers (one undo step, keeping dragged positions; charts are refused), copies source text, shows warnings and converts to loose shapes in one undo step. With a block selected, click a node inside it to drag or arrow-nudge that node; placed positions survive source edits and external arrows bind with `{id: block, mark: node id}`. In the Layers list an unlabelled block reads for example `Diagram · Mermaid flowchart`.
 
 ## Checks before you finish
 
