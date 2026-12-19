@@ -2,9 +2,8 @@
 //! arrows and shapes may start or end on a mark, and a pin may sit on one. A mark must be shown in its
 //! host's box, and a chart linked to a table is read with the table's rows first.
 use super::args;
-use crate::chart;
 use crate::scene::Element;
-use crate::timeline;
+use crate::source_element;
 
 /// Most mark ids an error lists. A larger chart says how many more there are.
 const MAX_LISTED: usize = 20;
@@ -42,11 +41,10 @@ pub(super) fn point<'a>(
     find: &dyn Fn(&str) -> Option<&'a Element>,
     id: &str,
 ) -> Option<[f32; 2]> {
-    match host.kind.as_str() {
-        "timeline" => timeline::final_mark_point(host, id),
-        "chart" => chart::shown_mark_point(host, find, id),
-        _ => None,
-    }
+    let kind = source_element::of(host)?;
+    let lookup = |name: &str| find(name);
+    let ctx = source_element::Ctx::with_find(&lookup);
+    kind.final_mark_point(host, &ctx, id)
 }
 
 /// The noun a host's marks go by in messages, and every mark it has. A host that is neither a timeline
@@ -55,37 +53,26 @@ fn list<'a>(
     host: &Element,
     find: &dyn Fn(&str) -> Option<&'a Element>,
 ) -> Result<(&'static str, Vec<Listed>), String> {
-    match host.kind.as_str() {
-        "timeline" => Ok((
-            "milestone",
-            timeline::final_marks(host)
-                .into_iter()
-                .map(|m| Listed {
-                    id: m.id,
-                    point: m.point,
-                    shown: m.shown,
-                })
-                .collect(),
-        )),
-        "chart" => {
-            chart::linked(host, find)?;
-            Ok((
-                "data point",
-                chart::shown_marks(host, find)
-                    .into_iter()
-                    .map(|m| Listed {
-                        id: m.id,
-                        point: m.point,
-                        shown: m.shown,
-                    })
-                    .collect(),
-            ))
-        }
-        other => Err(format!(
-            "mark needs a timeline or a chart, and {:?} is a {other}",
-            host.id
-        )),
-    }
+    let Some(kind) = source_element::of(host) else {
+        return Err(format!(
+            "mark needs a timeline or a chart, and {:?} is a {}",
+            host.id, host.kind
+        ));
+    };
+    let lookup = |name: &str| find(name);
+    let ctx = source_element::Ctx::with_find(&lookup);
+    let marks = kind.marks(host, &ctx).map_err(|err| err.full())?;
+    Ok((
+        kind.mark_noun(),
+        marks
+            .into_iter()
+            .map(|m| Listed {
+                id: m.id,
+                point: m.point,
+                shown: m.shown,
+            })
+            .collect(),
+    ))
 }
 
 /// The message for a mark the host does not have: the marks it has, up to `MAX_LISTED`, and a close

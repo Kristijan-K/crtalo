@@ -375,6 +375,8 @@ async fn revoking_a_link_drops_its_connected_guest_with_link_revoked() {
 async fn a_paused_record_is_refused_at_the_next_hello() {
     let fixture = Fixture::new("paused");
     let record = fixture.link(8);
+    // Keep the endpoint bound if the host refreshes before the paused link's hello.
+    let _bystander = fixture.link(8);
     let host = fixture.host();
     host.start().await.unwrap();
     // The record is changed on disk, as the dialog does while the service is not running.

@@ -13,6 +13,7 @@ mod reveal;
 pub use reveal::Stretch;
 
 use crate::scene::{Dash, Element, FillStyle, Hand, valid_color};
+use crate::source_element::{Ctx, Mark, SourceError, SourceKind};
 use expr::Expr;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -1256,6 +1257,7 @@ fn linked_error(id: &str, out: &str, message: String) -> String {
 
 /// The ordinary elements of a chart, with its link resolved against the drawing first. A link that
 /// does not resolve draws an error card that says why.
+#[allow(dead_code)]
 pub fn expand_linked<'a>(
     e: &Element,
     find: &dyn Fn(&str) -> Option<&'a Element>,
@@ -1916,3 +1918,151 @@ fn json_axis(value: Option<&Value>, which: &str) -> Result<Axis, String> {
 
 #[cfg(test)]
 mod tests;
+
+/// The chart as a registered source kind.
+pub const KIND: ChartKind = ChartKind;
+pub struct ChartKind;
+
+impl SourceKind for ChartKind {
+    fn kind(&self) -> &'static str {
+        "chart"
+    }
+
+    fn title(&self) -> &'static str {
+        "Chart"
+    }
+
+    fn source<'e>(&self, e: &'e Element) -> Option<&'e str> {
+        e.chart.as_ref().map(|c| c.text.as_str())
+    }
+
+    fn source_mut<'e>(&self, e: &'e mut Element) -> Option<&'e mut String> {
+        e.chart.as_mut().map(|c| &mut c.text)
+    }
+
+    fn set_source(&self, e: &mut Element, text: String) -> Result<Vec<String>, SourceError> {
+        parse(&text).map_err(SourceError::new)?;
+        e.chart.get_or_insert_with(Default::default).text = text;
+        Ok(Vec::new())
+    }
+
+    fn clear(&self, e: &mut Element) {
+        e.chart = None;
+    }
+
+    fn reveal(&self, e: &Element) -> Option<f32> {
+        e.chart.as_ref().and_then(|c| c.reveal)
+    }
+
+    fn with_progress(&self, e: &Element, progress: f32) -> Element {
+        let mut e = e.clone();
+        if let Some(chart) = e.chart.as_mut() {
+            chart.reveal = Some(progress);
+        }
+        e
+    }
+
+    fn uses_own_fill(&self) -> bool {
+        false
+    }
+
+    fn expand(
+        &self,
+        e: &Element,
+        ctx: &Ctx,
+        reveal: Option<f32>,
+    ) -> Result<Vec<Element>, SourceError> {
+        let chart = parse(source(e)).map_err(SourceError::new)?;
+        let Some(id) = chart.data_from.clone() else {
+            return Ok(expand(e, reveal));
+        };
+        if !ctx.has_lookup() {
+            return Err(SourceError::new(format!(
+                "the chart is linked to table {id}, which is not in this drawing"
+            )));
+        }
+        let find = |name: &str| ctx.lookup(name);
+        match linked(e, &find).map_err(SourceError::new)? {
+            Some(resolved) => Ok(expand(&resolved, reveal)),
+            None => Ok(expand(e, reveal)),
+        }
+    }
+
+    fn error_parts(&self, e: &Element, err: &SourceError) -> Vec<Element> {
+        error_parts(e, &err.full())
+    }
+
+    fn resolved(&self, e: &Element, ctx: &Ctx) -> Result<Option<Element>, SourceError> {
+        if !ctx.has_lookup() {
+            return Ok(None);
+        }
+        let find = |name: &str| ctx.lookup(name);
+        linked(e, &find).map_err(SourceError::new)
+    }
+
+    fn needs_index(&self) -> bool {
+        true
+    }
+
+    fn mark_ids(&self, e: &Element, ctx: &Ctx) -> Vec<String> {
+        if ctx.has_lookup() {
+            let find = |name: &str| ctx.lookup(name);
+            shown_datum_ids(e, &find).into_iter().collect()
+        } else {
+            datum_ids(source(e), e.w, e.h).into_iter().collect()
+        }
+    }
+
+    fn mark_point(&self, e: &Element, ctx: &Ctx, id: &str) -> Option<[f32; 2]> {
+        if ctx.has_lookup() {
+            let find = |name: &str| ctx.lookup(name);
+            shown_mark_point(e, &find, id)
+        } else {
+            mark_point(e, id)
+        }
+    }
+
+    fn marks(&self, e: &Element, ctx: &Ctx) -> Result<Vec<Mark>, SourceError> {
+        let find = |name: &str| ctx.lookup(name);
+        linked(e, &find).map_err(SourceError::new)?;
+        Ok(shown_marks(e, &find)
+            .into_iter()
+            .map(|m| Mark {
+                id: m.id,
+                point: m.point,
+                shown: m.shown,
+            })
+            .collect())
+    }
+
+    fn nearest_mark(&self, e: &Element, ctx: &Ctx, at: [f32; 2], within: f32) -> Option<String> {
+        let find = |name: &str| ctx.lookup(name);
+        nearest_mark(e, &find, at, within)
+    }
+
+    fn mark_noun(&self) -> &'static str {
+        "data point"
+    }
+
+    fn replay_parts(&self, e: &Element, ctx: &Ctx) -> Vec<(Element, f32)> {
+        let find = |name: &str| ctx.lookup(name);
+        let children = expand_linked_pen_order(e, &find);
+        let n = children.len().max(1) as f32;
+        children.into_iter().map(|c| (c, 1.0 / n)).collect()
+    }
+
+    fn reach(&self, e: &Element) -> [f32; 4] {
+        let centre = crate::geometry::centre(e);
+        let reach = e.w.abs().hypot(e.h.abs()) / 2.0 + 24.0;
+        [
+            centre[0] - reach,
+            centre[1] - reach,
+            centre[0] + reach,
+            centre[1] + reach,
+        ]
+    }
+
+    fn max_chars(&self) -> usize {
+        MAX_CHARS
+    }
+}

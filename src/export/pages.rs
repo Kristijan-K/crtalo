@@ -171,6 +171,7 @@ mod tests {
             show_for: None,
             transition: Transition::Glide,
             notes: None,
+            narration: None,
         });
         e
     }

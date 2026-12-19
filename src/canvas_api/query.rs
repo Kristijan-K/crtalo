@@ -561,7 +561,7 @@ fn style_matches(e: &Element, w: &StyleFilter) -> bool {
 }
 
 /// Every text an element carries, for a text filter: its label and the text of its cards.
-fn searchable(e: &Element) -> String {
+pub(crate) fn searchable(e: &Element) -> String {
     let mut out = String::new();
     let mut push = |text: &str| {
         if !out.is_empty() {
@@ -586,11 +586,8 @@ fn searchable(e: &Element) -> String {
     if let Some(source) = &e.source {
         push(&source.text);
     }
-    if let Some(timeline) = &e.timeline {
-        push(&timeline.text);
-    }
-    if let Some(chart) = &e.chart {
-        push(&chart.text);
+    for text in crate::source_element::searchable(e) {
+        push(&text);
     }
     out
 }
@@ -703,8 +700,9 @@ fn trimmed(draft: &Draft, ctx: &Context, index: usize, full: &Value, bytes: usiz
     let text_chars = e.code.as_ref().map_or(0, |c| c.text.chars().count())
         + e.markdown.as_ref().map_or(0, |m| m.text.chars().count())
         + e.source.as_ref().map_or(0, |s| s.text.chars().count())
-        + e.timeline.as_ref().map_or(0, |t| t.text.chars().count())
-        + e.chart.as_ref().map_or(0, |c| c.text.chars().count());
+        + crate::source_element::of(e)
+            .and_then(|kind| kind.source(e))
+            .map_or(0, |text| text.chars().count());
     if text_chars > 0 {
         map.insert("text_chars".into(), json!(text_chars));
     }

@@ -119,6 +119,7 @@ fn preview_picture(
 
 pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<Chrome>) -> El {
     let slides = s.store.document.meta.slides.clone().unwrap_or_default();
+    let narration = s.narration_settings();
     let found = scenes::scenes(&s.store.document);
     let default_time = scenes::slide_default(&s.store.document);
     let shown_time = scenes::slide_seconds(None, None, default_time);
@@ -485,6 +486,156 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
         );
     }
 
+    // Narration for narrated video exports: drawing-level voice and rate, then the previewed
+    // slide's text. Unlike speaker notes, narration is exported.
+    let mut narration_section = col()
+        .gap(6.0)
+        .w_full()
+        .child(heading(p, "NARRATION"))
+        .child(
+            small(p, "Spoken in narrated videos \u{b7} exported")
+                .key("presentation-narration-status")
+                .w_full()
+                .wrap(),
+        )
+        .child(
+            small(
+                p,
+                "Narration is spoken in narrated video exports and shown as subtitles. Unlike speaker notes (never exported), narration text is saved in the drawing and exported.",
+            )
+            .w_full()
+            .wrap(),
+        );
+    let voice_row = row()
+        .gap(4.0)
+        .items_center()
+        .w_full()
+        .child(small(p, "Voice"))
+        .child(
+            rune::text_input(&s.narration_edits.voice, p.font_body())
+                .key("presentation-narration-voice")
+                .label("Narration voice")
+                .single_line()
+                .on_edit(|s: &mut AppState| &mut s.narration_edits.voice)
+                .on_submit(|s: &mut AppState, _| s.save_narration_voice_edit())
+                .placeholder("Engine default", p.muted)
+                .caret(p.accent, p.accent.alpha(0.3))
+                .color(p.ink)
+                .w(170.0)
+                .padding(8.0),
+        )
+        .child(
+            button(p, "Save voice", false)
+                .key("presentation-narration-voice-save")
+                .label("Save narration voice")
+                .on_press(|s: &mut AppState| s.save_narration_voice_edit()),
+        );
+    let mut rate_row = row()
+        .gap(4.0)
+        .items_center()
+        .w_full()
+        .child(small(p, "Rate"));
+    for (label, rate) in [("0.9", 0.9_f32), ("1.0", 1.0_f32), ("1.15", 1.15_f32)] {
+        let active = (narration.rate - rate).abs() < 0.005;
+        rate_row = rate_row.child(
+            button(p, format!("{label}\u{d7}"), active)
+                .key(format!("presentation-narration-rate-{label}"))
+                .label(format!("Speaking rate {label}"))
+                .on_press(move |s: &mut AppState| s.set_narration_rate(rate)),
+        );
+    }
+    rate_row = rate_row.child(
+        button(p, "Preview voice", false)
+            .key("presentation-narration-preview")
+            .label("Preview voice")
+            .help("Speak the first narrated scene when a voice engine is configured")
+            .on_press(|s: &mut AppState| s.preview_narration_voice()),
+    );
+    narration_section = narration_section.child(voice_row).child(rate_row);
+    if let Some((i, scene)) = preview_index(s).zip(preview) {
+        let id = scene.id.clone();
+        let name = scene
+            .label
+            .clone()
+            .unwrap_or_else(|| format!("Scene {}", i + 1));
+        let has_notes = scene.notes.as_deref().is_some_and(|n| !n.trim().is_empty());
+        narration_section = narration_section.child(small(
+            p,
+            format!("Narration for slide {} \u{b7} {name}", i + 1),
+        ));
+        if let Some((eid, edit)) = s
+            .narration_edits
+            .scene
+            .as_ref()
+            .filter(|(eid, _)| eid == &id)
+        {
+            let _ = eid;
+            narration_section = narration_section.child(
+                col()
+                    .key("presentation-narration-scroll")
+                    .w_full()
+                    .min_h(56.0)
+                    .max_h(96.0)
+                    .radius(7.0)
+                    .fill(p.wash)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(
+                        rune::text_input(edit, p.font_body())
+                            .key("presentation-narration-input")
+                            .label("Scene narration")
+                            .on_edit(|s: &mut AppState| {
+                                &mut s
+                                    .narration_edits
+                                    .scene
+                                    .as_mut()
+                                    .expect("narration field only while a slide is previewed")
+                                    .1
+                            })
+                            .on_submit(|s: &mut AppState, _| s.save_scene_narration_edit())
+                            .placeholder("What the voice says on this slide\u{2026}", p.muted)
+                            .caret(p.accent, p.accent.alpha(0.3))
+                            .color(p.ink)
+                            .w_full()
+                            .padding(8.0)
+                            .reveal_caret_on_focus(true),
+                    ),
+            );
+        }
+        let copy_id = id.clone();
+        let clear_id = id.clone();
+        narration_section = narration_section.child(
+            row()
+                .gap(6.0)
+                .items_center()
+                .w_full()
+                .child(
+                    button(p, "Save narration", true)
+                        .key("presentation-narration-save")
+                        .label("Save scene narration")
+                        .on_press(|s: &mut AppState| s.save_scene_narration_edit()),
+                )
+                .child(
+                    button(p, "Copy from notes", false)
+                        .key("presentation-narration-from-notes")
+                        .label("Copy speaker notes to narration")
+                        .help("Copy this slide's speaker notes into its narration")
+                        .opacity(if has_notes { 1.0 } else { 0.4 })
+                        .on_press(move |s: &mut AppState| s.copy_notes_to_narration(&copy_id)),
+                )
+                .child(
+                    button(p, "Clear", false)
+                        .key("presentation-narration-clear")
+                        .label("Clear scene narration")
+                        .on_press(move |s: &mut AppState| {
+                            s.set_scene_narration(&clear_id, "");
+                            s.select_presentation_preview(&clear_id);
+                        }),
+                ),
+        );
+    }
+
     // Every slide, in order.
     let mut slides_list = col()
         .key("presentation-slides")
@@ -583,6 +734,8 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
         .child(el().h(1.0).fill(p.border))
         .child(notes_section)
         .child(el().h(1.0).fill(p.border))
+        .child(narration_section)
+        .child(el().h(1.0).fill(p.border))
         .child(slides_list);
     let width = 800.0_f32.min((w - 32.0).max(300.0));
     let card = panel(p)
@@ -652,6 +805,7 @@ mod tests {
             e.scene = Some(SceneSettings {
                 order,
                 notes: notes.map(str::to_owned),
+                narration: (id == "a").then(|| "Spoken welcome".to_owned()),
                 ..Default::default()
             });
             s.store.document.elements.push(e);
@@ -670,6 +824,15 @@ mod tests {
         );
         assert_eq!(s.scene_notes("a").as_deref(), Some("Welcome everyone"));
         assert_eq!(s.scene_notes("b"), None);
+        assert_eq!(s.scene_narration("a").as_deref(), Some("Spoken welcome"));
+        assert_eq!(
+            s.narration_edits.scene.as_ref().map(|(id, _)| id.as_str()),
+            Some("a")
+        );
+        assert_eq!(
+            s.narration_edits.scene.as_ref().unwrap().1.text,
+            "Spoken welcome"
+        );
     }
 
     #[test]
@@ -682,6 +845,7 @@ mod tests {
             Some("b")
         );
         assert_eq!(s.scene_notes_edit.as_ref().unwrap().1.text, "");
+        assert_eq!(s.narration_edits.scene.as_ref().unwrap().1.text, "");
     }
 
     #[test]

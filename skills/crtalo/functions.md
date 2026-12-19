@@ -58,7 +58,7 @@ Each row is one registry operation and the function or functions that call it. A
 
 ### `canvas.get_state`
 
-Read the frozen canvas: what you may change, what the person sees, selection, pointer, groups, slide preferences and elements.
+Read the frozen canvas: elements, selection, pointer, groups, slide preferences and revision.
 
 - Arguments: `detail` (string), `ids` (array), `limit` (integer), `offset` (integer), `pictures` (boolean), `projection` (string), `query` (object), `region` (array)
 - Works in: headless drawing runs; editor agent runs; live window runs (every mode)
@@ -144,7 +144,7 @@ _Run on a drawing draft by the test suite: Its picture is rendered by the render
 
 ### `canvas.revise`
 
-Change parts without resending the rest.
+Change parts in place.
 
 - Arguments: `back` (array), `backward` (array), `boolean` (array), `delete` (array), `duplicate` (array), `flip` (array), `forward` (array), `front` (array), `group` (array), `hide` (array), `lock` (array), `match` (array), `move` (array), `recolor` (array), `replace` (array), `rotate` (array), `scale` (array), `show` (array), `style` (array), `ungroup` (array), `unlock` (array)
 - Works in: headless drawing runs; editor agent runs; live window runs (every mode)

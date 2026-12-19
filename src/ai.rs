@@ -125,6 +125,25 @@ pub struct Settings {
     pub display_name: String,
     /// Whether persistent Live Share links may be created and served. Off stops every link.
     pub persistent_links: bool,
+    /// Shape-pack ids the person turned off; disabled packs are not searched or inserted.
+    pub packs_disabled: Vec<String>,
+    /// Favourite shapes as `"pack/id"`, ranked first in Shapes search.
+    pub shape_favourites: Vec<String>,
+    /// Recent shapes as `"pack/id"`, newest first (at most 24).
+    pub shape_recents: Vec<String>,
+    /// How inserted icon shapes are drawn: a faithful picture or hand-drawn ink.
+    pub icon_look: IconLook,
+}
+
+/// How an inserted SVG icon is drawn.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum IconLook {
+    /// Faithful picture of the SVG.
+    #[default]
+    Picture,
+    /// Converted to a hand-drawn outline with a marker wash.
+    Ink,
 }
 
 fn default_true() -> bool {
@@ -153,6 +172,10 @@ impl Default for Settings {
             interface_scale: 1.0,
             display_name: String::new(),
             persistent_links: true,
+            packs_disabled: Vec::new(),
+            shape_favourites: Vec::new(),
+            shape_recents: Vec::new(),
+            icon_look: IconLook::Picture,
         }
     }
 }

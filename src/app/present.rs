@@ -1339,6 +1339,7 @@ mod tests {
             transition,
             show_for: None,
             notes: None,
+            narration: None,
         });
         e
     }
@@ -1428,6 +1429,7 @@ mod tests {
             transition: Transition::Glide,
             show_for: None,
             notes: None,
+            narration: None,
         });
         s.store.document.elements.push(scene);
         assert_eq!(

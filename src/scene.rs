@@ -46,6 +46,15 @@ pub const SLIDE_INTROS_FEATURE: &str = "scene-slide-intros";
 pub const SPEAKER_NOTES_FEATURE: &str = "scene-speaker-notes";
 /// The most characters one scene's speaker notes may hold.
 pub const MAX_SCENE_NOTES: usize = 4000;
+/// The most characters one scene's narration may hold.
+pub const MAX_SCENE_NARRATION: usize = 4000;
+/// Range and defaults for a drawing's narration settings.
+pub const MIN_NARRATION_RATE: f32 = 0.5;
+pub const MAX_NARRATION_RATE: f32 = 2.0;
+pub const MAX_NARRATION_PAD: f32 = 5.0;
+pub const DEFAULT_NARRATION_RATE: f32 = 1.0;
+pub const DEFAULT_NARRATION_LEAD_IN: f32 = 0.4;
+pub const DEFAULT_NARRATION_TAIL: f32 = 0.6;
 /// Reusable component masters, linked instances, design tokens and named styles
 /// (see components.rs): an older build would drop the masters and links on save.
 pub const COMPONENTS_FEATURE: &str = "components";
@@ -254,6 +263,75 @@ pub struct SceneSettings {
     /// saved default below). Absent means no notes, exactly as in older files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// Words spoken over this scene in a narrated video. Exported (unlike `notes`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narration: Option<String>,
+}
+
+/// Voice and timing settings for narrated exports of this drawing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NarrationSettings {
+    /// Voice id for this drawing, understood by the configured engine. Absent = engine default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    /// Speaking rate multiplier, 0.5..=2.0, default 1.0.
+    #[serde(
+        default = "default_narration_rate",
+        skip_serializing_if = "is_narration_rate"
+    )]
+    pub rate: f32,
+    /// Silence before a scene's narration starts, seconds, 0..=5, default 0.4.
+    #[serde(
+        default = "default_narration_lead_in",
+        skip_serializing_if = "is_narration_lead_in"
+    )]
+    pub lead_in: f32,
+    /// Silence kept after it ends before the next scene moves, seconds, 0..=5, default 0.6.
+    #[serde(
+        default = "default_narration_tail",
+        skip_serializing_if = "is_narration_tail"
+    )]
+    pub tail: f32,
+}
+
+fn default_narration_rate() -> f32 {
+    DEFAULT_NARRATION_RATE
+}
+fn default_narration_lead_in() -> f32 {
+    DEFAULT_NARRATION_LEAD_IN
+}
+fn default_narration_tail() -> f32 {
+    DEFAULT_NARRATION_TAIL
+}
+fn is_narration_rate(v: &f32) -> bool {
+    *v == DEFAULT_NARRATION_RATE
+}
+fn is_narration_lead_in(v: &f32) -> bool {
+    *v == DEFAULT_NARRATION_LEAD_IN
+}
+fn is_narration_tail(v: &f32) -> bool {
+    *v == DEFAULT_NARRATION_TAIL
+}
+
+impl Default for NarrationSettings {
+    fn default() -> Self {
+        Self {
+            voice: None,
+            rate: DEFAULT_NARRATION_RATE,
+            lead_in: DEFAULT_NARRATION_LEAD_IN,
+            tail: DEFAULT_NARRATION_TAIL,
+        }
+    }
+}
+
+/// Whether the numbers of a drawing's narration settings are finite and in range.
+pub fn valid_narration_settings(n: &NarrationSettings) -> bool {
+    n.rate.is_finite()
+        && (MIN_NARRATION_RATE..=MAX_NARRATION_RATE).contains(&n.rate)
+        && n.lead_in.is_finite()
+        && (0.0..=MAX_NARRATION_PAD).contains(&n.lead_in)
+        && n.tail.is_finite()
+        && (0.0..=MAX_NARRATION_PAD).contains(&n.tail)
 }
 
 /// How a drawing's slides behave: the defaults for every scene and the presentation's controls.
@@ -418,6 +496,9 @@ pub struct Meta {
     /// Presentation settings for the drawing's slides. Absent means the defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slides: Option<SlideSettings>,
+    /// Narration voice and timing settings. Absent means the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narration: Option<NarrationSettings>,
     /// What a stamp file is: its kind, a short description and its colour palette. Absent in a
     /// drawing and in stamps saved before kinds existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -461,6 +542,7 @@ impl Default for Document {
                 paper: None,
                 palette: Vec::new(),
                 slides: None,
+                narration: None,
             },
             viewport: Viewport::default(),
             elements: Vec::new(),
@@ -1147,6 +1229,14 @@ impl Document {
         {
             return Err("Invalid viewport or grid".into());
         }
+        if self
+            .meta
+            .narration
+            .as_ref()
+            .is_some_and(|n| !valid_narration_settings(n))
+        {
+            return Err("Invalid narration settings".into());
+        }
         // Document-level component masters, tokens and styles: checked with the
         // header so the incremental validation path (which calls this) covers them.
         crate::components::validate_components(self)?;
@@ -1271,6 +1361,7 @@ impl Document {
             || !element.rotation.is_finite()
             || !valid_stroke(element)
             || !valid_content(element)
+            || !valid_scene_narration(element)
         {
             return Err(format!(
                 "Invalid geometry, style or content for {}",
@@ -1353,6 +1444,15 @@ fn valid_swaps(image: &ImageData) -> bool {
                 && (valid_color(&c.to) || c.to == "transparent")
                 && c.to != "auto"
                 && c.name.as_ref().is_none_or(|n| n.len() <= 200)
+        })
+}
+
+fn valid_scene_narration(e: &Element) -> bool {
+    e.kind != "scene"
+        || e.scene.as_ref().is_none_or(|s| {
+            s.narration
+                .as_ref()
+                .is_none_or(|n| n.chars().count() <= MAX_SCENE_NARRATION)
         })
 }
 
@@ -2478,6 +2578,7 @@ mod timeline_serde_tests {
                 paper: None,
                 palette: Vec::new(),
                 slides: None,
+                narration: None,
             },
             viewport: Viewport::default(),
             elements: vec![e],
@@ -2826,6 +2927,86 @@ mod timeline_serde_tests {
         assert_eq!(PresentControls::Full.label(), "Full");
         assert_eq!(PresentControls::Pages.label(), "Pages");
         assert_eq!(PresentControls::None.label(), "Hidden");
+    }
+
+    #[test]
+    fn narration_round_trips_and_validates_length_and_ranges() {
+        let mut document = Document::default();
+        document.meta.narration = Some(NarrationSettings {
+            voice: Some("af_heart".into()),
+            rate: 1.15,
+            lead_in: 0.5,
+            tail: 0.7,
+        });
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s".into();
+        scene.scene = Some(SceneSettings {
+            order: 1,
+            narration: Some("Welcome to the tour.".into()),
+            ..Default::default()
+        });
+        document.elements.push(scene);
+        document.validate().expect("valid narration");
+        let text = serde_json::to_string(&document).unwrap();
+        assert!(
+            text.contains("\"narration\":\"Welcome to the tour.\""),
+            "{text}"
+        );
+        assert!(text.contains("\"voice\":\"af_heart\""), "{text}");
+        assert!(text.contains("\"rate\":1.15"), "{text}");
+        assert!(text.contains("\"lead_in\":0.5"), "{text}");
+        assert!(text.contains("\"tail\":0.7"), "{text}");
+        let back: Document = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, document);
+
+        // Defaults fill in when loading a partial narration object.
+        let partial: Document = serde_json::from_str(
+            r#"{"version":2,"meta":{"title":"","narration":{"voice":"v"}},"elements":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            partial.meta.narration,
+            Some(NarrationSettings {
+                voice: Some("v".into()),
+                ..Default::default()
+            })
+        );
+        assert_eq!(NarrationSettings::default().rate, 1.0);
+        assert_eq!(NarrationSettings::default().lead_in, 0.4);
+        assert_eq!(NarrationSettings::default().tail, 0.6);
+
+        // Too-long scene narration is refused.
+        let mut long = document.clone();
+        long.elements[0].scene.as_mut().unwrap().narration =
+            Some("x".repeat(MAX_SCENE_NARRATION + 1));
+        assert!(long.validate().is_err());
+        // Out-of-range drawing narration numbers are refused.
+        for bad in [
+            NarrationSettings {
+                rate: 0.4,
+                ..Default::default()
+            },
+            NarrationSettings {
+                rate: 2.1,
+                ..Default::default()
+            },
+            NarrationSettings {
+                lead_in: -0.1,
+                ..Default::default()
+            },
+            NarrationSettings {
+                tail: 5.1,
+                ..Default::default()
+            },
+            NarrationSettings {
+                rate: f32::NAN,
+                ..Default::default()
+            },
+        ] {
+            let mut invalid = document.clone();
+            invalid.meta.narration = Some(bad);
+            assert!(invalid.validate().is_err());
+        }
     }
 
     #[test]

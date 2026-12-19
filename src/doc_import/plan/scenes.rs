@@ -194,6 +194,7 @@ fn camera(
         transition,
         show_for: None,
         notes,
+        narration: None,
     });
     Ok(element)
 }

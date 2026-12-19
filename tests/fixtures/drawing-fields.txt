@@ -62,6 +62,7 @@ elements[].pressure baseline
 elements[].rotation baseline
 elements[].scene baseline
 elements[].scene.hold baseline
+elements[].scene.narration baseline
 elements[].scene.show_for scene-slides
 elements[].scene.order baseline
 elements[].scene.speed baseline
@@ -120,6 +121,11 @@ embed_assets baseline
 embedded_assets baseline
 meta baseline
 meta.grid_size baseline
+meta.narration baseline
+meta.narration.lead_in baseline
+meta.narration.rate baseline
+meta.narration.tail baseline
+meta.narration.voice baseline
 meta.slides scene-slides
 meta.slides.auto_advance scene-slides
 meta.slides.loop scene-slides
