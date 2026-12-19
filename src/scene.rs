@@ -2113,6 +2113,19 @@ const RETIRED_DEFAULT_FILL: &str = "#eeebff";
 /// every element it makes an `el_` ID, and the tools, the editor's own styling and imports record an
 /// author. Old plans recorded neither, so an element with the default and neither came from a plan.
 /// The next save keeps the change.
+/// A document as it loads from a file's bytes, on disk or in the browser viewer:
+/// a version 3 (embedded-images) file is the same drawing as a version 2 one, and
+/// retired default fills are dropped. This is the one parse both loaders share;
+/// `persistence::read_document` is this function.
+pub fn parse_document(bytes: &[u8]) -> Result<Document, serde_json::Error> {
+    let mut document: Document = serde_json::from_slice(bytes)?;
+    if document.version == EMBEDDED_VERSION {
+        document.version = VERSION;
+    }
+    retire_default_fills(&mut document);
+    Ok(document)
+}
+
 pub fn retire_default_fills(document: &mut Document) {
     for element in &mut document.elements {
         retire_default_fill(element);

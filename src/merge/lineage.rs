@@ -116,8 +116,15 @@ pub struct Pending {
 
 /// The state two drawings were both copied from, when lineage says they share one (parent-child,
 /// sibling forks, or manifest-matched). None for unrelated drawings.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn common_base(ours: &Document, theirs: &Document) -> Option<Document> {
     super::engine::find_base_doc(ours, theirs)
+}
+
+/// The merge engine is native-only; the lineage record still parses and renders.
+#[cfg(target_arch = "wasm32")]
+pub fn common_base(_ours: &Document, _theirs: &Document) -> Option<Document> {
+    None
 }
 
 /// Clears a pending merge. A drawing whose lineage is then empty goes back to having none.

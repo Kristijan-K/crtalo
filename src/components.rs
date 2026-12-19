@@ -3492,6 +3492,19 @@ fn write_new_asset(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn write_library_file(
+    _document: &Document,
+    _master_ids: &[String],
+    _file: &Path,
+    _asset_source: Option<&Path>,
+    _text: &str,
+) -> Result<usize, String> {
+    // Writing a library file is not something the read-only browser viewer does.
+    Err("Saving files is not available in the browser viewer".to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn write_library_file(
     document: &Document,
     master_ids: &[String],
