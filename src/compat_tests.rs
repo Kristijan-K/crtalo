@@ -8,13 +8,13 @@
 //! `ChartData::reveal` are never written (`serde(skip)`), so they have no key to list.
 use crate::persistence;
 use crate::scene::{
-    Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, CodeData, Dash, Document,
-    Element, Flow, FlowDirection, FlowLook, Font, Hand, ImageData, LaneData, LaneOrientation,
-    LineJump, MarkdownData, Meta, Obscure, ObscureKind, PictureSource, Route, SceneSettings,
-    SourceData, Stage, Style, TableData, TimelineData, Trace, Transition, Viewport,
+    Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, CodeData, Dash, DiagramData,
+    DiagramLang, Document, Element, Flow, FlowDirection, FlowLook, Font, Hand, ImageData, LaneData,
+    LaneOrientation, LineJump, MarkdownData, Meta, Obscure, ObscureKind, PictureSource, Route,
+    SceneSettings, SourceData, Stage, Style, TableData, TimelineData, Trace, Transition, Viewport,
 };
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const FIXTURE: &str = include_str!("../tests/fixtures/drawing-fields.txt");
 
@@ -153,6 +153,13 @@ fn kitchen_sink() -> Document {
         }),
         chart: Some(ChartData {
             text: "bar\nA 1".into(),
+            reveal: Some(0.5),
+        }),
+        diagram: Some(DiagramData {
+            lang: DiagramLang::Mermaid,
+            text: "flowchart LR\n  A --> B".into(),
+            placed: BTreeMap::from([("A".to_string(), [0.25, 0.75])]),
+            direction: Some(crate::import::graph::Direction::Right),
             reveal: Some(0.5),
         }),
         component: None,

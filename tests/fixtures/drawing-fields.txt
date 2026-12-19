@@ -29,6 +29,12 @@ elements[].code.text baseline
 elements[].code.theme baseline
 elements[].code.title baseline
 elements[].d baseline
+elements[].diagram baseline
+elements[].diagram.direction baseline
+elements[].diagram.lang baseline
+elements[].diagram.placed baseline
+elements[].diagram.placed.A baseline
+elements[].diagram.text baseline
 elements[].group baseline
 elements[].h baseline
 elements[].hand baseline

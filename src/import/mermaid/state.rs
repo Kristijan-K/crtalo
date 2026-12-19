@@ -276,6 +276,11 @@ impl Parser {
             }
             let shape = if target { Shape::End } else { Shape::Start };
             let v = self.g.node(Node {
+                id: format!(
+                    "__{}{}",
+                    if target { "end" } else { "start" },
+                    self.g.nodes.len()
+                ),
                 shape,
                 cluster: scope,
                 ..Node::default()
@@ -305,6 +310,7 @@ impl Parser {
             return Some(v);
         }
         let v = self.g.node(Node {
+            id: id.to_owned(),
             label: id.to_owned(),
             shape: Shape::Round,
             cluster: scope,
@@ -324,6 +330,7 @@ impl Parser {
             if let Some((text, _)) = rest.rsplit_once(" as ") {
                 let label = plain(unquote(text));
                 self.g.node(Node {
+                    id: format!("note{}", self.g.nodes.len()),
                     label,
                     shape: Shape::Note,
                     cluster: self.scope(),
@@ -345,6 +352,7 @@ impl Parser {
         };
         let cluster = self.g.nodes[to].cluster;
         if let Some(from) = self.g.node(Node {
+            id: format!("note{}", self.g.nodes.len()),
             label,
             shape: Shape::Note,
             cluster,

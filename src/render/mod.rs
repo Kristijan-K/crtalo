@@ -1654,6 +1654,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         lane,
         timeline,
         chart,
+        diagram,
         source: _,
     } = e;
     let Style {
@@ -1776,6 +1777,17 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     if let Some(timeline) = timeline {
         timeline.text.hash(state);
         timeline.until.map(f32::to_bits).hash(state);
+    }
+    if let Some(diagram) = diagram {
+        diagram.text.hash(state);
+        diagram.lang.name().hash(state);
+        diagram.placed.len().hash(state);
+        for (id, at) in &diagram.placed {
+            id.hash(state);
+            at.map(f32::to_bits).hash(state);
+        }
+        diagram.direction.map(|d| d.name()).hash(state);
+        diagram.reveal.map(f32::to_bits).hash(state);
     }
 }
 

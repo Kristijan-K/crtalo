@@ -1,6 +1,7 @@
 //! Document model and the single, transactional mutation path.
 use crate::geometry;
 pub use crate::geometry::arrow_points;
+pub use crate::import::graph::Direction;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
@@ -147,6 +148,7 @@ pub const KINDS: &[&str] = &[
     "ui_navbar",
     "timeline",
     "chart",
+    "diagram",
     "scene",
 ];
 
@@ -643,6 +645,9 @@ pub struct Element {
     /// A chart's source, in the format `crate::chart` parses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart: Option<ChartData>,
+    /// A diagram block's source text and layout overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagram: Option<DiagramData>,
     /// The component master template this element is an instance of, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<crate::components::ComponentLink>,
@@ -844,6 +849,24 @@ pub struct TimelineData {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct ChartData {
     pub text: String,
+    #[serde(skip)]
+    pub reveal: Option<f32>,
+}
+
+names!(DiagramLang { Mermaid = "mermaid", D2 = "d2" });
+
+/// A diagram block's source and what the person has changed about its layout.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct DiagramData {
+    pub lang: DiagramLang,
+    pub text: String,
+    /// Positions a person dragged, by node id, as fractions of the block's box. Survive re-layout;
+    /// a node that disappears from the source loses its entry on the next save.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub placed: BTreeMap<String, [f32; 2]>,
+    /// Layout direction override; absent = the source's own (`flowchart LR`, `direction: right`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
     #[serde(skip)]
     pub reveal: Option<f32>,
 }
@@ -1124,6 +1147,7 @@ impl Element {
             "table" => (360.0, 160.0),
             "timeline" => (760.0, 520.0),
             "chart" => (640.0, 420.0),
+            "diagram" => (640.0, 420.0),
             "markdown" => (420.0, 320.0),
             _ => (160.0, 100.0),
         };
@@ -1172,7 +1196,7 @@ impl Element {
                 style.stroke = "transparent".into();
                 style.corner_radius = 0.0;
             }
-            "timeline" | "chart" => {
+            "timeline" | "chart" | "diagram" => {
                 style.stroke = "auto".into();
                 style.fill = "transparent".into();
                 style.corner_radius = 0.0;
@@ -1211,6 +1235,13 @@ impl Element {
             }),
             chart: (kind == "chart").then(|| ChartData {
                 text: crate::chart::EXAMPLE.into(),
+                reveal: None,
+            }),
+            diagram: (kind == "diagram").then(|| DiagramData {
+                lang: DiagramLang::Mermaid,
+                text: crate::diagram::EXAMPLE.into(),
+                placed: BTreeMap::new(),
+                direction: None,
                 reveal: None,
             }),
             ..Self::default()
@@ -1490,6 +1521,7 @@ fn valid_content(e: &Element) -> bool {
         "lane" => e.lane.is_some(),
         "timeline" => e.timeline.is_some(),
         "chart" => e.chart.is_some(),
+        "diagram" => e.diagram.is_some(),
         _ => true,
     };
     content
@@ -1543,6 +1575,17 @@ fn valid_content(e: &Element) -> bool {
         && e.chart
             .as_ref()
             .is_none_or(|c| c.text.chars().count() <= crate::chart::MAX_CHARS)
+        && e.diagram.as_ref().is_none_or(|d| {
+            d.text.chars().count() <= crate::diagram::MAX_CHARS
+                && d.placed.len() <= 2_000
+                && d.placed
+                    .iter()
+                    .all(|(id, at)| !id.is_empty() && id.len() <= 256 && valid_placed(at))
+        })
+}
+
+fn valid_placed(at: &[f32; 2]) -> bool {
+    at.iter().all(|v| v.is_finite() && (-1.0..=2.0).contains(v))
 }
 
 fn valid_flow(element: &Element, flow: &Flow) -> bool {

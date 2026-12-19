@@ -153,6 +153,11 @@ pub trait SourceKind: Sync {
     fn mark_point(&self, _e: &Element, _ctx: &Ctx, _id: &str) -> Option<Point> {
         None
     }
+    /// Where a mark meets a connector coming from `towards`, in world coordinates. Kinds with a
+    /// visible node shape override this to meet the node's boundary instead of its centre.
+    fn mark_toward(&self, e: &Element, ctx: &Ctx, id: &str, _towards: Point) -> Option<Point> {
+        self.mark_point(e, ctx, id)
+    }
     /// Where a mark sits in the finished picture (for callouts and pins).
     fn final_mark_point(&self, e: &Element, ctx: &Ctx, id: &str) -> Option<Point> {
         self.mark_point(e, ctx, id)
@@ -204,7 +209,11 @@ pub trait SourceKind: Sync {
 }
 
 /// Every registered source kind.
-pub const KINDS: &[&dyn SourceKind] = &[&crate::timeline::KIND, &crate::chart::KIND];
+pub const KINDS: &[&dyn SourceKind] = &[
+    &crate::timeline::KIND,
+    &crate::chart::KIND,
+    &crate::diagram::KIND,
+];
 
 /// The source kind of an element, by its `kind`.
 pub fn of(e: &Element) -> Option<&'static dyn SourceKind> {

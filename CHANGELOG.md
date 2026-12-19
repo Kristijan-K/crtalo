@@ -16,6 +16,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
+- **Editable Mermaid diagram blocks.** A `diagram` element keeps its source text and lays it out as ordinary shapes and labels when drawn: Mermaid flowchart, state, class, ER and sequence diagrams, plus pie and xychart as charts. Nodes expose marks arrows can bind to, dragged node positions survive re-layout, direction can be overridden, the block scales and centres to its box (text clamped at 9 px with an overflow badge), and source edits update the box height and refuse removing a bound node.
 - **Picture blur and pixelate foundation.** Pictures save blurred and pixelated regions (position, kind and strength), computed on the CPU once and applied to their own pixels before redactions and crop in SVG and PDF exports.
 - **Picture blur and pixelate editor tools and script API.** The image toolbar offers Blur and Pixelate with Light, Medium and Strong strengths, Alt+click removes a region, dragging shows a hatched preview, and Reset clears blur and pixelate regions; `canvas.picture` takes `blur`/`pixelate` and `strength` (light, medium, strong or 0.006–0.08). Blur and pixelate hide things from a casual look only, not a redaction.
 - **Picture blur and pixelate on screen and in every export.** The window, PNG, MP4/GIF, `canvas.look`, SVG and PDF draw the same processed pixels; while a processed picture is not ready, hidden regions show opaque grey boxes, never the original pixels.

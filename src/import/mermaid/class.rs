@@ -152,6 +152,7 @@ impl Parser {
                 let label = plain(unquote(text));
                 let cluster = self.spaces.last().copied().flatten();
                 let note = self.g.node(Node {
+                    id: format!("note{}", self.g.nodes.len()),
                     label,
                     shape: Shape::Note,
                     cluster,
@@ -204,6 +205,7 @@ impl Parser {
             return Some(v);
         }
         let v = self.g.node(Node {
+            id: id.to_owned(),
             shape: Shape::Table,
             cluster,
             ..Node::default()

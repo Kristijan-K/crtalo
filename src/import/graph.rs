@@ -1,6 +1,7 @@
 //! The neutral diagram every graph-like format parses into before layout.
 use super::colour::{self, Swatch};
 use crate::scene::{Arrowhead, Dash};
+use serde::{Deserialize, Serialize};
 
 /// The most nodes, edges and clusters one import draws. Anything past it is left out with a warning.
 pub const MAX_NODES: usize = 400;
@@ -14,7 +15,8 @@ pub const MAX_DEPTH: usize = 24;
 /// single oversized label quadratic.
 pub const MAX_LABEL: usize = 600;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Direction {
     #[default]
     Down,
@@ -24,6 +26,14 @@ pub enum Direction {
 }
 
 impl Direction {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Down => "down",
+            Self::Up => "up",
+            Self::Right => "right",
+            Self::Left => "left",
+        }
+    }
     pub fn parse(text: &str) -> Option<Self> {
         match text.trim().to_ascii_uppercase().as_str() {
             "TB" | "TD" | "V" => Some(Self::Down),
@@ -237,6 +247,8 @@ impl Paint {
 
 #[derive(Clone, Debug, Default)]
 pub struct Node {
+    /// The source identifier of the node, for marks and saved positions.
+    pub id: String,
     pub label: String,
     pub shape: Shape,
     pub role: Option<Role>,

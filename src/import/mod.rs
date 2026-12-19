@@ -1,25 +1,25 @@
 //! Detects pasted content and turns it into editable scene elements without Rune types.
 #![allow(dead_code)]
 
-mod build;
-mod chart;
+pub(crate) mod build;
+pub(crate) mod chart;
 mod code;
-mod colour;
+pub(crate) mod colour;
 mod compose;
 mod detect;
 mod excalidraw;
-mod graph;
+pub(crate) mod graph;
 mod language;
-mod layout;
+pub(crate) mod layout;
 mod markdown;
-mod mermaid;
+pub(crate) mod mermaid;
 mod openapi;
-mod preflight;
-mod route;
+pub(crate) mod preflight;
+pub(crate) mod route;
 mod sql;
 mod svg;
 pub(crate) mod table;
-mod text;
+pub(crate) mod text;
 mod timeline;
 mod to_mermaid;
 

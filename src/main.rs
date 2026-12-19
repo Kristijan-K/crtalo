@@ -23,6 +23,7 @@ pub mod components;
 mod connect;
 mod content;
 mod contrast;
+mod diagram;
 mod display;
 // Smart Import core, format readers, provenance, refresh planning and source retention.
 #[allow(dead_code)]
