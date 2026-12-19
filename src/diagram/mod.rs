@@ -18,6 +18,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 pub mod d2;
 #[cfg(test)]
 mod d2_tests;
+pub mod print;
 
 /// Characters of source one diagram block may hold.
 pub const MAX_CHARS: usize = 200_000;

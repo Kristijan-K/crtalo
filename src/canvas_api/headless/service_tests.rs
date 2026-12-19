@@ -901,3 +901,79 @@ fn connector_flow_runs_through_shapes_revise_and_query_on_both_engines() {
     });
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn diagram_source_prints_shapes_and_blocks_read_only_on_both_engines() {
+    let root = scratch("diagram-source");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(
+            &s,
+            "return crtalo.open({title: 'Diagram source', mode: 'diagram'})",
+        );
+        let id = opened["id"].as_str().unwrap().to_owned();
+        let revision = opened["revision"].as_u64().unwrap();
+        let (answer, error) = script(
+            &s,
+            json!({
+                "id": id,
+                "revision": revision,
+                "code": "canvas.shapes({shapes:[{id:'a',kind:'rect',at:[40,40],box:[120,70],label:'Alpha'},{id:'b',kind:'diamond',at:[260,40],box:[120,70],label:'Beta'}],arrows:[{id:'ab',from:'a',to:'b',label:'goes'}]}); return canvas.ids()",
+            }),
+        );
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        let revision = answer["revision"].as_u64().unwrap();
+        let (read, error) = script(
+            &s,
+            json!({
+                "id": id,
+                "revision": revision,
+                "code": "const shapesMermaid = canvas.diagram_source({ids:['a','b','ab'], lang:'mermaid'}); const shapesD2 = canvas.diagram_source({ids:['a','b','ab'], lang:'d2'}); const one = canvas.diagram_source({element_id:'a', lang:'d2'}); return {shapesMermaid, shapesD2, one, ids: canvas.ids()}",
+            }),
+        );
+        assert!(!error && read["ok"] == true, "{engine}: {read}");
+        assert_eq!(
+            read["revision"].as_u64(),
+            Some(revision),
+            "{engine}: a read-only call keeps the revision"
+        );
+        let value = &read["value"];
+        let mermaid = value["shapesMermaid"]["text"].as_str().unwrap();
+        assert!(
+            mermaid.starts_with("flowchart ")
+                && mermaid.contains("Alpha")
+                && mermaid.contains("goes"),
+            "{engine}: {mermaid}"
+        );
+        let d2 = value["shapesD2"]["text"].as_str().unwrap();
+        assert!(
+            d2.contains("direction:") && d2.contains("Alpha") && d2.contains("Beta"),
+            "{engine}: {d2}"
+        );
+        assert!(
+            value["one"]["text"].as_str().unwrap().contains("Alpha"),
+            "{engine}: {value}"
+        );
+        assert!(
+            value["shapesMermaid"]["warnings"].is_array(),
+            "{engine}: {value}"
+        );
+        assert_eq!(
+            value["ids"].as_array().unwrap().len(),
+            3,
+            "{engine}: {value}"
+        );
+        // An unknown id is refused and changes nothing.
+        let (bad, error) = script(
+            &s,
+            json!({
+                "id": id,
+                "revision": revision,
+                "code": "return canvas.diagram_source({ids:['missing']})",
+                "on_error": "rollback"
+            }),
+        );
+        assert!(error || bad["ok"] == false, "{engine}: {bad}");
+    });
+    let _ = fs::remove_dir_all(&root);
+}
