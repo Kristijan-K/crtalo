@@ -48,6 +48,25 @@ the viewer toolbar says GPU is unavailable with the reason.
 
   With no file it shows an embedded smoke drawing.
 
+## Live rooms (milestones B–D, browser side)
+
+With a `#v1.<link-id>.<base64url-secret>` fragment the viewer joins the service's
+`/v1/live` room over a same-origin WebSocket (JS bridge, exponential-backoff
+reconnect): Welcome snapshot, live commits, presence (yours out, peers' cursors and
+selections drawn in per-peer colours), and AssetGet fetching for referenced images.
+Edits submit one at a time (the service requires `base_seq` to equal its current
+sequence): tap/drag to create rects and ovals, bound arrows, pen strokes and text
+(text sheet on tap; tap a text element to edit it), drag to move, corner handle to
+resize, Delete, and per-user Undo/Redo. View-only rooms show navigation only;
+a downgrade revokes pending edits in place. After a reconnect, preserved edits are
+never resent silently — the toolbar offers Resend/Discard. `web/mock_server.py` is
+a stdlib test double for local checks; the real service is the integration target.
+
+One packaging note: the service sends `script-src 'self'`, so the boot code lives in
+external `boot.js`, never inline. A loopback service restart moves the ephemeral
+web port, so a browser tab cannot reconnect to the old origin after one — reopen
+the invitation link (public tunnel origins are stable across restarts).
+
 ## Limitations (milestone A)
 
 - View only. There is no editing, saving, live sharing or agent access, by design;
@@ -66,9 +85,9 @@ the viewer toolbar says GPU is unavailable with the reason.
   shared subset); the document types they produce still parse and render.
 ## Measured locally (2026-12-19, this machine, desktop Chrome)
 
-- Release build: wasm 18,236,495 bytes raw / 6,577,373 gzip, `app.js` 29 KB gzip,
-  Inter fonts 436 KB gzip — about 7.0 MB on the wire with gzip hosting, roughly
-  2.8 s of transfer at 20 Mbps before compile/start. (Still large: the wasm carries
+- Release build: wasm 18,927,464 bytes raw / 6,774,398 gzip, `app.js` 29 KB gzip,
+  Inter fonts 436 KB gzip — about 7.2 MB on the wire with gzip hosting, roughly
+  2.9 s of transfer at 20 Mbps before compile/start. (Still large: the wasm carries
   Rune's full default feature set plus the shared import/chart/diagram code;
   `wasm-opt -Oz` was not installed here and is the obvious next trim.)
 - Warm-cache first frame on loopback: under 1 s to the first drawn frame; the wasm
@@ -83,11 +102,21 @@ the viewer toolbar says GPU is unavailable with the reason.
   (drag pan, Fit/−/+ buttons, file picker callback, drag-drop load) was exercised in
   the browser; pinch itself was not synthesized — it arrives through the same
   `on_magnify` handler the buttons' zoom uses.
-- Dense fixture (1,000 elements) pan: small scenes produced no long tasks; the dense
-  scene's drag produced one ~104 ms long task on the release build (the settle
-  rebuild) with the remaining frames under the 50 ms long-task threshold on this
-  desktop. That does not meet the proposed p95 ≤ 33 ms phone budget as measured —
-  expect a miss on a real phone until the viewer gets the editor's tile cache, and
-  treat the phone number as unverified (emulation only, this machine is fast).
-- Verified by desktop Chrome (emulated phone viewport included); a physical phone is
-  still to be checked before any sharing milestone.
+- Dense fixture (1,000 elements) pan: small scenes produced no long tasks. With the
+  tile layer on the release build, a dense drag still produced nineteen 50-100 ms
+  long tasks (one per tool step) on this desktop — the tile cache did not deliver
+  the expected win in this harness (per-step range remounts are the suspect;
+  profiling that path is the next performance step). That does not meet the
+  proposed p95 <= 33 ms phone budget as measured — expect a miss on a real phone
+  until it is profiled, and treat the phone number as unverified (emulation only,
+  this machine is fast). Cold loopback transfer of the 18.9 MB wasm took ~0.35 s;
+  warm reload to first frame was <0.9 s including tool overhead.
+- Interop verified 2026-12-19 against the real service (binary from the
+  web-room-livefix tree, rev 9764c66) on loopback and once through a temporary
+  public OpenTunnel route (torn down immediately after; synthetic drawing only):
+  two tabs edited one room with broadcast, move/resize/text/pen/arrow/delete/
+  undo/redo committed and saved to the drawing file, downgrade to view-only and
+  re-escalation handled live, service-restart rejoin via a fresh link verified.
+  Pinch was not synthesized (trusted-event bridges ignore synthetic gestures;
+  the magnify handler path is unit-tested). A physical phone is still to be
+  checked before any sharing milestone.
