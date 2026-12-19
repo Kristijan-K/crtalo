@@ -3597,6 +3597,13 @@ impl AppState {
         e.style.opacity = self.defaults.opacity;
         e.style.dash = self.defaults.dash;
         e.style.route = self.defaults.route;
+        e.style.corner_radius = self.defaults.corner_radius;
+        e.style.smart_grid = self.defaults.smart_grid;
+        e.style.grid_step = self.defaults.grid_step;
+        e.style.line_spacing = self.defaults.line_spacing;
+        e.style.clearance = self.defaults.clearance;
+        e.style.avoid_crossings = self.defaults.avoid_crossings;
+        e.style.line_jump = self.defaults.line_jump;
         e.style.arrow_start = self.defaults.arrow_start;
         e.style.arrow_end = self.defaults.arrow_end;
         e
