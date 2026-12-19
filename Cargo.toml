@@ -22,7 +22,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "time", "io-util", "signal"] }
 iroh = "1.7"
-axum = "0.8"
+# `ws` serves the browser guests' WebSocket (`/v1/live`, src/collab/web.rs); the loopback
+# owner API in service.rs uses the same crate without it.
+axum = { version = "0.8", features = ["ws"] }
+# Splits the WebSocket halves in web.rs (already in the lock as an axum dependency).
+futures-util = "0.3"
+# Browser delivery (milestone C): the reviewed OpenTunnel SDK, pinned by revision
+# (docs/next/web-share.md). Its crates.io 0.7.0 sources are identical; the git pin is the
+# reference the design reviewed. Used only when the owner opts in (CRTALO_WEB_PROVIDER).
+opentunnel = { git = "https://github.com/anomalyco/opentunnel", rev = "2a550bf14c1f60ba41fe0ff484d8e3bceb42c5e5" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
@@ -51,6 +59,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13.2", features = ["xinput", "randr"] }
+
+[dev-dependencies]
+# WebSocket client for the browser-guest tests in src/collab/web_tests.rs (same stack axum serves).
+tokio-tungstenite = "0.29"
 
 [profile.dev]
 debug = 0

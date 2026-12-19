@@ -118,6 +118,139 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         card = card.child(small(p, reason).wrap());
     }
 
+    if owner && let Some(link_row) = s.active_link() {
+        let id = link_row.id.clone();
+        if link_row.web_enabled {
+            card = card.child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .items_center()
+                    .child(small(p, "Browser access").grow(1.0))
+                    .child(
+                        button(p, "Copy web link", true)
+                            .key("share-web-copy")
+                            .on_press(move |s: &mut AppState| {
+                                s.share_links_run(crate::app::share_links::LinkOp::WebTicket(
+                                    id.clone(),
+                                ))
+                            }),
+                    ),
+            );
+            let can_edit = link_row.web_can_edit;
+            let id2 = link_row.id.clone();
+            let id2_ro = link_row.id.clone();
+            card = card.child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .items_center()
+                    .child(small(p, "Browser guests").grow(1.0))
+                    .child(
+                        button(p, "Can edit", can_edit)
+                            .key("share-web-rw")
+                            .on_press(move |s: &mut AppState| {
+                                s.share_links_run(crate::app::share_links::LinkOp::SetWebAccess {
+                                    id: id2.clone(),
+                                    can_edit: true,
+                                })
+                            }),
+                    )
+                    .child(
+                        button(p, "View only", !can_edit)
+                            .key("share-web-ro")
+                            .on_press(move |s: &mut AppState| {
+                                s.share_links_run(crate::app::share_links::LinkOp::SetWebAccess {
+                                    id: id2_ro.clone(),
+                                    can_edit: false,
+                                })
+                            }),
+                    ),
+            );
+            let id3 = link_row.id.clone();
+            let id3_off = link_row.id.clone();
+            card = card.child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .items_center()
+                    .child(
+                        small(
+                            p,
+                            "Anyone with the web link can read this drawing in a browser.",
+                        )
+                        .grow(1.0)
+                        .wrap(),
+                    )
+                    .child(button(p, "Rotate", false).key("share-web-rotate").on_press(
+                        move |s: &mut AppState| {
+                            s.share_links_run(crate::app::share_links::LinkOp::RotateWeb(
+                                id3.clone(),
+                            ))
+                        },
+                    ))
+                    .child(button(p, "Turn off", false).key("share-web-off").on_press(
+                        move |s: &mut AppState| {
+                            s.share_links_run(crate::app::share_links::LinkOp::DisableWeb(
+                                id3_off.clone(),
+                            ))
+                        },
+                    )),
+            );
+            let id4 = link_row.id.clone();
+            let tunnel_on = link_row.web_tunnel;
+            let tunnel_label = if link_row.web_tunnel {
+                format!("Published · {}", link_row.web_status)
+            } else {
+                "Publish via tunnel".to_owned()
+            };
+            card = card.child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .items_center()
+                    .child(small(p, tunnel_label).grow(1.0))
+                    .child(
+                        button(
+                            p,
+                            if link_row.web_tunnel {
+                                "Unpublish"
+                            } else {
+                                "Publish"
+                            },
+                            false,
+                        )
+                        .key("share-web-tunnel")
+                        .on_press(move |s: &mut AppState| {
+                            s.share_links_run(crate::app::share_links::LinkOp::SetWebTunnel {
+                                id: id4.clone(),
+                                on: !tunnel_on,
+                            })
+                        }),
+                    ),
+            );
+        } else {
+            let id = link_row.id.clone();
+            card = card.child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .items_center()
+                    .child(small(p, "Browser access").grow(1.0))
+                    .child(
+                        button(p, "Enable browser…", true)
+                            .key("share-web-enable")
+                            .on_press(move |s: &mut AppState| {
+                                s.share_links_run(crate::app::share_links::LinkOp::EnableWeb {
+                                    id: id.clone(),
+                                    can_edit: false,
+                                })
+                            }),
+                    ),
+            );
+        }
+    }
+
     card = card.child(el().w_full().h(1.0).fill(p.border));
     card = card.child(small(p, format!("PARTICIPANTS ({})", s.people_count())));
 

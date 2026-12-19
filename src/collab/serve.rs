@@ -261,7 +261,11 @@ pub async fn serve_admitted(
 
 /// Forgets a peer whose connection has ended. Only the sender this connection registered is removed,
 /// so a newer connection of the same peer keeps its place. The room is told only if the peer left.
-fn leave(io: &RoomIo, peer_id: &str, own_tx: &tokio_mpsc::WeakUnboundedSender<ControlMsg>) {
+pub(crate) fn leave(
+    io: &RoomIo,
+    peer_id: &str,
+    own_tx: &tokio_mpsc::WeakUnboundedSender<ControlMsg>,
+) {
     let removed = {
         let was_current = io.peers.lock().is_ok_and(|mut map| {
             let current = map
@@ -334,7 +338,7 @@ fn is_owner(io: &RoomIo, peer_id: &str) -> bool {
 }
 
 /// Reads and answers one peer's relay messages until the peer leaves.
-fn handle_peer_message(peer_id: &str, msg: ControlMsg, io: &RoomIo) {
+pub(crate) fn handle_peer_message(peer_id: &str, msg: ControlMsg, io: &RoomIo) {
     let room = &io.room;
     let peers_tx = &io.peers;
     let events_tx = &io.events;

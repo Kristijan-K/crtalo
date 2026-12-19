@@ -8,8 +8,9 @@
 //! followed or panicked on. This module changes records and nothing else: it opens no connection
 //! and does not touch drawings.
 
-use super::{AccessMode, PersistentTicket, unix_now_ms};
+use super::{AccessMode, PersistentTicket, is_false, unix_now_ms};
 use crate::persistence;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::{EndpointId, RelayUrl, SecretKey};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -58,6 +59,47 @@ impl Lifetime {
             )),
         }
     }
+}
+
+/// The most a browser guest of this link may ever do (docs/next/web-share.md milestones B/D).
+/// It is a ceiling, not a grant by itself: a browser guest may edit only while the room itself
+/// is editable, the drawing needs no features it lacks, and this ceiling is `can_edit`.
+/// Missing in old records means browser access is off (`web_secret` absent).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebAccess {
+    #[default]
+    ViewOnly,
+    CanEdit,
+}
+
+impl WebAccess {
+    /// The word the APIs and the wire use.
+    pub fn word(self) -> &'static str {
+        match self {
+            WebAccess::ViewOnly => "view_only",
+            WebAccess::CanEdit => "can_edit",
+        }
+    }
+
+    /// Reads `view_only` or `can_edit`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match text {
+            "view_only" => Ok(WebAccess::ViewOnly),
+            "can_edit" => Ok(WebAccess::CanEdit),
+            other => Err(format!(
+                "web access must be view_only or can_edit, not {other:?}"
+            )),
+        }
+    }
+}
+
+fn web_access_is_default(access: &WebAccess) -> bool {
+    *access == WebAccess::ViewOnly
+}
+
+fn u64_is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// Whether a link is served. A paused link refuses every join until it is resumed.
@@ -114,6 +156,24 @@ pub struct LinkRecord {
     pub rotation: u32,
     /// The lifetime **Renew** restarts the expiry with, in days.
     pub lifetime_days: u32,
+    /// A browser guest's independent secret (32 bytes), separate from the native link's.
+    /// Absent means browser access is off; a record written before browser access existed
+    /// has no field here and reads the same way. Stored owner-only with the rest of the record
+    /// and never printed (see the `Debug` impl) or put in a list reply.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "opt_b64_32")]
+    pub web_secret: Option<[u8; 32]>,
+    /// The browser permission ceiling. Effective browser access also needs the room itself
+    /// to be editable (see [`WebAccess`]).
+    #[serde(default, skip_serializing_if = "web_access_is_default")]
+    pub web_access: WebAccess,
+    /// Bumped when the web secret is created, rotated or cleared, so a session admitted
+    /// under an older web credential can be told it is over even before it reconnects.
+    #[serde(default, skip_serializing_if = "u64_is_zero")]
+    pub web_generation: u64,
+    /// The owner opted in to publishing this link's browser address through the tunnel
+    /// provider (milestone C). Off by default; the native link is unaffected either way.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub web_tunnel: bool,
 }
 
 fn default_max_guests() -> u32 {
@@ -132,6 +192,10 @@ impl fmt::Debug for LinkRecord {
             .field("expires_unix_ms", &self.expires_unix_ms)
             .field("secret", &"<redacted>")
             .field("owner_secret", &"<redacted>")
+            .field("web_secret", &self.web_secret.map(|_| "<redacted>"))
+            .field("web_access", &self.web_access)
+            .field("web_generation", &self.web_generation)
+            .field("web_tunnel", &self.web_tunnel)
             .finish()
     }
 }
@@ -148,6 +212,23 @@ impl LinkRecord {
         } else {
             LinkStatus::Active
         }
+    }
+
+    /// Whether browser guests may join this link at all.
+    pub fn web_enabled(&self) -> bool {
+        self.web_secret.is_some()
+    }
+
+    /// The `#v1.<link-id>.<base64url-secret>` fragment a browser guest opens at the web
+    /// origin. The secret is in the fragment, never a request URL; the page reads it into
+    /// memory and clears it from the address bar.
+    pub fn web_fragment(&self) -> Option<String> {
+        let secret = self.web_secret?;
+        Some(format!(
+            "#v1.{}.{}",
+            self.id,
+            URL_SAFE_NO_PAD.encode(secret)
+        ))
     }
 
     /// The `crtalo://join/…` link (ticket version 2) that names this link on `endpoint`. It
@@ -227,6 +308,10 @@ impl LinkStore {
             last_join_unix_ms: None,
             rotation: 0,
             lifetime_days: lifetime.days(),
+            web_secret: None,
+            web_access: WebAccess::ViewOnly,
+            web_generation: 0,
+            web_tunnel: false,
         };
         let path = links.join(format!("{}.json", record.id));
         let _lock = persistence::lock_document(&path)?;
@@ -294,6 +379,59 @@ impl LinkStore {
     pub fn set_access(&self, id: &str, access: AccessMode) -> Result<LinkRecord, String> {
         self.update(id, |record| {
             record.access = access;
+            Ok(())
+        })
+    }
+
+    /// Turns browser access on with a fresh independent secret and the given ceiling.
+    /// Enabling an already-enabled link rotates the secret, so an old browser URL stops
+    /// working the moment it is re-enabled. The native secret is untouched.
+    pub fn enable_web(&self, id: &str, access: WebAccess) -> Result<LinkRecord, String> {
+        self.update(id, |record| {
+            record.web_secret = Some(random_secret());
+            record.web_access = access;
+            record.web_generation = record.web_generation.saturating_add(1);
+            Ok(())
+        })
+    }
+
+    /// Turns browser access off and forgets its secret. Connected browser guests are ended
+    /// by the service host; native guests are unaffected.
+    pub fn disable_web(&self, id: &str) -> Result<LinkRecord, String> {
+        self.update(id, |record| {
+            record.web_secret = None;
+            record.web_access = WebAccess::ViewOnly;
+            record.web_generation = record.web_generation.saturating_add(1);
+            Ok(())
+        })
+    }
+
+    /// Gives browser access a new secret while leaving it enabled. The old browser URL
+    /// stops working; connected browser guests are ended by the service host.
+    pub fn rotate_web(&self, id: &str) -> Result<LinkRecord, String> {
+        self.update(id, |record| {
+            if record.web_secret.is_none() {
+                return Err("Browser access is not enabled for this link".into());
+            }
+            record.web_secret = Some(random_secret());
+            record.web_generation = record.web_generation.saturating_add(1);
+            Ok(())
+        })
+    }
+
+    /// Changes the browser permission ceiling without touching the web secret.
+    pub fn set_web_access(&self, id: &str, access: WebAccess) -> Result<LinkRecord, String> {
+        self.update(id, |record| {
+            record.web_access = access;
+            Ok(())
+        })
+    }
+
+    /// Publishes (or stops publishing) this link's browser address through the tunnel
+    /// provider. The web secret itself is untouched.
+    pub fn set_web_tunnel(&self, id: &str, on: bool) -> Result<LinkRecord, String> {
+        self.update(id, |record| {
+            record.web_tunnel = on;
             Ok(())
         })
     }
@@ -1162,6 +1300,38 @@ pub(crate) mod b64_32 {
     }
 }
 
+/// [`b64_32`] for an optional secret: absent (browser access off) writes nothing.
+pub(crate) mod opt_b64_32 {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        value: &Option<[u8; 32]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(secret) => serializer.serialize_str(&URL_SAFE_NO_PAD.encode(secret)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<[u8; 32]>, D::Error> {
+        let text = Option::<String>::deserialize(deserializer)?;
+        let Some(text) = text else {
+            return Ok(None);
+        };
+        let bytes = URL_SAFE_NO_PAD
+            .decode(text.trim_end_matches('='))
+            .map_err(D::Error::custom)?;
+        <[u8; 32]>::try_from(bytes.as_slice())
+            .map(Some)
+            .map_err(|_| D::Error::custom("a web secret must be 32 bytes"))
+    }
+}
+
 mod access_json {
     use super::AccessMode;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -1316,6 +1486,75 @@ mod tests {
         );
         assert!(f.store.get("lnk_../../etc").is_err());
         assert!(f.store.revoke("../escape").is_err());
+    }
+
+    #[test]
+    fn a_record_without_web_fields_is_browser_access_off_and_round_trips() {
+        let f = Fixture::new();
+        let rec = f.create();
+        let text = std::fs::read_to_string(f.record_file(&rec.id)).unwrap();
+        assert!(
+            !text.contains("web_"),
+            "a fresh record carries no web fields: {text}"
+        );
+        let without: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let read_back: LinkRecord = serde_json::from_value(without).unwrap();
+        assert!(!read_back.web_enabled());
+        assert_eq!(read_back.web_access, WebAccess::ViewOnly);
+        assert_eq!(read_back.web_generation, 0);
+        assert!(read_back.web_fragment().is_none());
+    }
+
+    #[test]
+    fn enable_rotate_and_disable_web_rotate_the_independent_secret() {
+        let f = Fixture::new();
+        let rec = f.create();
+        let native_secret = rec.secret;
+
+        let enabled = f.store.enable_web(&rec.id, WebAccess::CanEdit).unwrap();
+        assert!(enabled.web_enabled());
+        assert_eq!(enabled.web_access, WebAccess::CanEdit);
+        assert_eq!(enabled.web_generation, 1);
+        assert_eq!(
+            enabled.secret, native_secret,
+            "the native secret is untouched"
+        );
+        let fragment = enabled.web_fragment().unwrap();
+        assert!(
+            fragment.starts_with(&format!("#v1.{}.", rec.id)),
+            "{fragment}"
+        );
+        assert!(
+            !format!("{enabled:?}").contains(&fragment),
+            "debug redacts it"
+        );
+
+        let rotated = f.store.rotate_web(&rec.id).unwrap();
+        assert_eq!(rotated.web_generation, 2);
+        assert_ne!(rotated.web_secret, enabled.web_secret);
+        assert_ne!(rotated.web_fragment(), enabled.web_fragment());
+
+        // Re-enabling rotates too, and sets the ceiling.
+        let reenabled = f.store.enable_web(&rec.id, WebAccess::ViewOnly).unwrap();
+        assert_eq!(reenabled.web_generation, 3);
+        assert_ne!(reenabled.web_secret, rotated.web_secret);
+        assert_eq!(reenabled.web_access, WebAccess::ViewOnly);
+
+        let disabled = f.store.disable_web(&rec.id).unwrap();
+        assert!(!disabled.web_enabled());
+        assert_eq!(disabled.web_generation, 4);
+        assert_eq!(disabled.access, rec.access);
+        assert!(
+            f.store.rotate_web(&rec.id).is_err(),
+            "nothing to rotate while off"
+        );
+
+        let ceiling = f.store.set_web_access(&rec.id, WebAccess::CanEdit).unwrap();
+        assert_eq!(ceiling.web_access, WebAccess::CanEdit);
+        assert_eq!(
+            ceiling.web_generation, 4,
+            "the ceiling alone is not a new credential"
+        );
     }
 
     #[test]

@@ -489,6 +489,17 @@ pub fn run() -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     rt.block_on(async move {
+        // The browser listener's setup, from the environment: CRTALO_WEB_DIR is the static
+        // build folder, CRTALO_WEB_ORIGIN the exact public origin a tunnel presents, and
+        // CRTALO_WEB_BIND where to listen (loopback only; default an ephemeral loopback port).
+        match web_config_from_env() {
+            Ok(config) => {
+                if let Err(e) = share.set_web_config(config).await {
+                    eprintln!("Crtalo service: browser access is off: {e}");
+                }
+            }
+            Err(e) => eprintln!("Crtalo service: browser access is off: {e}"),
+        }
         if let Err(e) = share.start().await {
             eprintln!("Crtalo service: persistent share links are off: {e}");
         }
@@ -515,6 +526,36 @@ fn share_store(explicit_data_dir: Option<&FsPath>) -> crate::collab::links::Link
 
 /// How long the service gives its share rooms to save and release before it exits.
 const SHARE_STOP_WITHIN: Duration = Duration::from_secs(3);
+
+/// The browser listener's configuration from `CRTALO_WEB_DIR` / `CRTALO_WEB_ORIGIN` /
+/// `CRTALO_WEB_BIND` (see `collab/web.rs` for the provider interface these feed).
+fn web_config_from_env() -> Result<crate::collab::web::WebConfig, String> {
+    let mut config = crate::collab::web::WebConfig {
+        static_dir: std::env::var_os("CRTALO_WEB_DIR").map(PathBuf::from),
+        allowed_origin: std::env::var("CRTALO_WEB_ORIGIN")
+            .ok()
+            .filter(|v| !v.is_empty()),
+        provider: crate::collab::web_provider::ProviderKind::parse(
+            std::env::var("CRTALO_WEB_PROVIDER")
+                .as_deref()
+                .unwrap_or("off"),
+        )?,
+        provider_api: std::env::var("CRTALO_WEB_API")
+            .ok()
+            .filter(|v| !v.is_empty()),
+        provider_dir: std::env::var_os("CRTALO_WEB_PROFILE_DIR").map(PathBuf::from),
+        ..Default::default()
+    };
+    if let Ok(bind) = std::env::var("CRTALO_WEB_BIND")
+        && !bind.is_empty()
+    {
+        config.bind = bind
+            .parse()
+            .map_err(|_| format!("CRTALO_WEB_BIND {bind:?} is not a socket address"))?;
+    }
+    config.validate()?;
+    Ok(config)
+}
 
 /// Resolves when the service is asked to stop: SIGTERM or SIGINT on unix, Ctrl+C elsewhere.
 async fn shutdown_signal() {
@@ -1320,6 +1361,14 @@ fn share_router(api: ShareApi) -> Router {
         .route("/share/links/{id}/link", get(share_ticket))
         .route("/share/links/{id}/renew", post(share_renew))
         .route("/share/links/{id}/rotate", post(share_rotate))
+        .route(
+            "/share/links/{id}/web",
+            get(share_web_get)
+                .post(share_web_enable)
+                .delete(share_web_disable),
+        )
+        .route("/share/links/{id}/web/rotate", post(share_web_rotate))
+        .route("/share/web/teardown-profile", post(share_web_teardown))
         .route("/share/links/{id}/kick/{peer}", post(share_kick))
         .route("/share/stop-all", post(share_stop_all))
         .with_state(api)
@@ -1350,6 +1399,14 @@ fn share_link_json(view: &crate::collab::service_host::LinkView) -> Value {
         "drawing": r.drawing,
         "state": match r.state { LinkState::Active => "active", LinkState::Paused => "paused" },
         "access": access_name(r.access),
+        // Browser access: enabled/access only — the web secret (and the URL carrying it) is
+        // never in a list reply; enable/rotate replies carry `web_url` once.
+        "web_enabled": r.web_enabled(),
+        "web_access": r.web_access.word(),
+        "web_tunnel": r.web_tunnel,
+        "web_status": view.web_status,
+        "web_origin": view.web_origin,
+        "web_listener": view.web_listener,
         "status": view.status.label(),
         "created_unix_ms": r.created_unix_ms,
         "expires_unix_ms": r.expires_unix_ms,
@@ -1363,7 +1420,8 @@ fn share_link_json(view: &crate::collab::service_host::LinkView) -> Value {
             .map(|p| json!({
                 "id": p.id,
                 "name": p.name,
-                "transport": transport_name(p.transport),
+                "transport": if p.web { "web" } else { transport_name(p.transport) },
+                "web": p.web,
                 "owner": p.owner,
             }))
             .collect::<Vec<_>>(),
@@ -1390,8 +1448,31 @@ struct ShareCreate {
 struct SharePatch {
     state: Option<String>,
     access: Option<String>,
+    web_access: Option<String>,
+    web_tunnel: Option<bool>,
     label: Option<String>,
     max_guests: Option<u32>,
+}
+
+#[derive(Default, Deserialize)]
+struct ShareWebEnable {
+    /// `view_only` (the default) or `can_edit`: the browser ceiling. Effective browser
+    /// editing also needs the room itself to be editable.
+    access: Option<String>,
+    /// Publish the browser address through the tunnel provider (explicit opt-in).
+    tunnel: Option<bool>,
+}
+
+/// The link's JSON with its one-time browser URL added (enable/rotate replies only).
+fn share_web_reply(s: &ShareApi, id: &str, url: String) -> Response {
+    match s.share.view(id) {
+        Ok(view) => {
+            let mut body = share_link_json(&view);
+            body["web_url"] = json!(url);
+            Json(body).into_response()
+        }
+        Err(e) => share_failed(e),
+    }
 }
 
 async fn share_list(State(s): State<ShareApi>, headers: HeaderMap) -> Response {
@@ -1512,6 +1593,13 @@ async fn share_patch(
             let access = crate::collab::service_host::parse_access(text)?;
             s.share.set_access(&id, access)?;
         }
+        if let Some(text) = &req.web_access {
+            let access = crate::collab::links::WebAccess::parse(text)?;
+            s.share.set_web_access(&id, access)?;
+        }
+        if let Some(on) = req.web_tunnel {
+            s.share.set_web_tunnel(&id, on).await?;
+        }
         match req.state.as_deref() {
             None => {}
             Some("paused") => {
@@ -1554,6 +1642,107 @@ async fn share_rotate(
         return denied;
     }
     match s.share.rotate(&id).await {
+        Ok(_) => share_view_reply(&s, &id),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_web_enable(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    let req: ShareWebEnable = if body.is_empty() {
+        ShareWebEnable::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(req) => req,
+            Err(e) => return share_failed(e.to_string()),
+        }
+    };
+    let access = match req.access.as_deref() {
+        None => crate::collab::links::WebAccess::ViewOnly,
+        Some(text) => match crate::collab::links::WebAccess::parse(text) {
+            Ok(access) => access,
+            Err(e) => return share_failed(e),
+        },
+    };
+    match s.share.enable_web(&id, access).await {
+        Ok((_, _)) => {
+            if req.tunnel == Some(true)
+                && let Err(e) = s.share.set_web_tunnel(&id, true).await
+            {
+                return share_failed(e);
+            }
+            let record = s.share.store().get(&id);
+            match record {
+                Ok(record) => share_web_reply(&s, &id, s.share.web_url(&record)),
+                Err(e) => share_failed(e),
+            }
+        }
+        Err(e) => share_failed(e),
+    }
+}
+
+/// Tears the tunnel provider profile down (server tunnel deleted, local credentials
+/// removed). Token-only owner API; reported errors keep the local profile intact.
+async fn share_web_teardown(State(s): State<ShareApi>, headers: HeaderMap) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.teardown_web_profile().await {
+        Ok(()) => Json(json!({ "torn_down": true })).into_response(),
+        Err(e) => share_failed(e),
+    }
+}
+
+/// The link's current browser URL, for the owner's own "Copy web link". Token-only local
+/// API (an Origin header is refused), like the native ticket endpoint.
+async fn share_web_get(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.store().get(&id) {
+        Ok(record) if record.web_enabled() => {
+            let url = s.share.web_url(&record);
+            share_web_reply(&s, &id, url)
+        }
+        Ok(_) => share_failed("Browser access is not enabled for this link".into()),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_web_rotate(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.rotate_web(&id).await {
+        Ok((_, url)) => share_web_reply(&s, &id, url),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_web_disable(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.disable_web(&id).await {
         Ok(_) => share_view_reply(&s, &id),
         Err(e) => share_failed(e),
     }
