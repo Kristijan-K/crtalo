@@ -103,7 +103,7 @@ A **Diagram block** keeps its Mermaid or D2 source as one element and draws ordi
 
 ### In the editor
 
-Insert one with the Insert menu (`/` then `G`) or paste the source; the paste chooser offers **Diagram block** by default and **Shapes** beside it for the loose import. The source is editable: double-click the block or press Ctrl+E, with a debounced live preview while typing and parse errors shown in the editor. The block bar switches direction, re-lays out dragged nodes, fits the box to the diagram, copies source text, shows warnings and converts to loose shapes in one undo step. With a block selected, click a node inside it to drag or arrow-nudge that node; placed positions survive source edits and external arrows bind with `{id: block, mark: node id}`. In the Layers list an unlabelled block reads for example `Diagram · Mermaid flowchart`.
+Insert one with the Insert menu (`/` then `G`) or paste the source; the paste chooser offers **Diagram block** by default and **Shapes** beside it for the loose import. The source is editable: double-click the block or press Ctrl+E, with a debounced live preview while typing and parse errors shown in the editor. The block bar switches direction, re-lays out dragged nodes, fits the box to the diagram, converts between Mermaid and D2 source with the printers (one undo step, keeping dragged positions; charts are refused), copies source text, shows warnings and converts to loose shapes in one undo step. With a block selected, click a node inside it to drag or arrow-nudge that node; placed positions survive source edits and external arrows bind with `{id: block, mark: node id}`. In the Layers list an unlabelled block reads for example `Diagram · Mermaid flowchart`.
 
 ### From a program
 

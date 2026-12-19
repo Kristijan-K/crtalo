@@ -237,6 +237,87 @@ impl AppState {
         true
     }
 
+    /// Rewrites the selected block's source in the other diagram language with the DS5
+    /// printers, keeping node ids and dragged positions. One undo step; a chart that cannot be
+    /// written in the target language, a parse error or a locked block is refused unchanged.
+    pub fn diagram_convert_language(&mut self) -> bool {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return false;
+        }
+        let (id, lang, text, _hand) = match self.selected_diagram_source() {
+            Ok(found) => found,
+            Err(error) => {
+                self.error = Some(error);
+                return false;
+            }
+        };
+        let target = match lang {
+            DiagramLang::Mermaid => DiagramLang::D2,
+            DiagramLang::D2 => DiagramLang::Mermaid,
+        };
+        let (model, _) = match crate::diagram::parse(lang, &text) {
+            Ok(found) => found,
+            Err(err) => {
+                self.error = Some(err.full());
+                return false;
+            }
+        };
+        let printed = match crate::diagram::print::print(&model, target) {
+            Ok(printed) => printed,
+            Err(error) => {
+                self.error = Some(error);
+                return false;
+            }
+        };
+        let mut next = self.store.document.clone();
+        let Some(index) = next
+            .elements
+            .iter()
+            .position(|e| e.id == id && e.kind == "diagram")
+        else {
+            self.error = Some("The diagram block no longer exists.".into());
+            return false;
+        };
+        let Some(kind) = crate::source_element::of(&next.elements[index]) else {
+            return false;
+        };
+        let before_marks = {
+            let ctx = Ctx::new(Some(&next), false);
+            kind.mark_ids(&next.elements[index], &ctx)
+        };
+        let Some(data) = next.elements[index].diagram.as_mut() else {
+            return false;
+        };
+        data.lang = target;
+        if let Err(err) = kind.set_source(&mut next.elements[index], printed) {
+            self.error = Some(err.full());
+            return false;
+        }
+        let after_marks = {
+            let ctx = Ctx::new(Some(&next), false);
+            kind.mark_ids(&next.elements[index], &ctx)
+        };
+        if let Err(error) =
+            crate::diagram::check_removed_marks(&next, &id, &before_marks, &after_marks)
+        {
+            self.error = Some(error);
+            return false;
+        }
+        if let Err(error) = next.validate() {
+            self.error = Some(format!("Converted diagram is invalid: {error}"));
+            return false;
+        }
+        if !self.commit(next) {
+            return false;
+        }
+        self.error = None;
+        self.status = format!(
+            "Converted diagram to {}",
+            Self::diagram_language_name(target)
+        );
+        true
+    }
+
     /// Copies the selected diagram block's source text to the system clipboard.
     pub fn diagram_copy_source(&mut self, tx: &mut Tx) {
         let Ok((_, _, text, _)) = self.selected_diagram_source() else {
@@ -341,6 +422,48 @@ impl AppState {
         crate::ai::wake(&self.waker);
     }
 
+    /// The provisional document for an edited diagram source. The block gets a fresh preview id
+    /// (and every binding or parent naming it is remapped), so switching from the live tiled
+    /// canvas to the full preview renderer never reuses the old element's cached drawing.
+    fn preview_document(&self, id: &str, text: String) -> Result<Document, String> {
+        let mut doc = self.store.document.clone();
+        let index = doc
+            .elements
+            .iter()
+            .position(|e| e.id == id && e.kind == "diagram")
+            .ok_or_else(|| "The diagram block no longer exists.".to_owned())?;
+        let mut preview_id = format!("{id}__preview");
+        let mut n = 2;
+        while doc.elements.iter().any(|e| e.id == preview_id) {
+            preview_id = format!("{id}__preview{n}");
+            n += 1;
+        }
+        {
+            let el = &mut doc.elements[index];
+            let kind = crate::source_element::of(el)
+                .ok_or_else(|| "The diagram kind is not registered.".to_owned())?;
+            kind.set_source(el, text).map_err(|err| err.full())?;
+            el.id = preview_id.clone();
+        }
+        for e in &mut doc.elements {
+            if e.id == preview_id {
+                continue;
+            }
+            if let Some(bindings) = e.bindings.as_mut() {
+                if bindings.start_id.as_deref() == Some(id) {
+                    bindings.start_id = Some(preview_id.clone());
+                }
+                if bindings.end_id.as_deref() == Some(id) {
+                    bindings.end_id = Some(preview_id.clone());
+                }
+            }
+            if e.parent.as_deref() == Some(id) {
+                e.parent = Some(preview_id.clone());
+            }
+        }
+        Ok(doc)
+    }
+
     /// Runs the debounced source preview when its delay has elapsed. Returns whether the drawn
     /// document or its error changed.
     pub fn tick_diagram_preview(&mut self, now: Instant, tx: &mut Tx) -> bool {
@@ -378,21 +501,14 @@ impl AppState {
         self.diagram.preview_rendered = Some(text.clone());
         match crate::diagram::parse(lang, &text) {
             Ok(_) => {
-                let mut doc = self.store.document.clone();
-                let Some(el) = doc.elements.iter_mut().find(|e| e.id == id) else {
-                    return false;
-                };
-                let Some(kind) = crate::source_element::of(el) else {
-                    return false;
-                };
-                match kind.set_source(el, text) {
-                    Ok(_) => {
+                match self.preview_document(&id, text) {
+                    Ok(doc) => {
                         self.diagram.preview_error = None;
                         self.error = None;
                         self.preview = Some(doc);
                         self.diagram.preview_active = true;
                     }
-                    Err(err) => self.diagram.preview_error = Some(err.full()),
+                    Err(err) => self.diagram.preview_error = Some(err),
                 }
                 true
             }
@@ -725,6 +841,88 @@ mod tests {
     }
 
     #[test]
+    fn preview_uses_a_fresh_id_remaps_bindings_and_keeps_nodes_apart() {
+        let original = "flowchart LR\n  Auth[Sign in] --> API[API]\n  API --> DB[(Database)]\n  API --> Queue[Jobs]\n  Queue --> Worker[Worker]\n";
+        let text = "flowchart LR\n  Auth[Sign in] --> API[API]\n  API --> DB[(Database)]\n  API --> Queue[Jobs]\n  Queue --> Worker[Worker]\n  API --> Cache[(Cache)]\n";
+        let mut s = selected_block(original);
+        {
+            let e = &mut s.store.document.elements[0];
+            e.x = 340.0;
+            e.y = 90.0;
+            e.w = 640.0;
+            e.h = 480.0;
+        }
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "ext".into();
+        arrow.bindings = Some(Bindings {
+            start_id: Some("d1".into()),
+            start_anchor: Some(Anchor::Mark("API".into())),
+            ..Bindings::default()
+        });
+        s.store.document.elements.push(arrow);
+        assert!(s.edit_selected_source());
+        s.edit = rune::TextEdit::new(text);
+        s.diagram_source_edited();
+        s.tick_diagram_preview(
+            Instant::now() + PREVIEW_DEBOUNCE + Duration::from_millis(10),
+            &mut Tx::default(),
+        );
+        let doc = s.preview.clone().expect("preview");
+        let e = doc
+            .elements
+            .iter()
+            .find(|e| e.kind == "diagram")
+            .expect("preview block");
+        assert_ne!(e.id, "d1", "the preview block uses a fresh render id");
+        let preview_id = e.id.clone();
+        let arrow = doc.elements.iter().find(|e| e.id == "ext").unwrap();
+        assert_eq!(
+            arrow.bindings.as_ref().unwrap().start_id.as_deref(),
+            Some(preview_id.as_str()),
+            "bindings follow the preview block id"
+        );
+        assert!(
+            crate::geometry::anchor_point(e, Some(Anchor::Mark("API".into())), None).is_some(),
+            "the remapped arrow still resolves its node mark"
+        );
+        let kind = crate::source_element::of(e).unwrap();
+        let ctx = Ctx::new(Some(&doc), false);
+        let children = kind.expand(e, &ctx, None).unwrap();
+        let prefix = format!("{preview_id}/n/");
+        let nodes: Vec<[f32; 4]> = children
+            .iter()
+            .filter(|c| {
+                c.id.starts_with(&prefix) && !c.id[prefix.len()..].contains('/') && c.kind != "text"
+            })
+            .map(|c| [c.x, c.y, c.w, c.h])
+            .collect();
+        assert_eq!(nodes.len(), 6, "every node expands in the preview");
+        for i in 0..nodes.len() {
+            for j in i + 1..nodes.len() {
+                let (a, b) = (nodes[i], nodes[j]);
+                let overlap = a[0] < b[0] + b[2]
+                    && b[0] < a[0] + a[2]
+                    && a[1] < b[1] + b[3]
+                    && b[1] < a[1] + a[3];
+                assert!(!overlap, "{a:?} overlaps {b:?}");
+            }
+        }
+        s.finish_text(true);
+        assert_eq!(s.store.document.elements[0].id, "d1");
+        assert_eq!(
+            s.store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == "ext")
+                .and_then(|e| e.bindings.as_ref())
+                .and_then(|b| b.start_id.as_deref()),
+            Some("d1")
+        );
+        assert!(s.preview.is_none());
+    }
+
+    #[test]
     fn live_source_preview_is_debounced_keeps_the_last_good_and_cancel_clears() {
         let mut s = selected_block("flowchart LR\n  A[One] --> B[Two]\n");
         assert!(s.edit_selected_source());
@@ -805,6 +1003,123 @@ mod tests {
         assert_eq!(s.store.document.elements.len(), 1);
         assert_eq!(s.store.document.elements[0].id, "d1");
         assert_eq!(s.store.document.elements[0].kind, "diagram");
+    }
+
+    #[test]
+    fn convert_language_round_trips_both_ways_keeps_placed_and_is_one_undo() {
+        let original = "flowchart LR\n  Auth[Sign in] --> API[API]\n  API --> DB[(Database)]\n  API --> Queue[Jobs]\n";
+        let mut s = selected_block(original);
+        s.store.document.elements[0]
+            .diagram
+            .as_mut()
+            .unwrap()
+            .placed
+            .insert("API".into(), [0.3, 0.6]);
+        let before_children = {
+            let ctx = Ctx::new(Some(&s.store.document), false);
+            crate::source_element::of(&s.store.document.elements[0])
+                .unwrap()
+                .expand(&s.store.document.elements[0], &ctx, None)
+                .unwrap()
+        };
+        assert!(s.diagram_convert_language());
+        let d2 = &s.store.document.elements[0];
+        let data = d2.diagram.as_ref().unwrap();
+        assert_eq!(data.lang, DiagramLang::D2);
+        assert_eq!(data.placed.get("API"), Some(&[0.3, 0.6]));
+        assert!(
+            data.text.contains("direction:") || data.text.contains("->"),
+            "{}",
+            data.text
+        );
+        let d2_children = {
+            let ctx = Ctx::new(Some(&s.store.document), false);
+            crate::source_element::of(d2)
+                .unwrap()
+                .expand(d2, &ctx, None)
+                .unwrap()
+        };
+        let ids = |children: &[Element]| -> Vec<String> {
+            let mut ids: Vec<String> = children
+                .iter()
+                .filter(|c| c.id.starts_with("d1/n/") && !c.id["d1/n/".len()..].contains('/'))
+                .map(|c| c.id.clone())
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(&d2_children), ids(&before_children));
+
+        assert!(s.diagram_convert_language());
+        let mermaid = &s.store.document.elements[0];
+        let data = mermaid.diagram.as_ref().unwrap();
+        assert_eq!(data.lang, DiagramLang::Mermaid);
+        assert_eq!(data.placed.get("API"), Some(&[0.3, 0.6]));
+        assert!(data.text.starts_with("flowchart"), "{}", data.text);
+        s.undo(false);
+        assert_eq!(
+            s.store.document.elements[0].diagram.as_ref().unwrap().lang,
+            DiagramLang::D2
+        );
+        s.undo(false);
+        assert_eq!(
+            s.store.document.elements[0].diagram.as_ref().unwrap().lang,
+            DiagramLang::Mermaid
+        );
+        assert_eq!(
+            s.store.document.elements[0].diagram.as_ref().unwrap().text,
+            original
+        );
+        assert_eq!(
+            s.store.document.elements[0]
+                .diagram
+                .as_ref()
+                .unwrap()
+                .placed
+                .get("API"),
+            Some(&[0.3, 0.6])
+        );
+    }
+
+    #[test]
+    fn convert_language_refuses_charts_locked_and_bad_source_unchanged() {
+        // A Mermaid chart has no D2 source.
+        let mut s = selected_block("pie title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85\n");
+        let before = s.store.document.clone();
+        let revision = s.store.revision;
+        assert!(!s.diagram_convert_language());
+        assert!(
+            s.error
+                .as_deref()
+                .is_some_and(|e| e.contains("cannot be written as D2")),
+            "{:?}",
+            s.error
+        );
+        assert_eq!(s.store.document, before);
+        assert_eq!(s.store.revision, revision);
+
+        // A locked block is refused.
+        let mut s = selected_block("flowchart LR\n  A --> B\n");
+        s.store.document.elements[0].locked = true;
+        let before = s.store.document.clone();
+        let revision = s.store.revision;
+        assert!(!s.diagram_convert_language());
+        assert!(
+            s.error.as_deref().is_some_and(|e| e.contains("locked")),
+            "{:?}",
+            s.error
+        );
+        assert_eq!(s.store.document, before);
+        assert_eq!(s.store.revision, revision);
+
+        // A source that does not parse is refused.
+        let mut s = selected_block("gantt\n  title Plan\n");
+        let before = s.store.document.clone();
+        let revision = s.store.revision;
+        assert!(!s.diagram_convert_language());
+        assert!(s.error.is_some());
+        assert_eq!(s.store.document, before);
+        assert_eq!(s.store.revision, revision);
     }
 
     #[test]
@@ -1044,6 +1359,56 @@ mod tests {
         rt.state.undo(false);
         assert_eq!(rt.state.store.document.elements.len(), 1);
         assert_eq!(rt.state.store.document.elements[0].kind, "diagram");
+    }
+
+    #[test]
+    fn bar_convert_language_button_rewrites_the_block_and_flips_its_label() {
+        let s = selected_block("flowchart LR\n  A[One] --> B[Two]\n");
+        let mut rt = rt_for(s);
+        rt.frame(0.0);
+        let click = |rt: &mut Runtime<AppState>, key: &str| {
+            let rect = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{key}"))
+                .rect;
+            rt.pointer_down(rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+            rt.pointer_up(rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
+            rt.frame(0.02);
+        };
+        let label = |rt: &Runtime<AppState>, key: &str| -> Option<String> {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .and_then(|e| e.label.clone())
+        };
+        assert_eq!(
+            label(&rt, "diagram-convert-lang").as_deref(),
+            Some("Convert to D2")
+        );
+        click(&mut rt, "diagram-convert-lang");
+        assert_eq!(
+            rt.state.store.document.elements[0]
+                .diagram
+                .as_ref()
+                .unwrap()
+                .lang,
+            DiagramLang::D2
+        );
+        assert_eq!(
+            label(&rt, "diagram-convert-lang").as_deref(),
+            Some("Convert to Mermaid")
+        );
+        rt.state.undo(false);
+        assert_eq!(
+            rt.state.store.document.elements[0]
+                .diagram
+                .as_ref()
+                .unwrap()
+                .lang,
+            DiagramLang::Mermaid
+        );
     }
 
     #[test]
