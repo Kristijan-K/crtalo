@@ -515,9 +515,6 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 if let Some(radius) = corner_radius {
                     e.style.corner_radius = radius;
                 }
-                if let Some(route) = route {
-                    e.style.route = route;
-                }
                 if let Some(head) = head {
                     e.style.arrow_end = Some(head);
                 }
@@ -525,7 +522,15 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                     e.style.arrow_start = Some(tail);
                 }
                 smart.apply(&mut e.style);
-                if smart.smart_grid == Some(true) {
+                if let Some(route) = route {
+                    e.style.route = route;
+                }
+                if matches!(
+                    route,
+                    Some(crate::scene::Route::Straight | crate::scene::Route::Curved)
+                ) {
+                    e.style.smart_grid = false;
+                } else if smart.smart_grid == Some(true) {
                     e.style.route = crate::scene::Route::Elbow;
                 }
                 // A style the assistant gives is its own choice; the editor records the person's the same way.
@@ -1068,6 +1073,73 @@ mod tests {
     }
 
     #[test]
+    fn pins_clear_with_empty_list_and_non_smart_routes_disable_smart_grid() {
+        use crate::scene::Route;
+
+        let mut d = diagram();
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{
+                "ids":["rel"],"smart_grid":true,"pinned_segment":[[10,20],[110,20]]
+            }]}),
+        );
+        assert_eq!(
+            d.element("rel").unwrap().style.pinned_segment,
+            Some([[10.0, 20.0], [110.0, 20.0]])
+        );
+
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["rel"],"pinned_segment":[]}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(rel.style.pinned_segment, None);
+        assert!(rel.style.smart_grid, "clearing a pin keeps smart_grid");
+
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["rel"],"route":"straight"}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(rel.style.route, Route::Straight);
+        assert!(!rel.style.smart_grid);
+
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["rel"],"smart_grid":true}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(rel.style.route, Route::Elbow);
+        assert!(rel.style.smart_grid);
+
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["rel"],"route":"curved"}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(rel.style.route, Route::Curved);
+        assert!(!rel.style.smart_grid);
+
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["rel"],"smart_grid":true,"route":"curved"}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(
+            rel.style.route,
+            Route::Curved,
+            "an explicit non-smart route wins"
+        );
+        assert!(!rel.style.smart_grid);
+    }
+
+    #[test]
     fn invalid_smart_grid_style_values_are_reported_and_change_nothing() {
         let mut d = diagram();
         let before = d.document.clone();
@@ -1075,10 +1147,14 @@ mod tests {
         let error = fails(
             &mut d,
             "revise",
-            json!({"style":[{
-                "ids":["rel"],"grid_step":-1,"line_spacing":0,"clearance":-2,
-                "pinned_segment":[[0,0]],"line_jump":"hop"
-            }]}),
+            json!({"style":[
+                {
+                    "ids":["rel"],"grid_step":-1,"line_spacing":0,"clearance":-2,
+                    "pinned_segment":[[0,0]],"line_jump":"hop"
+                },
+                {"ids":["rel"],"pinned_segment":[[0,0],[10,10]]},
+                {"ids":["rel"],"pinned_segment":[[5,5],[5,5]]}
+            ]}),
         );
         for expected in [
             "style[0].grid_step",
@@ -1086,6 +1162,10 @@ mod tests {
             "style[0].clearance",
             "style[0].pinned_segment",
             "style[0].line_jump",
+            "style[1].pinned_segment",
+            "style[2].pinned_segment",
+            "horizontal or vertical",
+            "zero length",
         ] {
             assert!(error.contains(expected), "missing {expected}: {error}");
         }

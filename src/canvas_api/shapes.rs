@@ -83,6 +83,17 @@ const STYLE: &[Field] = &[
     ("fill_angle", &[]),
 ];
 
+pub(super) const LINE_JUMP_NAMES: &[&str] = &["none", "bridge", "gap"];
+
+fn parse_line_jump(text: &str) -> Option<LineJump> {
+    match text {
+        "none" => Some(LineJump::None),
+        "bridge" => Some(LineJump::Bridge),
+        "gap" => Some(LineJump::Gap),
+        _ => None,
+    }
+}
+
 /// Smart-grid routing fields of an arrow, parsed from creation args or a revise style patch.
 #[derive(Default, Clone)]
 pub(super) struct SmartGridStyle {
@@ -92,6 +103,7 @@ pub(super) struct SmartGridStyle {
     pub clearance: Option<f32>,
     pub avoid_crossings: Option<bool>,
     pub pinned_segment: Option<[[f32; 2]; 2]>,
+    pub pinned_segment_clear: bool,
     pub line_jump: Option<LineJump>,
 }
 
@@ -108,14 +120,16 @@ impl SmartGridStyle {
                     Some(value)
                 }
             });
+        let (pinned_segment, pinned_segment_clear) = pinned_segment(object, problems);
         Self {
             smart_grid: object.flag("smart_grid", problems),
             grid_step: object.number("grid_step", limit.clone(), problems),
             line_spacing,
             clearance: object.number("clearance", limit, problems),
             avoid_crossings: object.flag("avoid_crossings", problems),
-            pinned_segment: pinned_segment(object, problems),
-            line_jump: object.one_of("line_jump", LineJump::NAMES, LineJump::parse, &[], problems),
+            pinned_segment,
+            pinned_segment_clear,
+            line_jump: object.one_of("line_jump", LINE_JUMP_NAMES, parse_line_jump, &[], problems),
         }
     }
 
@@ -126,6 +140,7 @@ impl SmartGridStyle {
             || self.clearance.is_some()
             || self.avoid_crossings.is_some()
             || self.pinned_segment.is_some()
+            || self.pinned_segment_clear
             || self.line_jump.is_some()
     }
 
@@ -145,7 +160,9 @@ impl SmartGridStyle {
         if let Some(value) = self.avoid_crossings {
             style.avoid_crossings = value;
         }
-        if let Some(value) = self.pinned_segment {
+        if self.pinned_segment_clear {
+            style.pinned_segment = None;
+        } else if let Some(value) = self.pinned_segment {
             style.pinned_segment = Some(value);
         }
         if let Some(value) = self.line_jump {
@@ -154,19 +171,37 @@ impl SmartGridStyle {
     }
 }
 
-fn pinned_segment(object: &Object, problems: &mut Problems) -> Option<[[f32; 2]; 2]> {
-    let value = object.get("pinned_segment")?;
+fn pinned_segment(object: &Object, problems: &mut Problems) -> (Option<[[f32; 2]; 2]>, bool) {
+    let Some(value) = object.get("pinned_segment") else {
+        return (None, false);
+    };
+    if matches!(value, Value::Array(list) if list.is_empty()) {
+        return (None, true);
+    }
     let path = object.path("pinned_segment");
     let before = problems.len();
     let points = args::points(value, &path, problems);
     if problems.len() > before {
-        return None;
+        return (None, false);
     }
     match points.as_slice() {
-        [a, b] => Some([*a, *b]),
+        [a, b] => {
+            if a == b {
+                problems.add(path, "a pinned segment cannot have zero length");
+                (None, false)
+            } else if a[0] != b[0] && a[1] != b[1] {
+                problems.add(path, "a pinned segment must be horizontal or vertical");
+                (None, false)
+            } else {
+                (Some([*a, *b]), false)
+            }
+        }
         _ => {
-            problems.add(path, "expected two world points [[x1,y1],[x2,y2]]");
-            None
+            problems.add(
+                path,
+                "expected two world points [[x1,y1],[x2,y2]], or [] to clear",
+            );
+            (None, false)
         }
     }
 }
@@ -606,7 +641,8 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         e.author = Some(Author::Ai);
         e.style.fill = "transparent".into();
         e.style.fill_style = FillStyle::None;
-        e.style.route = if smart.smart_grid == Some(true) {
+        let explicit_non_smart = matches!(route, Some(Route::Straight | Route::Curved));
+        e.style.route = if smart.smart_grid == Some(true) && !explicit_non_smart {
             Route::Elbow
         } else {
             route.unwrap_or(Route::Straight)
@@ -617,6 +653,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         e.style.arrow_end = head;
         e.style.arrow_start = tail;
         smart.apply(&mut e.style);
+        if explicit_non_smart {
+            e.style.smart_grid = false;
+        }
         e.parent = on.clone();
         look.apply(&mut e, draft);
         made_by_id.insert(e.id.clone(), made.len());
@@ -1156,6 +1195,9 @@ mod tests {
                      "pinned_segment":[[130,30],[200,30]],"line_jump":"bridge"},
                     {"id":"nested","from":"a","to":"b",
                      "style":{"smart_grid":true,"line_jump":"gap","corner_radius":4}},
+                    {"id":"unpinned","from":"a","to":"b","smart_grid":true,"pinned_segment":[]},
+                    {"id":"curved","from":"a","to":"b","smart_grid":true,"route":"curved"},
+                    {"id":"straight","from":"a","to":"b","smart_grid":true,"route":"straight"},
                     {"id":"plain","from":"a","to":"b"}
                 ]
             }),
@@ -1182,6 +1224,15 @@ mod tests {
         assert!(nested.style.smart_grid);
         assert_eq!(nested.style.line_jump, LineJump::Gap);
         assert_eq!(nested.style.corner_radius, 4.0);
+        let unpinned = d.element("unpinned").unwrap();
+        assert!(unpinned.style.smart_grid);
+        assert_eq!(unpinned.style.pinned_segment, None);
+        let curved = d.element("curved").unwrap();
+        assert_eq!(curved.style.route, Route::Curved);
+        assert!(!curved.style.smart_grid);
+        let straight = d.element("straight").unwrap();
+        assert_eq!(straight.style.route, Route::Straight);
+        assert!(!straight.style.smart_grid);
         let plain = d.element("plain").unwrap();
         assert_eq!(plain.style.route, Route::Straight);
         assert!(!plain.style.smart_grid);
@@ -1201,10 +1252,14 @@ mod tests {
         let error = fails(
             &mut d,
             "shapes",
-            json!({"arrows":[{
-                "from":"a","to":"b","grid_step":-1,"line_spacing":0,"clearance":-2,
-                "pinned_segment":[[0,0]],"line_jump":"hop"
-            }]}),
+            json!({"arrows":[
+                {
+                    "from":"a","to":"b","grid_step":-1,"line_spacing":0,"clearance":-2,
+                    "pinned_segment":[[0,0]],"line_jump":"hop"
+                },
+                {"from":"a","to":"b","pinned_segment":[[0,0],[10,10]]},
+                {"from":"a","to":"b","pinned_segment":[[5,5],[5,5]]}
+            ]}),
         );
         for expected in [
             "arrows[0].grid_step",
@@ -1212,6 +1267,10 @@ mod tests {
             "arrows[0].clearance",
             "arrows[0].pinned_segment",
             "arrows[0].line_jump",
+            "arrows[1].pinned_segment",
+            "arrows[2].pinned_segment",
+            "horizontal or vertical",
+            "zero length",
         ] {
             assert!(error.contains(expected), "missing {expected}: {error}");
         }

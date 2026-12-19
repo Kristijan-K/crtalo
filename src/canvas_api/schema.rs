@@ -3,7 +3,7 @@ use super::Profile;
 use super::registry::ToolDef;
 
 type Tool = ToolDef;
-use crate::scene::{Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, LineJump, Route, Stage};
+use crate::scene::{Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, Route, Stage};
 use serde_json::{Value, json};
 
 /// The resource crtalo://guide/drawing.
@@ -223,8 +223,8 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
                     "line_spacing":number(),
                     "clearance":number(),
                     "avoid_crossings":{"type":"boolean"},
-                    "pinned_segment":{"type":"array","items":point(),"minItems":2,"maxItems":2,"description":"[[x1,y1],[x2,y2]]"},
-                    "line_jump":choice(LineJump::NAMES),
+                    "pinned_segment":{"type":"array","items":point(),"maxItems":2,"description":"[[x1,y1],[x2,y2]] axis-aligned; [] clears"},
+                    "line_jump":choice(super::shapes::LINE_JUMP_NAMES),
                     "dash":choice(Dash::NAMES),
                     "fill_angle":{"type":"number","description":"Hatch direction in degrees"},
                     "head":choice(Arrowhead::NAMES),
@@ -458,8 +458,8 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
                     "line_spacing": number(),
                     "clearance": number(),
                     "avoid_crossings": {"type":"boolean"},
-                    "pinned_segment": {"type":"array","items":point(),"minItems":2,"maxItems":2,"description":"[[x1,y1],[x2,y2]]"},
-                    "line_jump": choice(LineJump::NAMES),
+                    "pinned_segment": {"type":"array","items":point(),"maxItems":2,"description":"[[x1,y1],[x2,y2]] axis-aligned; [] clears"},
+                    "line_jump": choice(super::shapes::LINE_JUMP_NAMES),
                     "head": choice(Arrowhead::NAMES),
                     "tail": choice(Arrowhead::NAMES),
                     "color": {"type":"string"},
