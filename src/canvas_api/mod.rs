@@ -354,6 +354,8 @@ pub struct ExportRequest {
     pub page_scale: Option<f32>,
     /// Animate connector flow in MP4 and GIF replays. Stills never draw particles.
     pub flow: bool,
+    /// Narration clips, timings and caption outputs for a narrated video.
+    pub narration: Option<crate::canvas_api::render::Narration>,
 }
 
 /// The exact length in seconds of a speed-driven replay, computed before rendering so the frame
@@ -380,6 +382,7 @@ pub fn speed_duration(
             frame.px[0] as f32,
             crate::scene_plan::Rest::Overview,
             motion.style,
+            &std::collections::BTreeMap::new(),
         )
         .map_or(0.0, |plan| plan.duration() as f64)
     } else {
