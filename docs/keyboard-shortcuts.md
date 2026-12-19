@@ -34,7 +34,8 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `?` | Open Help: Shortcuts and What's new (installed highlights, previous releases and the offline full changelog) |
 | `F1` | Open the tutorial library |
 | **Insert** | |
-| `/` | Open the Insert menu (then press `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `G`, `` ` ``, `U`, `I`, or `Y` for the UML submenu) |
+| `/` | Open the Insert menu (then press `S` for Shapes, `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `G`, `` ` ``, `U`, `I`, or `Y` for the UML submenu) |
+| `/`, then `S` | Open the Shapes panel (searchable shape packs; drag a tile to insert at the pointer) |
 | Alt+H / Alt+V | Horizontal / vertical swimlanes |
 | Shift+D | Database cylinder |
 | Shift+E | ERD table |

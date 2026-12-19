@@ -1593,6 +1593,10 @@ fn parts(
         "text" => label(local, e, theme).into_iter().collect(),
         "sticky" => vec![turn(cards::sticky(local, e, theme), e)],
         "scene" => Vec::new(),
+        "frame" if e.shape.is_some() => {
+            let children = crate::shape::expand(e).unwrap_or_default();
+            expanded_parts(local, &children, theme, version, mine)
+        }
         "frame" => vec![turn(cards::frame(local, e, theme), e)],
         "lane" => vec![turn(cards::lane(local, e, theme), e)],
         kind if crate::source_element::is_source(kind) => {

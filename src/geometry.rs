@@ -132,7 +132,7 @@ pub fn outline(e: &Element, tolerance: f32) -> Vec<Point> {
                 [e.x, c[1]],
             ]
         }
-        "shape" => crate::shape::outline_rings(e)
+        "shape" | "frame" if e.shape.is_some() => crate::shape::outline_rings(e)
             .and_then(|(rings, _)| {
                 rings.first().map(|ring| {
                     ring.iter()
@@ -1031,7 +1031,7 @@ pub fn edge(e: &Element, towards: Point) -> Point {
     let c = centre(e);
     let local = rotate(towards, c, -e.rotation);
     let (dx, dy) = (local[0] - c[0], local[1] - c[1]);
-    if e.kind == "shape"
+    if (e.kind == "shape" || (e.kind == "frame" && e.shape.is_some()))
         && let Some((rings, _)) = crate::shape::outline_rings(e)
     {
         let origin = [e.w / 2.0, e.h / 2.0];
@@ -2313,7 +2313,10 @@ fn painted(e: &Element, strokes: &[Vec<Point>], memo: bool) -> [f32; 4] {
             );
         }
     }
-    if e.kind == "frame" && e.label.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+    if e.kind == "frame"
+        && e.shape.is_none()
+        && e.label.as_deref().is_some_and(|s| !s.trim().is_empty())
+    {
         // The title is above the frame before the whole card is rotated.
         let title = [
             [e.x, e.y - FRAME_TITLE],
@@ -2634,7 +2637,7 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
 fn contains(e: &Element, p: Point, margin: f32) -> bool {
     let c = centre(e);
     let local = rotate(p, c, -e.rotation);
-    if e.kind == "shape"
+    if (e.kind == "shape" || (e.kind == "frame" && e.shape.is_some()))
         && let Some((rings, rule)) = crate::shape::outline_rings(e)
     {
         let q = [local[0] - e.x, local[1] - e.y];

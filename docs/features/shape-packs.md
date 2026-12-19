@@ -82,6 +82,55 @@ skipped with a warning); gradients and other `url(#…)` paints use the average 
 stop colours as a flat fill with one warning; and a root `clip-path` that is exactly the full
 viewBox is ignored.
 
+## Shapes panel in the app
+
+Open the **Shapes** panel from the Insert menu's first item **Shapes** (`/` then `S`) or from the
+command palette's **Shapes…** action. It is a left-side searchable browser over every enabled
+pack: the search field takes focus on open and filters live as you type; pack chips narrow the
+grid (right-click or long-press a chip to show only that pack); and **Esc** clears the query
+before it closes the panel.
+
+With an empty query the panel shows **Recent**, **Favourites** and then each pack's categories,
+collapsed except the categories of the last pack you placed a shape from. A query shows one flat
+ranked grid across the selected packs. Tiles are 56 px and only the visible rows are built, so the
+larger vendor packs stay fast. Path shapes are drawn as vector thumbnails at tile size; icon packs
+use the assets cache at 64 px. Hovering a tile shows its name, and a star in the corner toggles it
+as a favourite.
+
+Click a tile to place the shape in the centre of the unobstructed canvas (repeated clicks of the
+same shape cascade by 36 units), or **drag a tile onto the canvas** to drop it at the pointer. One
+insert is one undo step and records the shape in Recent. Inserted shapes use the current hand and
+stroke defaults; packs that set their own style keep the pack's fill and colours. Shapes from
+packs whose fill is set are clickable across their interior. An **Icon look** toggle in the panel
+(also **Settings > Drawing & input > Icon look**) switches icon-pack inserts between **Picture**
+and **Ink**; the setting is remembered.
+
+The gear in the panel header opens the **pack manager**: every installed pack with its version,
+licence, licence URL and attribution (shown as written in the pack), an enable switch, **Install
+from file…** for a `.crtalo-pack.json` file through the desktop file chooser, **Remove** for user
+packs (bundled packs cannot be removed), any broken user packs with their validation error, and a
+**Make a pack from SVG icons** link to this guide. Disabled packs disappear from search, the chip
+row and the command palette's dynamic `shape.<pack>.<id>` actions.
+
+Right-click a shape, icon, rectangle, ellipse or diamond and choose **Change shape…** (also in the
+command palette) to reopen the panel as **Replace with…**. Choosing a tile swaps the stencil in
+place as one undo step, keeping its id, position, size (aspect-fit when the new shape keeps its
+aspect), label, style overrides, group, parent and connector bindings; each port-bound connector
+end is rebound to the same-named port on the new shape, else the nearest port, else the edge.
+
+Two UML packs have editor-specific placement rules:
+
+- **System boundary** and **Package** insert as **frames** carrying the pack's outline, so existing
+  shapes inside the new boundary or package are adopted as children and moving or resizing the
+  frame carries them. They keep their named ports and the UML default association for connectors
+  started on them.
+- **Activity partition** is offered in the UML pack's Activity category (and search) as horizontal
+  and vertical **lane** tiles, inserting the existing editable lane element with the label
+  `Partition`. Activity diagrams therefore use the same lanes as the rest of Crtalo.
+
+Between two UML use-case shapes, the style panel's RELATIONSHIP picker offers **Include** and
+**Extend** first, before association, dependency and the other relationships.
+
 ## Script API
 
 Inside `script`, stencils are looked up and placed through the ordinary drawing tools:

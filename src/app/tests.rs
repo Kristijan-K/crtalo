@@ -80,6 +80,8 @@ pub(crate) fn state() -> AppState {
         stamp_palette_target: None,
         stamp_palette_edit: Vec::new(),
         components_panel: Default::default(),
+        shapes_panel: Default::default(),
+        shapes_registry: std::cell::RefCell::new(None),
         hand_path: None,
         calibration: super::hand::Calibration::default(),
         image_tool: annotate::ImageTool::default(),

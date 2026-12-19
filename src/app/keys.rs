@@ -109,6 +109,10 @@ fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.popover = None;
             s.modal = Modal::Picker;
         }
+        "s" => {
+            s.popover = None;
+            s.open_shapes_panel();
+        }
         "i" => {
             s.popover = None;
             s.run(Command::ImportImage, tx);
@@ -234,7 +238,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.modal = Modal::None
             }
             Modal::Welcome => s.welcome_skip(),
-            Modal::None if s.popover.take().is_some() => {}
+            Modal::None if s.popover.take().is_some() => {
+                s.shapes_panel.query.focused = false;
+                s.shapes_panel.manager_open = false;
+                s.shapes_panel.replace_mode = false;
+            }
             Modal::None if s.merge.as_ref().is_some_and(|r| r.edit.is_some()) => {
                 s.merge_cancel_edit()
             }
@@ -1010,6 +1018,7 @@ impl AppState {
             || self.command_palette.query.focused
             || self.command_palette.replace.focused
             || self.command_palette.template_name.focused
+            || (self.popover == Some(Popover::Shapes) && self.shapes_panel.query.focused)
             || self.automation_text_focused()
     }
 

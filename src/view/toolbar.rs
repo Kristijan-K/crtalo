@@ -1116,6 +1116,12 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
         .padding(6.0)
         .gap(1.0)
         .child(
+            item("insert-shapes", "Shapes", "S").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.open_shapes_panel();
+            }),
+        )
+        .child(
             item("insert-horizontal-lanes", "Horizontal swimlanes", "Alt+H").on_press(
                 |s: &mut AppState| {
                     s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal))

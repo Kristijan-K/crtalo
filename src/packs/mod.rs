@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 /// The bundled packs compiled into the binary, as `(id, JSON text)`. Add a pack here when
 /// its `assets/packs/<id>.crtalo-pack.json` file is added. Parsed on first use, not at startup.
 pub const BUNDLED: &[(&str, &str)] = &[
+    #[cfg(test)]
     (
         "test",
         include_str!("../../assets/packs/test.crtalo-pack.json"),

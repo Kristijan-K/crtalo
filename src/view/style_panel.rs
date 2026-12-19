@@ -535,8 +535,58 @@ fn relation_icon(relation: Option<Relation>, color: Color) -> El {
     canvas(shape).size(24.0, 20.0)
 }
 
+/// Whether every selected connector links two UML use-case shapes (include/extend come first
+/// for those relationships, per `docs/next/uml.md` §5).
+fn between_use_cases(s: &AppState) -> bool {
+    let doc = &s.store.document;
+    let is_use_case = |id: &str| {
+        doc.elements
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.stencil.as_ref())
+            .is_some_and(|stencil| stencil.pack == "uml" && stencil.id == "use-case")
+    };
+    let mut any = false;
+    for id in &s.selected {
+        let Some(e) = doc.elements.iter().find(|e| &e.id == id) else {
+            continue;
+        };
+        if !crate::geometry::is_connector(e) {
+            continue;
+        }
+        any = true;
+        let Some(bindings) = e.bindings.as_ref() else {
+            return false;
+        };
+        let (Some(start), Some(end)) = (bindings.start_id.as_deref(), bindings.end_id.as_deref())
+        else {
+            return false;
+        };
+        if !is_use_case(start) || !is_use_case(end) {
+            return false;
+        }
+    }
+    any
+}
+
+/// The relation picker's button order.
+fn relation_order(s: &AppState) -> Vec<Relation> {
+    if between_use_cases(s) {
+        let mut order = vec![Relation::Include, Relation::Extend];
+        order.extend(
+            Relation::ALL
+                .iter()
+                .copied()
+                .filter(|r| !matches!(r, Relation::Include | Relation::Extend)),
+        );
+        order
+    } else {
+        Relation::ALL.to_vec()
+    }
+}
+
 /// The compact picker of the ten UML relationships plus None, as icon buttons.
-fn relation_choice(current: Mixed<Option<Relation>>, p: &Palette) -> El {
+fn relation_choice(s: &AppState, current: Mixed<Option<Relation>>, p: &Palette) -> El {
     let mut r = row().key("relation-choice").gap(2.0).flex_wrap();
     let none_active = current == Mixed::Value(None);
     r = r.child(
@@ -561,7 +611,7 @@ fn relation_choice(current: Mixed<Option<Relation>>, p: &Palette) -> El {
             ))
             .on_press(|s: &mut AppState| s.set_relation(None)),
     );
-    for &relation in Relation::ALL {
+    for relation in relation_order(s) {
         let active = current == Mixed::Value(Some(relation));
         let color = if active { p.accent } else { p.ink };
         let title = crate::uml::relation::title(relation);
@@ -632,7 +682,7 @@ fn relationship_section(s: &AppState, p: &Palette) -> El {
     let body = col()
         .gap(5.0)
         .w_full()
-        .child(relation_choice(relation, p))
+        .child(relation_choice(s, relation, p))
         .child(connector_label_field(
             "style-end-start",
             "Start text",
@@ -2681,5 +2731,56 @@ mod flow_panel_tests {
         assert!(has(&rt, "style-section-FLOW"));
         assert!(has(&rt, "style-flow-speed-fast"));
         assert!(has(&rt, "style-flow-dir-forward"));
+    }
+    #[test]
+    fn as_uml_use_case_connector_offers_include_and_extend_first() {
+        use crate::app::tests::state;
+        use crate::scene::{Bindings, Element, Relation, StencilRef};
+        let shape = |id: &str, x: f32| {
+            let mut e = Element::new("shape", x, 100.0);
+            e.id = id.into();
+            e.x = x;
+            e.y = 100.0;
+            e.w = 140.0;
+            e.h = 70.0;
+            e.stencil = Some(StencilRef {
+                pack: "uml".into(),
+                id: "use-case".into(),
+                version: "1.0.0".into(),
+            });
+            e
+        };
+        let mut s = state();
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "rel".into();
+        arrow.bindings = Some(Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Default::default()
+        });
+        s.store.document.elements = vec![shape("a", 50.0), shape("b", 320.0), arrow];
+        s.selected = vec!["rel".into()];
+        s.style_more = true;
+        let order = relation_order(&s);
+        assert_eq!(&order[..2], &[Relation::Include, Relation::Extend]);
+        let rt = rt_for(s);
+        let keys: Vec<String> = rt
+            .elements()
+            .iter()
+            .filter_map(|e| e.key.clone())
+            .filter(|k| {
+                k.starts_with("relation-choice-")
+                    && k != "relation-choice"
+                    && k != "relation-choice-none"
+            })
+            .collect();
+        assert_eq!(
+            keys.first().map(String::as_str),
+            Some("relation-choice-include")
+        );
+        assert_eq!(
+            keys.get(1).map(String::as_str),
+            Some("relation-choice-extend")
+        );
     }
 }

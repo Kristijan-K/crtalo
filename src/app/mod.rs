@@ -13,6 +13,7 @@ pub mod command_palette;
 pub mod components;
 mod document;
 pub mod jobs;
+pub mod shapes_panel;
 pub mod share_links;
 pub(crate) use document::app_data;
 #[cfg(test)]
@@ -127,6 +128,8 @@ pub enum Popover {
     Stamps,
     /// The Components library panel: masters, instances, tokens and styles.
     Components,
+    /// The searchable shape-pack browser and pack manager.
+    Shapes,
     /// Live Share link, access control, connected peers, and disconnect.
     Share,
     /// Edit → Paste as…: the readings the clipboard offered when the menu opened.
@@ -439,6 +442,10 @@ pub struct AppState {
     pub stamp_palette_edit: Vec<(TextEdit, TextEdit)>,
     /// The Components library panel's window state. See components.rs.
     pub components_panel: components::ComponentsPanelState,
+    /// Shapes panel window state. See shapes_panel.rs.
+    pub shapes_panel: shapes_panel::ShapesPanelState,
+    /// Loaded shape-pack registry, created on the first Shapes panel or palette use.
+    pub shapes_registry: RefCell<Option<crate::packs::Registry>>,
     /// The person's own hand, taught in Settings; drawn for `Hand::Mine`.
     pub mine_hand: Option<crate::ink::HandProfile>,
     /// Where the taught hand is saved; `None` uses `hand::default_path`.
@@ -862,6 +869,8 @@ impl AppState {
             stamp_palette_target: None,
             stamp_palette_edit: Vec::new(),
             components_panel: Default::default(),
+            shapes_panel: Default::default(),
+            shapes_registry: RefCell::new(None),
             hand_path: None,
             calibration: hand::Calibration::default(),
             image_tool: annotate::ImageTool::default(),

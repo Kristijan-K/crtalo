@@ -581,6 +581,13 @@ pub(super) enum Gesture {
         start: Point,
         current: Point,
     },
+    /// Dragging a Shapes panel tile towards the canvas: inserts that stencil at `at` (world)
+    /// when released, or cancels when Esc is pressed.
+    ShapeDrop {
+        pack: String,
+        id: String,
+        at: Point,
+    },
 }
 
 /// One end of a connector being placed: where it sits and what it is bound to.
@@ -2182,6 +2189,7 @@ impl AppState {
                 live = true;
             }
             Some(Gesture::Laser) => self.push_laser_point(point),
+            Some(Gesture::ShapeDrop { .. }) => {}
             None => {}
         }
         live

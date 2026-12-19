@@ -1185,6 +1185,42 @@ fn animate_flow_row(s: &AppState, p: &Palette) -> El {
         )
 }
 
+/// Which look newly inserted icon-pack shapes start in: faithful Picture or hand-drawn Ink.
+fn icon_look_row(s: &AppState, p: &Palette) -> El {
+    let look = s.settings.icon_look;
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .gap(2.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .child(text("Icon look").font(p.font_body()).color(p.ink))
+                .child(super::muted_wrap(
+                    p,
+                    "How icon-pack shapes are inserted from the Shapes panel: Picture keeps the SVG faithful; Ink converts it to a hand-drawn outline with a marker wash. Also switchable in the Shapes panel. Saves at once.",
+                )),
+        )
+        .child(
+            row()
+                .gap(4.0)
+                .child(
+                    button(p, "Picture", look == crate::ai::IconLook::Picture)
+                        .key("settings-icon-look-picture")
+                        .on_press(|s: &mut AppState| {
+                            s.set_icon_look(crate::ai::IconLook::Picture)
+                        }),
+                )
+                .child(
+                    button(p, "Ink", look == crate::ai::IconLook::Ink)
+                        .key("settings-icon-look-ink")
+                        .on_press(|s: &mut AppState| s.set_icon_look(crate::ai::IconLook::Ink)),
+                ),
+        )
+}
+
 /// Drawing & input: the smart-snap and hold-to-shape switches, whether a calibrated hand
 /// is loaded, the starting widths a new stroke, shape and connector begin with, and the
 /// calibration flow itself. The brush, colours, fill and hand of a new element are changed
@@ -1213,6 +1249,7 @@ fn drawing_section(s: &AppState, p: &Palette) -> El {
         .child(pen_pressure_row(s, p))
         .child(stroke_smoothing_row(s, p))
         .child(animate_flow_row(s, p))
+        .child(icon_look_row(s, p))
         .child(small(p, hand).w_full().wrap())
         .child(small(p, starts).w_full().wrap())
         .child(
