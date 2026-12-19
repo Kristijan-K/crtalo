@@ -7,11 +7,20 @@ cd "$(dirname "$0")/.."
 cargo build --locked --release
 target/release/crtalo install --from-checkout "$PWD" "$@"
 # Browser viewer assets, when built (`scripts/web-build.sh` -> target/web): place them in
-# the installed layout the service searches (<data>/crtalo/web). Absent is fine — the
-# service then serves no page until a build is copied or CRTALO_WEB_DIR is set.
+# the installed layout the service searches (<data>/crtalo/web). Missing, incomplete
+# (no index.html + .wasm), or stale (sources newer than the build) assets are skipped
+# with a warning — the service then serves no page until a fresh build is copied or
+# CRTALO_WEB_DIR is set, rather than serving the wrong viewer's files.
 if [[ -d target/web ]]; then
     web_dest="${XDG_DATA_HOME:-$HOME/.local/share}/crtalo/web"
-    mkdir -p "$web_dest"
-    cp -R target/web/. "$web_dest"/
-    echo "Installed browser viewer assets -> $web_dest"
+    if [[ ! -f target/web/index.html ]] || ! compgen -G "target/web/*.wasm" >/dev/null; then
+        echo "warning: target/web is not a browser build (no index.html + .wasm); browser assets not installed" >&2
+    elif [[ -n "$(find src web Cargo.toml Cargo.lock -newer target/web/index.html -print -quit 2>/dev/null)" ]]; then
+        echo "warning: target/web predates the current sources; rebuild with scripts/web-build.sh (browser assets not installed)" >&2
+    else
+        rm -rf "$web_dest"
+        mkdir -p "$web_dest"
+        cp -R target/web/. "$web_dest"/
+        echo "Installed browser viewer assets -> $web_dest"
+    fi
 fi
