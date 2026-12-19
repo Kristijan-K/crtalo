@@ -10,7 +10,7 @@ use crate::chart::Kind;
 use crate::doc_import::extensions as ext;
 use crate::export;
 use crate::import::{self, Format, Imported, Options};
-use crate::scene::{Author, Element, Hand, ImageData};
+use crate::scene::{Author, DiagramLang, Element, Hand, ImageData};
 use base64::Engine as _;
 use rune::{ClipboardContent, FileDialogOptions, Tx};
 use std::io::Read;
@@ -57,7 +57,9 @@ pub struct PasteChoice {
     pub text: String,
     /// Where the paste was centred, in world coordinates.
     pub at: [f32; 2],
-    /// The diagram reading, when the paste is one: offered as "Shapes", "Table", "Chart" or "Timeline".
+    /// The editable diagram block reading, when the paste is Mermaid or D2 source.
+    pub block: Option<DiagramLang>,
+    /// The loose-shapes reading, when the paste offers one: "Shapes", "Table", "Chart" or "Timeline".
     pub shapes: Option<Format>,
     /// Whether the rows have a numeric column, so the chooser offers Bar, Line, Pie and Scatter.
     pub chart: bool,
@@ -76,6 +78,9 @@ impl PasteChoice {
     /// The rows of the chooser: label and the format it imports as.
     pub fn alternatives(&self) -> Vec<(&'static str, Format)> {
         let mut rows = Vec::new();
+        if let Some(lang) = self.block {
+            rows.push(("Diagram block", Format::DiagramBlock(lang)));
+        }
         if let Some(shapes) = self.shapes {
             rows.push((self.shapes_label(), shapes));
         }
@@ -98,12 +103,11 @@ impl PasteChoice {
         rows
     }
 
-    /// The label of the diagram row: a Mermaid pie or xychart is a chart, a table is a table.
+    /// The label of the loose-shapes row: a table is a table, a timeline is a timeline.
     fn shapes_label(&self) -> &'static str {
         match self.shapes {
             Some(Format::Timeline) => "Timeline",
             Some(Format::Table) => "Table",
-            Some(Format::Mermaid) if is_mermaid_chart(&self.text) => "Chart",
             _ => "Shapes",
         }
     }
@@ -111,6 +115,7 @@ impl PasteChoice {
     /// The row that a format belongs to, so Prose and Url show as Text.
     pub fn row_of(format: Format) -> &'static str {
         match format {
+            Format::DiagramBlock(_) => "Diagram block",
             Format::Picture => "Picture",
             Format::Timeline => "Timeline",
             Format::Markdown => "Markdown",
@@ -160,11 +165,30 @@ fn is_mermaid_chart(text: &str) -> bool {
     matches!(import::mermaid_kind(text), Some("pie chart" | "XY chart"))
 }
 
+/// The diagram block and loose-shapes rows a paste reading offers, when it is one.
+fn diagram_choices(format: Format) -> (Option<DiagramLang>, Option<Format>) {
+    match format {
+        Format::DiagramBlock(lang) => (
+            Some(lang),
+            Some(match lang {
+                DiagramLang::Mermaid => Format::Mermaid,
+                DiagramLang::D2 => Format::DiagramShapes(DiagramLang::D2),
+            }),
+        ),
+        Format::DiagramShapes(lang) => (Some(lang), Some(Format::DiagramShapes(lang))),
+        Format::Mermaid => (None, Some(Format::Mermaid)),
+        other if is_diagram(other) => (None, Some(other)),
+        _ => (None, None),
+    }
+}
+
 /// Diagram formats: they become shapes, arrows and frames rather than text or code.
 pub fn is_diagram(format: Format) -> bool {
     matches!(
         format,
-        Format::Mermaid
+        Format::DiagramBlock(_)
+            | Format::DiagramShapes(_)
+            | Format::Mermaid
             | Format::Sql
             | Format::Table
             | Format::Compose
@@ -241,7 +265,7 @@ fn bounds(elements: &[Element]) -> [f32; 4] {
 }
 
 impl AppState {
-    fn import_options(&self, at: [f32; 2]) -> Options {
+    pub(super) fn import_options(&self, at: [f32; 2]) -> Options {
         let paper = self.store.document.meta.paper.as_deref();
         let theme = if matches!(paper, None | Some("auto")) && self.themed() {
             let resolved = self.resolved_theme(self.system_dark.get());
@@ -368,6 +392,7 @@ impl AppState {
             revision: self.store.revision,
             text: svg_str.to_owned(),
             at,
+            block: None,
             shapes: Some(Format::Svg),
             chart: false,
             markdown: false,
@@ -583,6 +608,7 @@ impl AppState {
                 revision: self.store.revision,
                 text,
                 at,
+                block: None,
                 shapes: is_svg.then_some(Format::Svg),
                 chart: false,
                 markdown: false,
@@ -639,14 +665,26 @@ impl AppState {
                 ));
                 break;
             }
+            // Supported Mermaid pastes default to an editable diagram block; the loose-shapes
+            // reading stays available from the chooser. Kinds the block cannot read keep the
+            // old loose import (which fails to the Mermaid card below).
+            if candidate.format == Format::Mermaid {
+                let block = Format::DiagramBlock(DiagramLang::Mermaid);
+                if let Ok(imported) = self.reading(block, &text, &options) {
+                    found = Some((block, imported));
+                    break;
+                }
+                if let Ok(imported) = self.reading(Format::Mermaid, &text, &options) {
+                    found = Some((Format::Mermaid, imported));
+                    break;
+                }
+                break;
+            }
             if let Ok(imported) = self.reading(candidate.format, &text, &options) {
                 if candidate.format == Format::Crtalo {
                     self.stage_crtalo_embedded_assets(&text);
                 }
                 found = Some((candidate.format, imported));
-                break;
-            }
-            if candidate.format == Format::Mermaid {
                 break;
             }
         }
@@ -666,7 +704,7 @@ impl AppState {
             self.error = Some("This text cannot be pasted".into());
             return;
         };
-        let shapes = is_diagram(format).then_some(format);
+        let (block, shapes) = diagram_choices(format);
         let ids = self.add_imported(imported);
         if ids.is_empty() {
             return;
@@ -682,6 +720,7 @@ impl AppState {
             chart: import::chart_offered(&text) && !is_mermaid_chart(&text),
             text,
             at,
+            block,
             shapes,
             chosen: format,
             shown: Instant::now(),
@@ -738,7 +777,7 @@ impl AppState {
         from_html: bool,
         tx: &mut Tx,
     ) -> bool {
-        let shapes = is_diagram(format).then_some(format);
+        let (block, shapes) = diagram_choices(format);
         let markdown = !from_html && import::markdown_offered(&text);
         let chart = !from_html && import::chart_offered(&text) && !is_mermaid_chart(&text);
         let ids = self.add_imported(imported);
@@ -749,6 +788,7 @@ impl AppState {
             revision: self.store.revision,
             text,
             at,
+            block,
             shapes,
             chart,
             markdown,
@@ -1018,6 +1058,7 @@ impl AppState {
                 revision: self.store.revision,
                 text: text.clone(),
                 at,
+                block: None,
                 shapes: Some(Format::Table),
                 chart: import::chart_offered(&text),
                 markdown: false,

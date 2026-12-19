@@ -17,6 +17,7 @@ pub mod share_links;
 pub(crate) use document::app_data;
 #[cfg(test)]
 mod compat_tests;
+pub mod diagram;
 pub mod doc_import;
 pub mod drawing_search;
 mod edit;
@@ -320,6 +321,8 @@ pub struct AppState {
     pub chart_edit: chart::ChartEditor,
     /// The in-place ordinary table cell editor. Window state only: never saved or undone.
     pub table_edit: table::TableEditor,
+    /// Diagram block editing state: inner node, warnings list and live source preview.
+    pub diagram: diagram::DiagramUi,
     /// The auto-layout panel, its captured scope and its canvas preview. Window state only: never saved or undone. See layoutui.rs.
     pub layoutui: layoutui::LayoutUi,
     draft_text: Option<Box<Element>>,
@@ -805,6 +808,7 @@ impl AppState {
             timeline_edit: timeline::TimelineEditor::default(),
             chart_edit: chart::ChartEditor::default(),
             table_edit: table::TableEditor::default(),
+            diagram: diagram::DiagramUi::default(),
             layoutui: layoutui::LayoutUi::default(),
             draft_text: None,
             popover: None,
@@ -1204,6 +1208,7 @@ impl AppState {
                 || (self.selected_picture().is_none()
                     && self.selected_timeline().is_none()
                     && self.selected_chart().is_none()
+                    && self.selected_diagram().is_none()
                     && !self.chart_tooltip_shown()))
             && self.guide.tour.is_none()
             // The region's bar is placed beside the region with `world_to_screen`.
@@ -1749,6 +1754,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if let Some(wait) = motion_tick.wake {
         tx.wake_after(wait);
     }
+    let diagram_tick = s.tick_diagram_preview(now, tx);
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
     // so the view reruns and the tiles rasterize at the new zoom. See
     // `InteractiveCamera::zoom_settle_remaining`: wake at the remaining delay in force (the
@@ -1785,7 +1791,8 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || pan_settled
         || laser
         || flow_tick
-        || motion_tick.changed;
+        || motion_tick.changed
+        || diagram_tick;
     if s.tiled_view()
         && !any_changed
         && s.gesture.is_none()

@@ -235,6 +235,7 @@ mod tests {
             revision: s.store.revision,
             text: "flowchart LR\n A --> B".into(),
             at: [0.0, 0.0],
+            block: None,
             shapes: Some(Format::Mermaid),
             markdown: false,
             chosen: Format::Mermaid,

@@ -95,6 +95,10 @@ The pattern in `examples/login-wireframe.json`:
 - `canvas.place` adds one source per call: `mermaid` (flowchart, sequence, state, class, ER, `pie` or `xychart-beta`), `svg`, `sql` (CREATE TABLE statements), `table` (CSV or Markdown), `chart`, `timeline`, `markdown`, `code`, `compose`, `openapi`, `excalidraw`, `image` or `stamp`. An import comes out as editable shapes, arrows and tables. `at` is its top-left corner and `box` its size; check the result with `canvas.look`.
 - To keep an import on the page, give `at` and `box`: `at` is where its top-left corner goes, and `box` is the width it is scaled to (for a wide flow, `box` 900 or so).
 
+## Diagram blocks in the editor
+
+Supported Mermaid sources (flowchart, sequence, state, class, ER, pie and xychart) and D2 sources can stay as one **Diagram block** instead of loose shapes. Insert one with the Insert menu (`/` then `G`) or paste the source; the paste chooser offers **Diagram block** by default and **Shapes** beside it for the loose import. The source is editable: double-click the block or press Ctrl+E, with a debounced live preview while typing and parse errors shown in the editor. The block bar switches direction, re-lays out dragged nodes, fits the box to the diagram, copies source text, shows warnings and converts to loose shapes in one undo step. With a block selected, click a node inside it to drag or arrow-nudge that node; placed positions survive source edits and external arrows bind with `{id: block, mark: node id}`. In the Layers list an unlabelled block reads for example `Diagram · Mermaid flowchart`.
+
 ## Checks before you finish
 
 - `canvas.look` the whole diagram, with `grid` on when you need exact positions.
