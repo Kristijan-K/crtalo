@@ -104,6 +104,8 @@ pub fn picture(shot: &Shot, events: &[Value], directory: &Path) -> Result<Vec<u8
     let out = scene.path.with_extension("png");
     let mut command = program()?;
     command.args(window_arguments(shot, &scene.path));
+    // A still picture is an export like any other: no connector-flow particles in the window.
+    command.args(["--replay-flow", "off"]);
     let script = if events.is_empty() {
         command.arg("--snap").arg(&out).args(["--frames", "1"]);
         None

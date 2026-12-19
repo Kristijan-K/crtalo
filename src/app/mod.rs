@@ -1594,7 +1594,7 @@ impl AppState {
             context.flow = Some(frame);
         } else if let Some(bar) = &self.replay_bar {
             context.flow = Some(bar.flow_frame());
-        } else if self.tiled_view() {
+        } else if self.tiled_view() && self.headless.replay_flow {
             context.flow = Some(crate::render::FlowFrame {
                 seconds: self.editor_flow_seconds(now),
                 clock: crate::flow::FlowClock::Always,

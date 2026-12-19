@@ -53,8 +53,8 @@ pub struct Headless {
     /// With `--pdf-scale`: pixels per unit for each page of a PDF with pages per scene. With
     /// `--size` as well, each scene is fitted into that size instead.
     pub pdf_scale: Option<f32>,
-    /// With `--replay`: animate connector flow particles. Default on; `--replay-flow off` turns
-    /// them off for a video export.
+    /// Animate connector flow particles. Default on; `--replay-flow off` turns them off for a
+    /// video export and for a still window image's editor overlay.
     pub replay_flow: bool,
     /// With `--replay-narration`: synthesized narration timing and caption cues, written by the
     /// parent export beside the render's part file.
