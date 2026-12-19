@@ -26513,6 +26513,7 @@ var TOOLS = [
   "edit_content",
   "timeline_edit",
   "chart_edit",
+  "diagram_edit",
   "diagram_source",
   "components",
   "get_state",

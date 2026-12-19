@@ -11,7 +11,7 @@ export const PROTOCOL_VERSION = 2
 // with every run; a Rust test holds this fallback to the same list.
 export const TOOLS = [
   "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
-  "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "diagram_source", "components", "get_state", "look", "inspect", "stamps",
+  "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "diagram_edit", "diagram_source", "components", "get_state", "look", "inspect", "stamps",
   "finish", "set_mode", "generate_image",
   // Answered by Crtalo through revise: deletes by ids or by a rectangle.
   "erase",

@@ -979,6 +979,153 @@ fn diagram_source_prints_shapes_and_blocks_read_only_on_both_engines() {
 }
 
 #[test]
+fn diagram_blocks_place_edit_query_and_convert_on_both_engines() {
+    let root = scratch("diagram-edit");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(
+            &s,
+            "return crtalo.open({title: 'Diagram blocks', mode: 'diagram'})",
+        );
+        let id = opened["id"].as_str().unwrap().to_owned();
+        let revision = opened["revision"].as_u64().unwrap();
+        let seed = r#"
+            const p = canvas.place({ diagram: { lang: 'mermaid', text: 'flowchart LR\n  A[Start] --> B[End]\n' }, at: [40, 120], box: [520, 260], element_id: 'flow' });
+            canvas.shapes({ shapes: [{ id: 'note', kind: 'rect', at: [700, 140], box: [140, 70], label: 'Note' }], arrows: [{ id: 'ext', from: 'note', to: { id: 'flow', mark: 'B' } }] });
+            return { placed: p.ids, ids: canvas.ids() };
+        "#;
+        let (answer, error) = script(&s, json!({"id": id, "revision": revision, "code": seed}));
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        assert_eq!(
+            answer["value"]["placed"],
+            json!(["flow"]),
+            "{engine}: {answer}"
+        );
+        let revision = answer["revision"].as_u64().unwrap();
+
+        let edit = r#"
+            const edited = canvas.diagram_edit({ element_id: 'flow', text: 'flowchart LR\n  A[Start] --> B[End]\n  B --> C[Done]\n', direction: 'down' });
+            const state = canvas.get_state({ detail: 'full', ids: ['flow'] });
+            const queried = canvas.query({ kind: 'diagram', projection: 'full' });
+            return { edited, diagram: state.full_elements[0].diagram, queried: queried[0].diagram };
+        "#;
+        let (answer, error) = script(&s, json!({"id": id, "revision": revision, "code": edit}));
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        assert_eq!(
+            answer["revision"].as_u64(),
+            Some(revision + 1),
+            "{engine}: one edit is one revision"
+        );
+        for key in ["diagram", "queried"] {
+            let summary = &answer["value"][key];
+            assert_eq!(summary["lang"], "mermaid", "{engine}: {summary}");
+            assert_eq!(summary["nodes"], 3, "{engine}: {summary}");
+            assert_eq!(summary["edges"], 2, "{engine}: {summary}");
+            assert!(summary["warnings"].is_array(), "{engine}: {summary}");
+        }
+        assert_eq!(
+            answer["value"]["diagram"]["direction"], "down",
+            "{engine}: {answer}"
+        );
+        let revision = answer["revision"].as_u64().unwrap();
+
+        // Refusals keep the drawing and revision unchanged: removing a bound node names the
+        // arrow, a parse error names the reason, and the state stays as it was.
+        let refused = r#"
+            let bound = '';
+            try { canvas.diagram_edit({ element_id: 'flow', text: 'flowchart LR\n  A[Start]\n  C[Done]\n  A --> C\n' }); } catch (e) { bound = String(e.message ?? e); }
+            let parse = '';
+            try { canvas.diagram_edit({ element_id: 'flow', text: 'gantt\n  title X\n' }); } catch (e) { parse = String(e.message ?? e); }
+            return { bound, parse, state: canvas.get_state({ detail: 'full', ids: ['flow'] }).full_elements[0].diagram };
+        "#;
+        let (answer, error) = script(&s, json!({"id": id, "revision": revision, "code": refused}));
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        assert_eq!(
+            answer["revision"].as_u64(),
+            Some(revision),
+            "{engine}: {answer}"
+        );
+        let bound = answer["value"]["bound"].as_str().unwrap_or("");
+        assert!(
+            bound.contains("ext") && bound.contains("B"),
+            "{engine}: {bound}"
+        );
+        let parse = answer["value"]["parse"].as_str().unwrap_or("");
+        assert!(
+            parse.contains("not supported as a block") || parse.contains("line"),
+            "{engine}: {parse}"
+        );
+        assert_eq!(answer["value"]["state"]["nodes"], 3, "{engine}: {answer}");
+
+        // The D2 block and the mermaid keep shorthand both place blocks; node positions edit
+        // them, and convert replaces the block with loose shapes in one revision.
+        let more = r#"
+            const kept = canvas.place({ mermaid: 'flowchart LR\n  A[Start] --> B[End]\n', keep: true, at: [40, 420], element_id: 'kept' });
+            const d2 = canvas.place({ diagram: { lang: 'd2', text: 'api -> db: query\ndb: Database\n' }, at: [600, 420], box: [380, 220], element_id: 'd2' });
+            const edited = canvas.diagram_edit({ element_id: 'd2', place: { api: [0.2, 0.5] } });
+            return { kept: kept.ids, d2: d2.ids, edited, blocks: canvas.query({ kind: 'diagram', projection: 'full' }).map(e => e.diagram) };
+        "#;
+        let (answer, error) = script(&s, json!({"id": id, "revision": revision, "code": more}));
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        assert_eq!(
+            answer["value"]["kept"],
+            json!(["kept"]),
+            "{engine}: {answer}"
+        );
+        assert_eq!(answer["value"]["d2"], json!(["d2"]), "{engine}: {answer}");
+        assert_eq!(
+            answer["value"]["edited"]["diagram"]["lang"], "d2",
+            "{engine}: {answer}"
+        );
+        let blocks = answer["value"]["blocks"].as_array().unwrap();
+        assert_eq!(blocks.len(), 3, "{engine}: {answer}");
+        let d2 = blocks
+            .iter()
+            .find(|d| d["lang"] == "d2")
+            .unwrap_or_else(|| panic!("{engine}: no D2 block in {blocks:?}"));
+        assert_eq!(d2["nodes"], 2, "{engine}: {d2}");
+        assert_eq!(d2["edges"], 1, "{engine}: {d2}");
+        let placed = d2["placed"]["api"].as_array().unwrap();
+        assert!(
+            (placed[0].as_f64().unwrap() - 0.2).abs() < 1e-6,
+            "{engine}: {d2}"
+        );
+        assert!(
+            (placed[1].as_f64().unwrap() - 0.5).abs() < 1e-6,
+            "{engine}: {d2}"
+        );
+        let revision = answer["revision"].as_u64().unwrap();
+
+        let convert = r#"
+            const conv = canvas.diagram_edit({ element_id: 'd2', convert: 'shapes' });
+            return { conv, diagrams: canvas.query({ kind: 'diagram', projection: 'ids' }), count: canvas.state().canvas.total };
+        "#;
+        let (answer, error) = script(&s, json!({"id": id, "revision": revision, "code": convert}));
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        assert_eq!(
+            answer["value"]["conv"]["converted"], "shapes",
+            "{engine}: {answer}"
+        );
+        assert_eq!(
+            answer["revision"].as_u64(),
+            Some(revision + 1),
+            "{engine}: {answer}"
+        );
+        let remaining = answer["value"]["diagrams"].as_array().unwrap();
+        assert_eq!(remaining.len(), 2, "{engine}: {answer}");
+        assert!(
+            remaining.contains(&json!("flow")) && remaining.contains(&json!("kept")),
+            "{engine}: {answer}"
+        );
+        assert!(
+            answer["value"]["count"].as_u64().unwrap() > 3,
+            "{engine}: {answer}"
+        );
+    });
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn voices_and_narration_plan_are_service_functions_on_both_engines() {
     let root = scratch("narration-api");
     let s = service_in(&root);

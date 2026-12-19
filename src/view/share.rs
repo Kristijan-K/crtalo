@@ -88,7 +88,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 .child(
                     button(p, "Copy link", true)
                         .key("share-copy-link")
-                        .on_press_tx(|s: &mut AppState, tx| s.copy_share_link(tx)),
+                        .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.copy_share_link(tx)),
                 ),
         );
     } else if is_host {
@@ -141,7 +141,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
             button(p, "Save local copy…", false)
                 .key("share-save-copy")
                 .grow(1.0)
-                .on_press_tx(|s: &mut AppState, tx| s.save_collab_copy(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.save_collab_copy(tx)),
         );
         // An ended session has nothing to disconnect from; its copy is the way on.
         if !s.collab.is_ended() && !owner {

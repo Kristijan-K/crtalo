@@ -249,7 +249,7 @@ fn full_bar(
                 true,
                 "Exit presentation (Esc)",
             )
-            .on_press_tx(|s: &mut AppState, tx| s.stop_presenting(tx)),
+            .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.stop_presenting(tx)),
         )
 }
 

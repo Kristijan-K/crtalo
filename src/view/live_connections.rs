@@ -46,7 +46,7 @@ fn chooser(w: f32, p: &Palette) -> El {
             col()
                 .w_full()
                 .gap(4.0)
-                .child(button(p, "Quick link", false).key("share-choice-quick").on_press_tx(|s: &mut AppState, tx| {
+                .child(button(p, "Quick link", false).key("share-choice-quick").on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                     s.modal = Modal::None;
                     s.start_quick_share(tx);
                 }))
@@ -477,7 +477,7 @@ fn link_card(s: &AppState, r: &LinkRow, now: u64, online: bool, p: &Palette) -> 
             .child(
                 button(p, "Merge a copy…", false)
                     .key(format!("live-merge-{id}"))
-                    .on_press_tx(move |s: &mut AppState, tx| {
+                    .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                         s.merge_a_copy_into_link(tx, merge_drawing.clone())
                     }),
             )

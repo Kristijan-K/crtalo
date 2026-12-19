@@ -197,7 +197,7 @@ pub(super) fn section(s: &AppState, p: &Palette, canvas: Option<Chrome>) -> El {
                         .key("scenes-present")
                         .label("Present")
                         .help("Present from the first slide (F5)")
-                        .on_press_tx(|s: &mut AppState, tx| s.start_presenting(tx)),
+                        .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.start_presenting(tx)),
                 )
                 .child(
                     button(p, "Settings", false)
@@ -384,7 +384,7 @@ fn scene_row(
                 "Present from here",
                 p,
             )
-            .on_press_tx(move |s: &mut AppState, tx| s.start_presenting_at(n - 1, tx)),
+            .on_press(move |s: &mut AppState, tx: &mut rune::Tx| s.start_presenting_at(n - 1, tx)),
         )
         .child(
             glyph_button(format!("scene-up-{n}"), "chevron-up", "Move scene up", p)
