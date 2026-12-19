@@ -63,6 +63,7 @@ mod shapes;
 pub(crate) mod skill;
 mod stamp;
 mod state;
+mod stencils;
 pub mod tidy;
 mod timeline_edit;
 mod work_mode;
