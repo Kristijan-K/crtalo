@@ -53,8 +53,7 @@ pub struct NarrationSettings {
 
 - `MAX_SCENE_NARRATION = 4000` chars (same as notes). Validation in `validate_element` for scene
   elements; numbers in range.
-- **Feature tag** `SCENE_NARRATION_FEATURE = "scene-narration"` when any scene has non-blank
-  narration or `meta.narration` is set. `drawing-fields.txt` lines; `merge/references.rs`
+- `drawing-fields.txt` lines (`baseline`); `merge/references.rs`
   `TEXT_PATHS`: `scene.narration`, `meta.narration.voice`.
 - Runtime `scenes::Scene` (`src/scenes.rs:35`) gains `narration: Option<String>`; `scene_of` (`:140`)
   drops blank narration like notes; frames standing in for scenes have none.
@@ -287,7 +286,7 @@ Test (`tests/headless_render.rs`): `a_narrated_mp4_has_an_audio_stream_aligned_t
 
 | Id | Title | Owns | Depends | Size |
 |---|---|---|---|---|
-| **NV1** | Narration data + `canvas.scenes` + presentation-settings UI | `src/scene.rs` (field, meta, tag, validation), `src/scenes.rs`, `src/canvas_api/scenes.rs`, `src/view/presentation_settings.rs`, `src/app/scene_edit.rs`, `drawing-fields.txt`, `merge/references.rs` paths | – | medium |
+| **NV1** | Narration data + `canvas.scenes` + presentation-settings UI | `src/scene.rs` (field, meta, validation), `src/scenes.rs`, `src/canvas_api/scenes.rs`, `src/view/presentation_settings.rs`, `src/app/scene_edit.rs`, `drawing-fields.txt`, `merge/references.rs` paths | – | medium |
 | **NV2** | Voice module: engines, presets, normalize, cache, cues | `src/voice/` (new), `src/ai.rs` (`VoiceSettings` only) | – | hard |
 | **NV3** | Settings → Voice section, Test, host consent | `src/view/modal.rs`, `src/app/settings*` handlers, `src/tutorial_demo.rs` jump key | NV2 | medium |
 | **NV4** | Timing + child flag + audio track + mux + burned captions + srt/vtt | `src/scene_plan.rs`, `src/scene_frame.rs`, `src/app/headless.rs`, `src/app/mod.rs` (plan construction only), `src/canvas_api/render.rs`, `render/chrome.rs`, `segments.rs`, `tests/headless_render.rs`, the `export_orch.rs:577` fix | NV1, NV2 | hard |

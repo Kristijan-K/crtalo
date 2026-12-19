@@ -3,9 +3,20 @@
 Plan, 2026-12-19. Based on `main` at `dc8c3ec` (0.16.2). Each feature has its own low-level design.
 This page is the index and the **handoff contract** every work package follows.
 
+**Owner decisions (2026-12-19):**
+
+1. The app has no users yet: **no backward compatibility** with older builds or old drawings
+   (no feature tags, no read-only refusals, no migrations).
+2. Connector flow shows **only in the app and in replays/MP4** (GIF follows the MP4); still
+   exports never draw it, and there is no animated SVG.
+3. Vendor icons: **we draw our own** Kubernetes, AWS, Azure and GCP packs (SP7) instead of bundling
+   vendor artwork.
+4. Still open: whether pasted Mermaid defaults to a diagram block (recommended) or to loose shapes
+   ([diagram-source.md](diagram-source.md) §4).
+
 | # | Feature | Design | Packages | Can start |
 |---|---|---|---|---|
-| 1 | Shape packs (icons, stencils, ports, Insert search) | [shape-packs.md](shape-packs.md) | SP1–SP6 | SP1 now; SP2 after DS1 |
+| 1 | Shape packs (icons, stencils, ports, Insert search) | [shape-packs.md](shape-packs.md) | SP1–SP7 | SP1 now; SP2 after DS1 |
 | 2 | Native UML (class, sequence, use case, state, activity) | [uml.md](uml.md) | U1–U6 | U1 now; U2/U3 after DS1 |
 | 3 | Mermaid / D2 blocks that stay text | [diagram-source.md](diagram-source.md) | DS1–DS6 | now |
 | 4 | Narrated explainer video with configurable TTS | [narrated-video.md](narrated-video.md) | NV1–NV6 | now |
@@ -25,7 +36,7 @@ PO1 ─┬─ PO2 ─┐
      ├─ PO3 ─┼─ PO4 (docs, API)
      └───────┘
 CF1 ─┬─ CF2 (editor + present) ── CF3 (replay/video) ─┐
-     └─ CF4 (SVG export, API) ────────────────────────┴─ CF5 (docs)
+     └─ CF4 (API, dash fix) ──────────────────────────┴─ CF5 (docs)
 NV1 (narration data) ─┐
 NV2 (voice engines) ──┼─ NV3 (settings UI) ─────────────┐
                       └─ NV4 (timing, mux, captions) ─ NV5 (dialog, API) ─┴─ NV6 (docs)
@@ -37,7 +48,7 @@ DS1 (dispatcher) ─┬─ DS2 (diagram kind, Mermaid) ─┬─ DS3 (D2) ─┬
 SP1 (pack format) ┴─ SP2 (shape kind, ports) ─┬─ SP3 (icons) ─┬─ SP4 (Shapes panel)
                                               │               └─ SP5 (API)
                                               ├─ U4 (UML pack, needs U1)
-                                              └─ SP6 (bundled packs, docs)
+                                              └─ SP6 (bundled packs, docs) ─ SP7 (our k8s/AWS/Azure/GCP packs)
 ```
 
 A package never starts before every package it hangs off is **merged to `main`** (not merely
@@ -56,11 +67,12 @@ their owned files do not overlap.
 | 4 | SP2, NV4, U2, U3 | CF3, DS3 |
 | 5 | DS4, SP3, SP4 | CF5, NV5, DS5, SP5, U4, U5 |
 | 6 | – | NV6, DS6, U6, SP6 |
+| 7 | – | SP7 (one platform pack per run: Kubernetes, AWS, Azure, GCP) |
 
 **Do not run together** (same exhaustive destructures or same hot functions): CF1 with U1 (both edit
 `Style`/`Element` hashes and connector heads), DS1 with anything touching `render/mod.rs`,
-`replay.rs` or `geometry.rs`, SP2 with U1 (geometry). Conflicts elsewhere are additive: feature
-tags at the end of `KNOWN_FEATURES`, kinds at the end of `KINDS`, lines appended to
+`replay.rs` or `geometry.rs`, SP2 with U1 (geometry). Conflicts elsewhere are additive: kinds at
+the end of `KINDS`, lines appended to
 `drawing-fields.txt`; after a rebase regenerate `skills/crtalo/functions.md` instead of merging it
 by hand.
 
@@ -76,10 +88,12 @@ struct literals, a new arm in a `match`, a registry entry).
    `CARGO_TARGET_DIR`. Never commit to `main`; never run `git-mq run`.
 2. **Read first:** `DESIGN.md`, the design file, and for script functions
    `skills/crtalo/scripting.md` and `docs/features/registry.md`.
-3. **Document compatibility.** A new saved field or kind that an older build would drop or refuse
-   gets a feature tag in `KNOWN_FEATURES` and a branch in `required_features` (`src/scene.rs:27-79`),
-   a line in `tests/fixtures/drawing-fields.txt` (checked by `src/compat_tests.rs`), and a round-trip
-   test. New kinds go into `KINDS` (`src/scene.rs:105`) and `valid_content` (`src/scene.rs:1119`).
+3. **Document fields.** The app has no users yet: **no backward compatibility work**. No feature
+   tags, no read-only refusal for older builds, no migration of old drawings. Still required: each
+   new saved key gets a line `<path> baseline` in `tests/fixtures/drawing-fields.txt` (the test
+   `compat_tests::every_drawing_field_is_listed_with_a_known_tag` lists every key a drawing writes),
+   and a save/load round-trip test. New kinds go into `KINDS` (`src/scene.rs:105`) and
+   `valid_content` (`src/scene.rs:1119`).
    Adding a field to a struct breaks every literal of it: do the mechanical `field: Default`
    pass (`bgrep -n "StructName \{"`), never reformat unrelated code.
 4. **Change hashes.** A new field that changes what is drawn is added to the tile-cache

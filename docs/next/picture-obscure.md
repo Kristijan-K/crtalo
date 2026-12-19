@@ -59,12 +59,8 @@ pub obscure: Vec<Obscure>,
 - **Validation** (`valid_content`, `src/scene.rs:1134`): `obscure.len() <= 200`,
   `redact.len() + obscure.len() <= 1_000`, each `rect` passes `valid_fraction`, each `strength` is
   finite and in `MIN_OBSCURE..=MAX_OBSCURE`.
-- **Feature tag** `PICTURE_OBSCURE_FEATURE = "picture-obscure"` in `KNOWN_FEATURES`, added by
-  `required_features` when any picture has a non-empty `obscure`. Without it an older build would
-  silently drop the field on save and **reveal** the content: this is a privacy bug, not a cosmetic
-  one, so the tag is mandatory.
-- `tests/fixtures/drawing-fields.txt`: `image.obscure picture-obscure`,
-  `image.obscure[].rect picture-obscure`, `.kind`, `.strength`.
+- No compatibility work (handoff rule 3). `tests/fixtures/drawing-fields.txt`: `image.obscure`,
+  `image.obscure[].rect`, `.kind`, `.strength`, all `baseline`.
 - Struct literals to fix: `src/compat_tests.rs:83-100`, `src/collab/mod.rs:745-755`, plus the
   `ImageData {` literals that do not use `..Default` (`bgrep -n "ImageData \{"`).
 - Change hashes: add `obscure` to `render/mod.rs` `fingerprint` (loop at `:1524`) and to the
@@ -238,12 +234,11 @@ Tests in `picture.rs`: `a_pixelated_region_is_the_editors_data_and_the_picture_i
 
 | Id | Title | Owns | Depends | Size |
 |---|---|---|---|---|
-| **PO1** | Data model + pixel engine + SVG/PDF export | `src/picture_fx.rs` (new), `src/scene.rs` (ImageData, validation, feature tag), `src/export/mod.rs` (picture_file, edited, move pixel helpers), `src/export/picture_tests.rs`, `tests/fixtures/drawing-fields.txt`, mechanical literal fixes, `render/mod.rs` fingerprint + `spatial.rs` hash lines only | – | hard |
+| **PO1** | Data model + pixel engine + SVG/PDF export | `src/picture_fx.rs` (new), `src/scene.rs` (ImageData, validation), `src/export/mod.rs` (picture_file, edited, move pixel helpers), `src/export/picture_tests.rs`, `tests/fixtures/drawing-fields.txt`, mechanical literal fixes, `render/mod.rs` fingerprint + `spatial.rs` hash lines only | – | hard |
 | **PO2** | Window path: processed texture, fail-closed card, export readiness | `src/assets.rs`, `src/render/cards.rs` (`image`), `src/render/mod.rs` (`picture_of`, `picture_pixels`), `src/render/tiles.rs` (picture slots/readiness), `tests/headless_render.rs`, `src/replay/milestone_replay_tests.rs` | PO1 | hard |
 | **PO3** | Editor UI: modes, strength chips, Alt+click remove, tutorial card | `src/app/annotate.rs`, `src/app/gesture.rs` (only if the gesture needs the mode), `src/view/image_tools.rs`, `src/view/canvas.rs` (`image_drag`), `src/tutorials.rs` | PO1 | medium |
 | **PO4** | Script API + skill + docs | `src/canvas_api/picture.rs`, `schema.rs` (`picture_tool`), `functions_doc.rs`, `skills/crtalo/{annotate,function-reference,functions}.md`, `docs/features.md` (Images and annotation), `CHANGELOG.md` | PO1 (PO2/PO3 for the docs wording) | mechanical |
 
 PO2, PO3 and PO4 run in parallel after PO1 merges. Acceptance for the feature: a screenshot with an
 email pixelated and a face blurred exports to PNG, SVG, PDF and MP4 with the same look, the
-email's original pixels are absent from SVG/PDF bytes, an older build opens the drawing read-only,
-and Reset restores the picture.
+email's original pixels are absent from SVG/PDF bytes, and Reset restores the picture.

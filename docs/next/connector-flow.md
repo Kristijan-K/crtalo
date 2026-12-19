@@ -6,8 +6,7 @@ Low-level design, 2026-12-19, `main` at `dc8c3ec`. Index and handoff contract: [
 
 Moving dots or dashes along arrows show which way requests, data or money flow, and in what order.
 draw.io has it ("Flow animation"); Crtalo can do better because it already has a timeline:
-flows can **start when a scene starts**, appear in **replays and MP4/GIF**, and export as an
-**animated SVG** that plays in a README.
+flows can **start when a scene starts** and appear in **replays and MP4 videos**.
 
 Decisions:
 
@@ -17,8 +16,9 @@ Decisions:
    presentation, replay and video all sample the same function; nothing is stored per frame.
 3. The editor **never re-rasterizes tiles to animate**. The static connector stays in its tile; the
    moving particles are an overlay drawn each frame, like the laser trail.
-4. Still exports (PNG, PDF, static SVG) draw **no particles** by default; an export option can draw
-   them frozen at t = 0. Animated SVG is opt-in.
+4. **Flow exists only where things move**: the editor, presentations, replays and MP4 (and GIF,
+   which is converted from the MP4). Still outputs (PNG, SVG, PDF, Copy as PNG, `canvas.look`)
+   never draw particles; the connector looks as it does without flow. There is no animated SVG.
 5. Respect people: a Settings switch **Animate connector flow** (default on), and the editor stops
    animating while the window is idle for 60 s, during drags, pans and zooms.
 
@@ -63,8 +63,7 @@ names!(FlowDirection { Forward = "forward", Reverse = "reverse", Both = "both" }
   `validate_binding`-style check: each scene id exists **or** is dropped on save with a warning
   (scenes get deleted; a dangling id must not make the document invalid). Put the cleanup in the
   same place that removes deleted ids from bindings.
-- **Feature tag** `CONNECTOR_FLOW_FEATURE = "connector-flow"`, added when any element has
-  `style.flow`. `tests/fixtures/drawing-fields.txt`: `style.flow` and each subfield.
+- `tests/fixtures/drawing-fields.txt`: `style.flow` and each subfield, `baseline`.
 - **Compile-enforced edits** (exhaustive destructures of `Style`): `Style::default`
   (`scene.rs:772`), `render/mod.rs` `fingerprint` (`:1426-1488`), `spatial.rs` `hash_element`
   (`:133-229`), `geometry.rs` `ink_key` (`:1626-1668`), plus `Style {` literals in
@@ -170,25 +169,15 @@ Slides render through the full `render::document` (`canvas.rs:235`), not tiles.
 - Export flag `flow: bool` (default **true** for MP4/GIF when any connector has flow) so a person can
   turn it off; passed to the child as `--replay-flow off` and kept by `segments::shared_arguments`.
 
-## 7. Still and animated exports
+## 7. Still outputs
 
-- `ExportRequest` (`src/canvas_api/mod.rs:329`) gains `flow: FlowExport { Off, Still, Animate }`;
-  default `Off` for PNG/PDF/SVG. `Still` draws particles at t = 0 (PNG through the window path with
-  `FlowFrame{seconds:0}`, SVG/PDF as `<circle>`/`<path>` elements). `Animate` is SVG-only (refused
-  for others with a clear message).
-- **Animated SVG** (`src/export/mod.rs`, after `connector` at `:544`): for each flowing connector
-  emit the shaft path once in `<defs>` with an id, and per particle a `<circle r=.. fill=..>` with
-  `<animateMotion dur="{length/speed}s" repeatCount="indefinite" begin="-{k*spacing/speed}s"
-  keyPoints/keyTimes for reverse><mpath href="#flow-{id}"/></animateMotion>`. Comet = 5 circles;
-  dashes = a `<path>` overlay with `stroke-dasharray` and an `<animate attributeName="stroke-dashoffset">`.
-  `scenes`/`delay` are ignored in SVG (always running). SMIL plays inside `<img>` in browsers and on
-  GitHub, which is the point.
-- **PDF must ignore it**: PDF is made from the SVG text (`export/files.rs:130`); build PDF with
-  `flow` forced to `Off`/`Still`, never `Animate`, and add a test that `pdf.rs` never sees
-  `<animateMotion>`.
-- **Fix in passing**: `export::connector` (`:563`) calls `stroke_path` without a dash, so dashed
-  connectors export solid today. Use `stroke_path_dashed` with `dash_array` (`:240`). Separate
-  commit, own test `a_dashed_connector_exports_dashed_in_svg`.
+- PNG, SVG, PDF, Copy as PNG and `canvas.look` render with `FlowFrame = None`, so they never show
+  particles. Test `still_exports_never_draw_flow_particles` (PNG and SVG of a flowing connector
+  equal the same drawing without `flow`).
+- **Fix in passing** (unrelated bug found during research): `export::connector`
+  (`src/export/mod.rs:563`) calls `stroke_path` without a dash, so dashed connectors export solid
+  today. Use `stroke_path_dashed` with `dash_array` (`:240`). Separate commit, own test
+  `a_dashed_connector_exports_dashed_in_svg`.
 
 ## 8. Editor UI
 
@@ -215,11 +204,11 @@ Slides render through the full `render::document` (`canvas.rs:235`), not tiles.
   non-connectors (`:481-486`).
 - `canvas.query`/`get_state` (`query.rs:87`, `:175`, `:326`, `:543`): report `flow` and allow
   filtering `has_flow`.
-- `crtalo.export`: `flow: 'off' | 'still' | 'animate'` (parse in `export_orch.rs:180-204`).
+- `crtalo.export`: `flow: true | false` for `mp4`/`gif` only (default true; refused on other
+  formats with "flow only moves in videos"); parse in `export_orch.rs:180-204`.
 - Schemas in `schema.rs` (`:442-453` shapes arrows, `:210-225` revise style; extend
   `revise_style_exposes_the_editor_style_fields` at `:1666`).
-- `functions_doc.rs` example: a three-box pipeline with `flow:{look:'comet', scenes:['s2']}` and an
-  export with `flow:'animate'`.
+- `functions_doc.rs` example: a three-box pipeline with `flow:{look:'comet', scenes:['s2']}`.
 - Skill: `skills/crtalo/architecture.md` (when to use flow: request paths, data pipelines; keep it to
   the arrows that matter), `presentations.md` (sequencing flows by scene), `export-and-replay.md`.
 
@@ -243,10 +232,10 @@ Slides render through the full `render::document` (`canvas.rs:235`), not tiles.
 | **CF1** | Data model + flow engine | `src/scene.rs` (Flow, Style.flow, validation, tag), `src/flow.rs` (new), compile-enforced hash/literal edits, `drawing-fields.txt`, `merge/references.rs` paths | – | medium |
 | **CF2** | Editor overlay + presentation + style panel + setting | `src/view/canvas.rs` (overlay), `src/app/mod.rs` (poll, flow cache), `src/app/present.rs`, `src/render/mod.rs` (FlowFrame in `document`), `src/view/style_panel.rs`, `src/app/style.rs`, `src/app/command.rs` (Defaults), `src/ai.rs` (setting), `src/view/modal.rs` (settings row), `src/app/action_registry.rs` | CF1 | hard |
 | **CF3** | Replay, MP4/GIF | `src/replay.rs` (drawn_at), `src/scene_frame.rs`, `src/app/mod.rs` (`replay_frame` only), `src/app/headless.rs` (`--replay-flow`), `src/canvas_api/segments.rs`, `tests/headless_render.rs` (flow frames differ over time; segments continuous) | CF1, and CF2's `FlowFrame` in `render::document` | medium |
-| **CF4** | SVG/PDF export + script API + dash export fix | `src/export/mod.rs`, `src/export/files.rs`, `src/canvas_api/{shapes,revise,query,schema,functions_doc}.rs`, `src/canvas_api/headless/export_orch.rs`, `src/canvas_api/mod.rs` (ExportRequest) | CF1 | medium |
+| **CF4** | Script API + `crtalo.export` flow flag + dash export fix | `src/export/mod.rs` (dash fix only), `src/canvas_api/{shapes,revise,query,schema,functions_doc}.rs`, `src/canvas_api/headless/export_orch.rs`, `src/canvas_api/mod.rs` (ExportRequest) | CF1 | medium |
 | **CF5** | Docs + skill | `docs/features.md` (new "Animated flow" section), `skills/crtalo/{architecture,presentations,export-and-replay,function-reference}.md`, `CHANGELOG.md` | CF2–CF4 | mechanical |
 
 CF2 lands before CF3 (CF3 uses `FlowFrame`). CF4 runs in parallel with CF2.
 Acceptance: a three-box pipeline with comet flow on two arrows, the second in scene 2 with
-`delay: 0.5`, animates in the editor, starts on cue in the presentation and the MP4, exports as an
-SVG that animates in Firefox and Chromium, and a PDF that does not contain `animateMotion`.
+`delay: 0.5`, animates in the editor, starts on cue in the presentation, the replay and the MP4,
+and PNG/SVG/PDF exports show the connectors without particles.

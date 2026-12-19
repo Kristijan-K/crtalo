@@ -35,9 +35,7 @@ Add `TriangleOpen = "triangle_open"` (hollow triangle: generalization/realizatio
   `strokes` with the theme paper colour by the window renderer (`render/shapes.rs`
   `connector_into` `:635`), SVG (`export/mod.rs:544` `connector`) and replay (`replay.rs:852-880`,
   which already handles hollow-head trims via `connector_shaft`).
-- Unknown arrowhead values make older builds fail to parse the file: feature tag
-  `UML_FEATURE = "uml"` covers it (any element using a UML head, `connector` extras, or a `uml_*`
-  kind).
+- No compatibility work for older builds (handoff rule 3).
 
 ### 2.2 Connector extras (`src/scene.rs`)
 
@@ -102,8 +100,7 @@ label). Compile-enforced: `fingerprint` (`render/mod.rs:1426`), `hash_element` (
 - Mermaid ER cardinality heads already exist (`0..1` etc.); nothing changes for ERD.
 
 Tests: `hollow_heads_are_outlined_and_hide_the_shaft`, `relation_presets_set_dash_and_heads`,
-`end_labels_sit_beside_each_end_and_avoid_the_target`, `an_older_build_refuses_uml_heads_readonly`
-(feature tag), SVG export of each head (`export` tests), service-level `shapes` with `relation`.
+`end_labels_sit_beside_each_end_and_avoid_the_target`, SVG export of each head (`export` tests), service-level `shapes` with `relation`.
 
 ## 3. The `uml_class` element (U2)
 
@@ -295,7 +292,7 @@ picker offers include/extend first). This is a `default_relation` field in the p
 
 | Id | Title | Owns | Depends | Size |
 |---|---|---|---|---|
-| **U1** | Relationships: hollow heads, `ConnectorExtras`, end labels, presets, style-panel row, API | `src/scene.rs` (Arrowhead, ConnectorExtras, tag), `src/geometry.rs` (heads, end label points), `src/render/shapes.rs` (connector), `src/export/mod.rs` (connector), `src/replay.rs` (connector reveal), `src/uml/relation.rs` (new), `src/view/style_panel.rs`, `src/app/style.rs`, `src/canvas_api/{shapes,revise,schema}.rs` | – (do not run at the same time as CF1: both edit `Style`/hash destructures) | hard |
+| **U1** | Relationships: hollow heads, `ConnectorExtras`, end labels, presets, style-panel row, API | `src/scene.rs` (Arrowhead, ConnectorExtras), `src/geometry.rs` (heads, end label points), `src/render/shapes.rs` (connector), `src/export/mod.rs` (connector), `src/replay.rs` (connector reveal), `src/uml/relation.rs` (new), `src/view/style_panel.rs`, `src/app/style.rs`, `src/canvas_api/{shapes,revise,schema}.rs` | – (do not run at the same time as CF1: both edit `Style`/hash destructures) | hard |
 | **U2** | `uml_class` element: data, expand, marks, editor format, bar, insert, lint | `src/uml/class.rs` (new), `src/uml/mod.rs`, `src/scene.rs` (data, kind), `src/app/edit.rs` (format), `src/app/uml.rs` + `src/view/uml_panel.rs` (new), `src/view/toolbar.rs` + `src/app/keys.rs` (`/ y`), `src/canvas_api/inspect.rs` (lint) | DS1, U1 | hard |
 | **U3** | `uml_sequence` element: parser extensions, layout, expand, replay, bar, reorder | `src/uml/sequence.rs` (new), `src/import/mermaid/sequence.rs` (parser only), `src/scene.rs` (data, kind), `src/app/uml.rs` (sequence part), `src/view/uml_panel.rs` (sequence bar) | DS1 (U1 for reply/async heads) | hard |
 | **U4** | UML shape pack content + default relations | `assets/packs/uml/` (pack JSON), pack tests | SP1, SP2, U1 | medium |

@@ -21,10 +21,11 @@ This adds:
    a marker wash of its main colour). Hand-drawn AWS-style icons are something no other tool does.
 4. **A Shapes panel** with search across all packs, categories, recents and favourites;
    **Change shape…** to swap a shape keeping its label, size and connections; palette entries.
-5. **Bundled packs written for Crtalo** (MIT): Flowchart, BPMN, C4, Network, Cloud (generic), UML.
-   Vendor icon sets (AWS, Azure, GCP, Kubernetes) are built **locally by the person** from the
-   vendor's own download with `crtalo pack build`, because their redistribution terms must be
-   checked before any bundling. Nothing is downloaded by Crtalo.
+5. **Every bundled pack is drawn by Crtalo** (MIT, our own artwork): Flowchart, BPMN, C4, Network,
+   Cloud (generic), UML, and **our own Kubernetes, AWS, Azure and GCP packs**: the same concepts and
+   service names, drawn in Crtalo's line-icon style, never copied or traced from vendor artwork
+   (see §7.1). People who want the official vendor icons can still build a pack locally from the
+   vendor's own download with `crtalo pack build`. Nothing is downloaded by Crtalo.
 
 Drawings never depend on a pack being installed: every placed shape carries its own outline,
 ports and (for icons) its embedded SVG. The pack reference is only for search, "Change shape…" and
@@ -183,8 +184,7 @@ UI now, but the model allows it and the API exposes it).
   no change. `components::bind_port` becomes a thin caller of `ports::bind`.
   `fn refresh(doc)` re-syncs anchors when an element's ports change (generalizes
   `components::refresh_port_anchors` `:1739`).
-- **Feature tag** `SHAPE_PACKS_FEATURE = "shape-packs"` when the document uses kind `shape`,
-  `stencil`, or element `ports`. `drawing-fields.txt` lines; `merge/references.rs` `TEXT_PATHS`:
+- `drawing-fields.txt` lines (`baseline`); `merge/references.rs` `TEXT_PATHS`:
   `shape.parts[].d`, `stencil.pack`, `stencil.id`, `stencil.version`, `ports[].name`.
 - Compile-enforced: `Element` destructures in `render/mod.rs:1426`, `spatial.rs:133`,
   `geometry.rs:1626` (hash `shape`, `ports`; `stencil` does not change drawing, but hash it anyway
@@ -291,8 +291,8 @@ UI now, but the model allows it and the API exposes it).
   list (`script-engine/src/protocol.ts:12`).
 - Skill: `skills/crtalo/architecture.md` and `diagrams.md`: look up stencils first
   (`canvas.stencils({query:'queue'})`), bind arrows to ports for tidy routing, prefer the Ink look
-  for hand-drawn styles and Picture for official-looking architecture diagrams; never invent
-  vendor icons with freehand strokes when a pack has them.
+  for hand-drawn styles and Picture for user-built official icon packs; never invent vendor icons
+  with freehand strokes when a pack has them.
 
 ## 7. Bundled packs (SP6, content)
 
@@ -308,13 +308,43 @@ sizes in world units. Draw them carefully: they are what people see first.
 | `cloud` | generic, vendor-neutral: compute, function, container service, Kubernetes cluster, queue, topic/stream, object bucket, block storage, CDN, DNS, API gateway, cache, SQL DB, NoSQL DB, data warehouse, identity, secrets, monitoring, logs, VPC/network boundary, region/zone boundaries (dashed frames) |
 | `uml` | defined in [uml.md](uml.md) §5 (package U4) |
 
-**Vendor packs** are not bundled in this change. `docs/features/shape-packs.md` explains, per
-vendor, where the person downloads the official icon archive and the exact `crtalo pack build`
-command, and reminds them to follow the vendor's terms. *Open decision for the owner*: bundle the
-Kubernetes community icons (published under an open licence in the `kubernetes/community` repo;
-**verify the exact licence and attribution before bundling**) and add a `THIRD-PARTY-NOTICES.md`.
-AWS/Azure/GCP stay user-built unless their terms are confirmed to allow redistribution inside an
-application.
+### 7.1 Our own platform packs: `kubernetes`, `aws`, `azure`, `gcp` (SP7)
+
+Drawn by us, as **path shapes** (so they ink and take every hand style), in one consistent
+Crtalo style: a rounded-square or circle badge outline, a simple pictogram of the service's idea
+inside (stroke parts), and an optional platform accent colour as a pack token (`$k8s`, `$aws`,
+`$azure`, `$gcp`) used only for the badge fill. Labels carry the real service names (that is how
+people search: "EC2", "Lambda", "Pod"), as plain words.
+
+Rules for the artwork (put them at the top of each pack's source file and in the PR description):
+
+- Draw each pictogram from the **concept** (a cube for compute, a bucket for object storage, a
+  generic `f(x)` glyph for functions). Never open a vendor SVG while drawing, never trace, never
+  reuse their geometry, colour schemes or logos (no AWS smile, no Azure "A", no GCP logo, no
+  Kubernetes seven-spoke wheel: use our own generic "cluster" glyph).
+- Platform accents are a single flat colour per pack, chosen by us; they suggest the platform
+  without copying its palette system.
+- One pictogram may serve several services where the concept is the same (e.g. "managed SQL" for
+  RDS, Azure SQL, Cloud SQL), with different names and keywords per pack.
+
+Minimum contents:
+
+| Pack | Shapes |
+|---|---|
+| `kubernetes` | cluster, control plane, node, namespace (dashed frame), pod, deployment, replica set, stateful set, daemon set, job, cron job, service, ingress, gateway, config map, secret, persistent volume, persistent volume claim, storage class, HPA, network policy, service account, role / role binding, CRD, operator, helm chart (generic package glyph), container, init container, sidecar |
+| `aws` | account / region / AZ / VPC / subnet (dashed frames), EC2, Auto Scaling, Lambda, ECS, EKS, Fargate, S3, EBS, EFS, RDS, Aurora, DynamoDB, ElastiCache, Redshift, SQS, SNS, EventBridge, Kinesis, Step Functions, API Gateway, CloudFront, Route 53, ELB/ALB/NLB, IAM, Cognito, KMS, Secrets Manager, CloudWatch, CloudTrail, WAF, Shield, Bedrock, SageMaker, Glue, Athena, Lake Formation, Internet gateway, NAT gateway, Transit gateway, Direct Connect, VPN |
+| `azure` | subscription / resource group / region / VNet / subnet frames, Virtual Machines, VM Scale Sets, App Service, Functions, AKS, Container Apps, Container Instances, Blob Storage, Files, Disks, SQL Database, Cosmos DB, Cache for Redis, Synapse, Service Bus, Event Grid, Event Hubs, Logic Apps, API Management, Front Door, CDN, DNS, Load Balancer, Application Gateway, Entra ID, Key Vault, Monitor, Log Analytics, Sentinel, Firewall, OpenAI, Machine Learning, Data Factory, VPN Gateway, ExpressRoute |
+| `gcp` | organization / project / region / zone / VPC frames, Compute Engine, Managed Instance Groups, Cloud Run, Cloud Functions, GKE, App Engine, Cloud Storage, Persistent Disk, Filestore, Cloud SQL, Spanner, Firestore, Bigtable, Memorystore, BigQuery, Pub/Sub, Eventarc, Workflows, Dataflow, Dataproc, API Gateway, Apigee, Cloud CDN, Cloud DNS, Cloud Load Balancing, IAM, Secret Manager, KMS, Cloud Monitoring, Cloud Logging, Cloud Armor, Vertex AI, Cloud NAT, Cloud VPN, Interconnect |
+
+Each pack ships with a keyword table mapping the service name to concept words (EC2 → vm, server,
+compute, instance) so a search for "queue" finds SQS, Service Bus and Pub/Sub. The packs are large;
+build them from a small source format in `assets/packs/src/<pack>.toml` (one entry per service:
+name, keywords, pictogram id) plus a shared `pictograms.svgpaths` library of our drawn glyphs, with
+the generator script producing the `.crtalo-pack.json`.
+
+`docs/features/shape-packs.md` also explains, per vendor, how a person can build a pack from the
+official icon download with `crtalo pack build` if they prefer those, and reminds them to follow
+the vendor's terms; Crtalo does not ship or fetch them.
 
 Pack tests: every bundled shape validates, renders a non-blank thumbnail at each hand
 (`golden`-style snapshot per pack: one sheet PNG per pack, reviewed by a person, committed under
@@ -333,15 +363,17 @@ Pack tests: every bundled shape validates, renders a non-blank thumbnail at each
 | Id | Title | Owns | Depends | Size |
 |---|---|---|---|---|
 | **SP1** | Pack format, validation, registry, search, install/remove, CLI (`validate/install/remove/list/build`), settings fields | `src/packs/` (new: `mod.rs`, `format.rs`, `build.rs`, `tests.rs`), `src/main.rs` (subcommand arm), `src/ai.rs` (settings fields), `assets/packs/README.md`, one tiny `assets/packs/test.crtalo-pack.json` | – | medium |
-| **SP2** | `shape` kind, `StencilRef`, ports on any element, `ports.rs`, geometry arms, expand via DS1, port snapping in the editor | `src/shape.rs` (new), `src/ports.rs` (new), `src/scene.rs` (data, kind, tag, validation), `src/geometry.rs` (outline/edge/contains arms), `src/components.rs` (`bind_port` → `ports::bind`, refresh), `src/app/gesture.rs` (`anchor_at` ports), `src/view/canvas.rs` (port dots), `src/boolean_ops.rs` (shape outline), `src/canvas_api/auto_layout.rs` (`is_layout_box`), hash/literal edits, `drawing-fields.txt` | DS1, SP1 (for test fixtures only) | hard |
+| **SP2** | `shape` kind, `StencilRef`, ports on any element, `ports.rs`, geometry arms, expand via DS1, port snapping in the editor | `src/shape.rs` (new), `src/ports.rs` (new), `src/scene.rs` (data, kind, validation), `src/geometry.rs` (outline/edge/contains arms), `src/components.rs` (`bind_port` → `ports::bind`, refresh), `src/app/gesture.rs` (`anchor_at` ports), `src/view/canvas.rs` (port dots), `src/boolean_ops.rs` (shape outline), `src/canvas_api/auto_layout.rs` (`is_layout_box`), hash/literal edits, `drawing-fields.txt` | DS1, SP1 (for test fixtures only) | hard |
 | **SP3** | Icons: SVG importer gaps, Picture and Ink looks, Change look | `src/import/svg.rs`, `src/icons.rs` (new: insert + ink conversion), `src/app/annotate.rs` (Change look command only) | SP2 | hard |
 | **SP4** | Shapes panel, drag-to-insert, recents/favourites, pack manager, Change shape…, palette and `/ s` | `src/app/shapes_panel.rs` (new), `src/view/shapes_panel.rs` (new), `src/view/toolbar.rs` (Insert item), `src/app/keys.rs` (`/ s`), `src/app/action_registry.rs` (commands, dynamic `shape.<pack>.<id>` entries in `all_actions` `:1493`), `src/app/gesture.rs` (`Gesture::ShapeDrop` only), `src/view/mod.rs` (mount), context menu entry | SP2 (SP3 for icon tiles) | hard |
 | **SP5** | Script API: `shapes` stencil items, port bindings, `canvas.stencils`, `crtalo.packs`, `revise` ports/stencil | `src/canvas_api/{shapes,args,revise,schema,registry,functions_doc}.rs`, new `src/canvas_api/stencils.rs`, `script-engine/src/protocol.ts`, service-level tests | SP2 (SP3 for `look`) | medium |
 | **SP6** | Bundled packs content + golden sheets + docs + skill | `assets/packs/{flowchart,bpmn,c4,network,cloud}.crtalo-pack.json`, a generator script `assets/packs/src/*.py` (BPMN event/marker combinations), `tests/golden/packs/`, `docs/features/shape-packs.md` (new), `docs/features.md`, `docs/privacy.md` (one line), `skills/crtalo/{architecture,diagrams,function-reference,functions}.md`, `CHANGELOG.md` | SP1, SP2 (SP4/SP5 for docs wording) | medium, needs a careful eye: review the sheets visually |
+| **SP7** | Our own `kubernetes`, `aws`, `azure`, `gcp` packs: pictogram library, source tables, generator, golden sheets | `assets/packs/src/{pictograms.svgpaths,kubernetes,aws,azure,gcp}.toml`, the generator, `assets/packs/{kubernetes,aws,azure,gcp}.crtalo-pack.json`, `tests/golden/packs/` (these sheets) | SP6 (generator, style) | medium per pack; one pack per agent run, Kubernetes first; a person reviews each sheet |
 
 SP1 starts now in parallel with DS1. Acceptance: typing "gateway" in the Shapes panel finds BPMN
 gateways; a dragged-in gateway is drawn in the current hand; an arrow dropped near its east point
 snaps to port `e` and stays on it when the gateway is resized; **Change shape…** to a parallel
-gateway keeps the arrow; an AWS pack built locally with `crtalo pack build` from the official SVG
-folder installs, and its EC2 icon inserts in both looks; `canvas.stencils({query:'database'})`
-returns matches from several packs.
+gateway keeps the arrow; searching "queue" finds our SQS, Service Bus and Pub/Sub shapes and they
+draw in the current hand; an icon pack built locally with `crtalo pack build` from a folder of SVGs
+installs and its icons insert in both looks; `canvas.stencils({query:'database'})` returns matches
+from several packs.

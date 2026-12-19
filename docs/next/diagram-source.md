@@ -94,7 +94,7 @@ Chart-only behaviour (linked tables: `render/mod.rs:544`, `tiles.rs:1767`, `merg
 identical (`cargo test --locked --test golden_render -- --ignored`); a new test
 `every_source_kind_is_routed` builds one element of each registered kind and asserts render,
 export, replay, inspect, query and search each see its children/text. Adding a kind afterwards is:
-one `impl SourceKind`, one line in `KINDS`, the `scene::KINDS` entry, validation, a feature tag.
+one `impl SourceKind`, one line in `KINDS`, the `scene::KINDS` entry, validation.
 
 ## 3. The `diagram` kind
 
@@ -121,7 +121,7 @@ names!(DiagramLang { Mermaid = "mermaid", D2 = "d2" });
 - `Element.diagram: Option<DiagramData>`; `"diagram"` in `scene::KINDS`; `valid_content`:
   `"diagram" => e.diagram.is_some()`, `text.len() <= diagram::MAX_CHARS` (200_000),
   `placed.len() <= 2000`, fractions finite in -1..=2 (a node may be dragged slightly outside).
-- Feature tag `DIAGRAM_SOURCE_FEATURE = "diagram-source"`; `drawing-fields.txt`;
+- `drawing-fields.txt` lines (`baseline`);
   `merge/references.rs` `TEXT_PATHS`: `diagram.text`, `diagram.lang`.
 - `Element::new("diagram")` (`scene.rs:831`): 640×420, seeded with `diagram::EXAMPLE`
   (a five-node Mermaid flowchart).
@@ -270,7 +270,7 @@ the repo if the licence (MPL-2.0 docs) is unclear: author fresh examples coverin
 | Id | Title | Owns | Depends | Size |
 |---|---|---|---|---|
 | **DS1** | Source-element dispatcher; route timeline/chart through it | `src/source_element.rs` (new), adapters in `src/timeline.rs`, `src/chart/mod.rs`, every call site in §2.3 | – | hard (wide but mechanical; one owner, nothing else in flight on `render/mod.rs` and `replay.rs` while it runs) |
-| **DS2** | `diagram` kind with Mermaid: data, parse/layout/expand, marks, `build` split | `src/diagram/` (new, minus `d2.rs`), `src/scene.rs` (DiagramData, kind, tag), `src/import/build.rs` (split into `place` + `elements`), `drawing-fields.txt` | DS1 | hard |
+| **DS2** | `diagram` kind with Mermaid: data, parse/layout/expand, marks, `build` split | `src/diagram/` (new, minus `d2.rs`), `src/scene.rs` (DiagramData, kind), `src/import/build.rs` (split into `place` + `elements`), `drawing-fields.txt` | DS1 | hard |
 | **DS3** | D2 subset parser + corpus tests + `graph::Shape` additions | `src/diagram/d2.rs`, `d2_tests.rs`, `src/import/graph.rs` (Shape variants only), `src/import/build.rs` (new shape outlines only) | DS2 | medium |
 | **DS4** | Editor: insert, paste row + detection, live source modal, diagram bar, inner-node drag, Convert to shapes | `src/app/paste.rs`, `src/import/detect.rs`, `src/import/mod.rs` (Format), `src/view/diagram_panel.rs` (new), `src/app/diagram.rs` (new), `src/view/mod.rs` (mount), `src/view/inline_text.rs`, `src/view/toolbar.rs` + `src/app/keys.rs` (`/ g`) | DS2 (DS3 for D2 rows) | hard |
 | **DS5** | Text out: printers, Copy as Mermaid/D2, block from selection, `canvas.diagram_source` | `src/diagram/print.rs` (new), `src/import/to_d2.rs` (new), `src/import/to_mermaid.rs`, `src/app/action_registry.rs` (commands) | DS2, DS3 | medium |
