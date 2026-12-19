@@ -60,6 +60,7 @@ parked_fields! {
     automation: super::AutomationState,
     inspect: super::inspect::InspectState,
     scene_notes_edit: Option<(String, rune::TextEdit)>,
+    narration_edits: Box<super::scene_edit::NarrationEdits>,
     renaming: Option<(String, rune::TextEdit)>,
     status: String,
     error: Option<String>,
@@ -149,6 +150,7 @@ impl Parked {
             automation: Default::default(),
             inspect: Default::default(),
             scene_notes_edit: None,
+            narration_edits: Box::new(super::scene_edit::NarrationEdits::new()),
             renaming: None,
         })
     }

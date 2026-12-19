@@ -57,6 +57,7 @@ pub(crate) fn state() -> AppState {
         presentation_preview: None,
         presentation_motion: None,
         scene_notes_edit: None,
+        narration_edits: Box::new(crate::app::scene_edit::NarrationEdits::new()),
         style_more: false,
         paste_intent: PasteIntent::default(),
         paste_seq: 0,
@@ -9097,6 +9098,7 @@ pub(crate) fn slide_deck() -> crate::scene::Document {
             transition: Transition::Glide,
             show_for: None,
             notes: None,
+            narration: None,
         });
         e
     };

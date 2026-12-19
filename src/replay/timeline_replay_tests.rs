@@ -97,6 +97,7 @@ fn timeline_document(text: &str) -> Document {
             paper: None,
             palette: Vec::new(),
             slides: None,
+            narration: None,
         },
         viewport: crate::scene::Viewport::default(),
         elements: vec![e],

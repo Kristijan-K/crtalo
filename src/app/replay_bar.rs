@@ -560,6 +560,7 @@ mod tests {
                 transition: Transition::Glide,
                 show_for: None,
                 notes: None,
+                narration: None,
             });
             e
         };

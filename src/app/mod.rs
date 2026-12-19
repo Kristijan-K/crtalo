@@ -75,6 +75,7 @@ pub use automation::{AutomationScope, AutomationState, AutomationTab};
 pub use clipboard::PasteIntent;
 pub use jobs::{Job, JobHolder, JobState};
 pub use replay_bar::{ReplayBar, Speed};
+pub use scene_edit::NarrationEdits;
 // Command and Align2 are the chrome agent's entry point into this module; re-exported for a
 // bin crate, where unused_imports cannot see a consumer outside this tree.
 /// The boolean operation a `Command::Boolean` carries, re-exported for callers outside the
@@ -282,6 +283,9 @@ pub struct AppState {
     pub presentation_preview: Option<String>,
     /// The speaker-notes text being typed for a scene, by scene id (see presentation_settings).
     pub scene_notes_edit: Option<(String, TextEdit)>,
+    /// Window-only narration edit buffers for Presentation settings (boxed: two text edits are
+    /// large, and AppState is moved by value in hot paths).
+    pub narration_edits: Box<NarrationEdits>,
     /// Whether the style panel's "More" group is open.
     pub style_more: bool,
     paste_intent: PasteIntent,
@@ -727,6 +731,7 @@ impl AppState {
             presentation_preview: None,
             presentation_motion: None,
             scene_notes_edit: None,
+            narration_edits: Box::new(NarrationEdits::new()),
             style_more: false,
             paste_intent: PasteIntent::default(),
             paste_seq: 0,

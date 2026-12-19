@@ -141,6 +141,7 @@ mod tests {
             paper: None,
             palette: Vec::new(),
             slides: None,
+            narration: None,
             stamp: None,
             lineage: None,
         };

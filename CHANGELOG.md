@@ -14,6 +14,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - Development in progress after `0.16.2`.
 
+### Added
+
+- **Scene narration data and editing.** Each scene can carry narration text (separate from private speaker notes) and the drawing can set narration voice, rate, lead-in and tail; editable in Presentation settings and via `canvas.scenes` (`set[].narration`, aliases `voiceover`/`voice_over`; `slides.narration`).
+
 ## [0.16.2] - 2026-12-18
 
 ### Highlights
