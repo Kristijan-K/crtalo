@@ -239,6 +239,9 @@ pub fn uncrop(e: &mut Element) {
 /// Most redactions one picture may hold: the drawing format's limit.
 pub const MAX_REDACTIONS: usize = 1_000;
 
+/// Most blurred and pixelated regions one picture may hold: the drawing format's limit.
+pub const MAX_OBSCURE_REGIONS: usize = 200;
+
 /// Whether a picture's visible part contains the world rectangle `[x0, y0, x1, y1]`, with a
 /// hair of slack for rounding.
 pub fn inside_picture(e: &Element, corners: [f32; 4]) -> bool {
@@ -263,7 +266,6 @@ pub fn redact_picture(e: &mut Element, corners: [f32; 4]) {
 pub fn obscure_picture(e: &mut Element, corners: [f32; 4], kind: ObscureKind, strength: f32) {
     let fraction = to_original(e, corners);
     if let Some(data) = e.image.as_mut() {
-        const MAX_OBSCURE_REGIONS: usize = 200;
         if data.obscure.len() >= MAX_OBSCURE_REGIONS
             || data.redact.len() + data.obscure.len() >= MAX_REDACTIONS
         {

@@ -13,10 +13,10 @@ use super::args::{Field, Object, Problems, number};
 use super::draw::receipt;
 use super::{Draft, Host, Mode, Outcome};
 use crate::app::annotate::{
-    MAX_REDACTIONS, crop_to, inside_picture, is_image, redact_picture, reset_picture,
-    spotlight_picture, to_original, toggle_trace,
+    DEFAULT_OBSCURE_STRENGTH, MAX_OBSCURE_REGIONS, MAX_REDACTIONS, crop_to, inside_picture,
+    is_image, obscure_picture, redact_picture, reset_picture, spotlight_picture, toggle_trace,
 };
-use crate::scene::{Element, MAX_OBSCURE, MIN_OBSCURE, OBSCURE_PRESETS, Obscure, ObscureKind};
+use crate::scene::{Element, MAX_OBSCURE, MIN_OBSCURE, OBSCURE_PRESETS, ObscureKind};
 use serde_json::{Value, json};
 
 const FIELDS: &[Field] = &[
@@ -28,8 +28,6 @@ const FIELDS: &[Field] = &[
 ];
 /// The smallest side a crop, redaction, blur, pixelate or spotlight may have, in world units.
 const MIN_SIDE: f32 = 1.0;
-/// Most blurred and pixelated regions one picture may hold: the drawing format's limit.
-const MAX_OBSCURED: usize = 200;
 const ACTIONS: [&str; 7] = [
     "crop",
     "redact",
@@ -121,14 +119,6 @@ fn parse_strength(call: &Object, problems: &mut Problems) -> Option<f32> {
         return None;
     }
     Some(n)
-}
-
-/// The default strength, the drawing format's medium preset.
-fn default_strength() -> f32 {
-    OBSCURE_PRESETS
-        .iter()
-        .find(|(name, _)| *name == "medium")
-        .map_or(0.015, |(_, strength)| *strength)
 }
 
 pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
@@ -238,11 +228,11 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
         .image
         .as_ref()
         .map_or((0, 0), |data| (data.redact.len(), data.obscure.len()));
-    if action.obscures() && obscured >= MAX_OBSCURED {
+    if action.obscures() && obscured >= MAX_OBSCURE_REGIONS {
         return Err(Problems::one(
             "action",
             format!(
-                "too many regions: a picture may hold at most {MAX_OBSCURED} blurred and pixelated regions"
+                "too many regions: a picture may hold at most {MAX_OBSCURE_REGIONS} blurred and pixelated regions"
             ),
         ));
     }
@@ -254,7 +244,7 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
             ),
         ));
     }
-    let strength = strength.unwrap_or_else(default_strength);
+    let strength = strength.unwrap_or(DEFAULT_OBSCURE_STRENGTH);
 
     let mut next = draft.stage();
     let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
@@ -270,12 +260,7 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
         (Action::Pixelate, Some(c)) => obscure_picture(e, c, ObscureKind::Pixelate, strength),
         (Action::Spotlight, Some(c)) => spotlight_picture(e, c),
         (Action::Trace, _) if want_trace != traced => toggle_trace(e),
-        (Action::Reset, _) => {
-            reset_picture(e);
-            if let Some(data) = e.image.as_mut() {
-                data.obscure.clear();
-            }
-        }
+        (Action::Reset, _) => reset_picture(e),
         _ => {}
     }
     let changed = next != *draft.document;
@@ -285,18 +270,6 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
     let mut result = receipt(draft, std::slice::from_ref(&id), Vec::new());
     result.value["picture"] = report(&id, action, changed, &after);
     Ok(result)
-}
-
-/// Stores a blurred or pixelated region on the picture, as fractions of the original picture.
-fn obscure_picture(e: &mut Element, corners: [f32; 4], kind: ObscureKind, strength: f32) {
-    let rect = to_original(e, corners);
-    if let Some(data) = e.image.as_mut() {
-        data.obscure.push(Obscure {
-            rect,
-            kind,
-            strength,
-        });
-    }
 }
 
 /// What the call did, as the picture now stands. Crop, redactions, obscured regions and spotlight
@@ -323,7 +296,7 @@ mod tests {
     use super::*;
     use crate::canvas_api::testing::{Recorder, fails, run};
     use crate::canvas_api::{Profile, Scope, call};
-    use crate::scene::{Document, ImageData, Patch, Trace, Viewport};
+    use crate::scene::{Document, ImageData, Obscure, Patch, Trace, Viewport};
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
     use image::{Rgba, RgbaImage};
@@ -801,12 +774,12 @@ mod tests {
         // The same region the editor's drag makes over the same rectangle.
         let editor = picture_of(&d);
         let mut expected = document().elements[0].clone();
-        let rect = crate::app::annotate::to_original(&expected, [50.0, 40.0, 80.0, 70.0]);
-        expected.image.as_mut().unwrap().obscure.push(Obscure {
-            rect,
-            kind: ObscureKind::Pixelate,
-            strength: 0.03,
-        });
+        crate::app::annotate::obscure_picture(
+            &mut expected,
+            [50.0, 40.0, 80.0, 70.0],
+            ObscureKind::Pixelate,
+            0.03,
+        );
         assert_eq!(
             editor.image, expected.image,
             "one obscure list, as the editor keeps it"
@@ -937,7 +910,7 @@ mod tests {
                 kind: ObscureKind::Blur,
                 strength: 0.015,
             };
-            MAX_OBSCURED
+            MAX_OBSCURE_REGIONS
         ];
         let mut d = draft(full, Profile::Headless, Mode::Draw);
         let before = d.document.clone();
