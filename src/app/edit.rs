@@ -555,6 +555,7 @@ impl AppState {
         self.draft_text = None;
         self.modal = Modal::None;
         self.edit.focused = false;
+        self.diagram_source_closed();
     }
 
     pub fn undo(&mut self, redo: bool) {

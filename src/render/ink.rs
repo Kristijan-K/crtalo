@@ -388,7 +388,9 @@ fn ink_key_parts(
 ) -> u64 {
     let mut key = DefaultHasher::new();
     super::fingerprint(e, &mut key);
-    let unit = zoom_free(e);
+    // A child element drawn inside a source wrapper is placed in that wrapper's local
+    // coordinates even when it is a zoom-free kind: only a top-level unit wrapper cancels zoom.
+    let unit = unit_flag && zoom_free(e);
     let draw_zoom = if unit { 1.0 } else { local_zoom };
     (theme, draw_zoom.to_bits(), unit_flag, lod).hash(&mut key);
     if !unit {
@@ -1830,5 +1832,40 @@ mod ink_cache_prewarm_tests {
         );
         assert_eq!(ink_prewarm_scanned(), scanned0, "no scan spent at the cap");
         assert_eq!(ink_builds(), builds0, "no entry built at the cap");
+    }
+}
+
+#[cfg(test)]
+mod source_ink_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_source_child_freehand_key_depends_on_the_parent_wrapper_zoom_and_box() {
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        e.id = "shape/part-0".into();
+        e.w = 100.0;
+        e.h = 50.0;
+        e.d = Some("M0 0 L100 50".into());
+        e.closed = false;
+        e.style.fill = "transparent".into();
+        e.style.fill_style = crate::scene::FillStyle::None;
+        e.style.stroke = "auto".into();
+        e.style.stroke_width = 2.0;
+        assert!(zoom_free(&e), "a label-free solid stroke is zoom-free");
+        let theme = Theme::on_paper(None, false);
+        let key = |zoom: f32, origin: [f32; 2], size: [f32; 2]| {
+            // A source expansion passes a wrapper local (`unit_flag` false) even for this kind.
+            ink_key_parts(&e, false, zoom, 0, size, origin, &theme, None)
+        };
+        let a = key(1.0, [10.0, 20.0], [104.0, 54.0]);
+        let b = key(2.0, [10.0, 20.0], [204.0, 104.0]);
+        let c = key(1.0, [50.0, 60.0], [104.0, 54.0]);
+        assert_ne!(a, b, "the wrapper zoom changes the drawn placement");
+        assert_ne!(a, c, "the wrapper origin changes the drawn placement");
+        // A top-level zoom-free wrapper draws in world units, so zoom/size/origin cancel out.
+        assert_eq!(
+            ink_key_parts(&e, true, 1.0, 0, [0.0, 0.0], [0.0, 0.0], &theme, None),
+            ink_key_parts(&e, true, 2.0, 0, [9.0, 9.0], [4.0, 4.0], &theme, None)
+        );
     }
 }

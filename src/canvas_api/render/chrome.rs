@@ -139,14 +139,21 @@ pub fn video(
     events: &[Value],
     out: &Path,
     directory: &Path,
+    narration: Option<&super::Narration>,
+    with_audio: bool,
 ) -> Result<(), String> {
     let _slot = Slot::take(VIDEO_TIMEOUT)?;
     let scene = Scene::write(shot, directory)?;
     let part = scene.path.with_extension("mp4");
     let mut command = program()?;
     command.args(window_arguments(shot, &scene.path));
+    let mut prepared = None;
     let script = if events.is_empty() {
-        let frames = (seconds * f64::from(FPS)).ceil() as usize;
+        let document = super::staged(shot);
+        let (timing, actual_seconds) =
+            super::prepare_narration(shot, &document, motion, speed, seconds, narration, &part)?;
+        prepared = timing;
+        let frames = (f64::from(actual_seconds) * f64::from(FPS)).ceil() as usize;
         command.args(["--replay"]);
         match speed {
             Some(speed) => {
@@ -168,6 +175,9 @@ pub fn video(
             .arg(&part)
             .args(["--fps", &FPS.to_string(), "--frames", &frames.to_string()])
             .args(motion.arguments());
+        if let Some(prepared) = &prepared {
+            command.arg("--replay-narration").arg(&prepared.timing_path);
+        }
         if show_tip {
             command.arg("--replay-tip");
         }
@@ -186,8 +196,14 @@ pub fn video(
             .args(["--keys", "bottom", "--pointer"]);
         Some(path)
     };
-    let result = run(command, &part, VIDEO_TIMEOUT)
-        .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));
+    let rendered = run(command, &part, VIDEO_TIMEOUT);
+    let result = rendered.and_then(|()| {
+        super::finish_narration(&part, out, prepared.as_ref(), with_audio)
+            .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()))
+    });
+    if let Some(prepared) = &prepared {
+        let _ = fs::remove_file(&prepared.timing_path);
+    }
     let _ = fs::remove_file(&part);
     if let Some(path) = script {
         let _ = fs::remove_file(path);

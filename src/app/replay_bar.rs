@@ -141,6 +141,7 @@ impl ReplayBar {
                 canvas[0],
                 Rest::Overview,
                 style,
+                &Default::default(),
             )
         });
         let prepared =

@@ -2,6 +2,8 @@
 
 Use this reference for swimlanes, the database cylinder, ERD tables with fields and cardinalities, the `canvas.diagram` function for editing them, `canvas.layout_align` for siblings, `canvas.tidy` for the app's deterministic region tidy, and importing Mermaid, SQL, SVG or tables. Copy from `examples/cloud-architecture.json` (lanes and databases), `examples/orders-erd.json` (four tables, cardinalities, and a field edit) and `examples/import-diagrams.json` (imports).
 
+Crtalo also bundles vector shape packs for architecture work: **C4 model** (person, external person, software system, external system, container, container database, container queue, component, boundary, with C4 colour tokens and label boxes for Name / [Technology] / Description), **Cloud (generic)** (compute, function, container service, Kubernetes cluster, queue, topic/stream, object and block storage, CDN, DNS, API gateway, cache, SQL/NoSQL databases, data warehouse, identity, secrets, monitoring, logs and dashed VPC/region/zone boundaries) and **Kubernetes** (our own line-icon pictograms for the cluster, workloads, networking, configuration, storage and extensions, on a soft blue badge), plus UML (use case, structure, state and activity notation), Flowchart, BPMN 2.0 and Network packs. Every stencil is a unit-box vector drawing with ports and label placement; see `docs/features/shape-packs.md` for contents, format and `crtalo pack` commands. The Shapes panel and stencil script lookup are documented with those packages.
+
 ## Swimlanes
 
 - One `lane` per group: a tier, a team, a stage. `orientation` `horizontal` gives rows that flow left to right; `vertical` gives columns that flow top to bottom. Give each lane a `label` and a `box` (its width and height).
@@ -21,6 +23,28 @@ canvas.shapes({ shapes: [
   { id: 'browser', kind: 'rect', at: [260, 100], box: [180, 80], label: 'Browser', parent: 'lane_web' },
   { id: 'orders_db', kind: 'database', at: [260, 500], box: [170, 90], label: 'Orders DB', parent: 'lane_data' },
 ], arrows: [{ id: 'write', from: 'browser', to: 'orders_db', label: 'writes' }] });
+```
+
+## Animated flow
+
+- Use flow on the arrows that carry the story: request paths, data pipelines, money or hand-offs. Keep it to the few arrows that matter; animating every connector makes a diagram restless. `comet` suits a request or data path, `dots` is the quiet default, `dashes` reads as a continuous stream, and `pulse` as one periodic job. Use `direction: 'reverse'` for a response and `both` for a two-way exchange.
+- Set it on arrows in `canvas.shapes`, or on existing lines and arrows with `canvas.revise` `style`. `flow: true` gives the defaults (dots, forward, speed 90, spacing 36, size 2.2, colour the stroke); `flow: false` removes it; an object takes `look` (`dots`, `dashes`, `comet` or `pulse`), `speed` (5–1000 world units per second), `spacing` (8–2000; `pulse` ignores it), `direction` (`forward`, `reverse` or `both`), `color` (`#rrggbb` or a `$token`), `size` (1–6 times the stroke width), `scenes` (up to 64 scene ids) and `delay` (0–60 seconds). It is refused on anything that is not a line or arrow.
+- A flow with `scenes` runs only during those scenes in presentations, scene replays and slideshow videos, starting `delay` seconds after the scene's cue; without `scenes` it runs for the whole show after its delay. A document replay starts each connector's flow after its pen reveal finishes, plus `delay`. In the editor flows always animate and ignore `scenes` and `delay`.
+- `canvas.look` and every still export never draw particles, so check flow with `canvas.query({has_flow: true})`, `canvas.get_state` (reports `flow`), or a replay/MP4 video, not with a look picture. `crtalo.export` takes `flow: false` to turn particles off in `mp4` and `gif`. Turn one connector's flow off with `canvas.revise({style: [{ids: ['web-api'], flow: false}]})`; in `revise`, leaving `flow` out keeps the existing flow.
+- In the app, select a scene in the Scenes panel and use **Flows in this scene…** to tick which flowing connectors run on that slide (it writes `flow.scenes`; an empty list means every scene, and a flow always keeps at least one scene). **Settings → Drawing & input → Animate connector flow** (also **Toggle connector flow animation** in the command palette) freezes flow in the editor and in live presentations; live replays and MP4/GIF exports keep animating.
+
+```js
+canvas.shapes({
+  shapes: [
+    { id: 'web', kind: 'rect', at: [40, 200], box: [120, 60], label: 'Web' },
+    { id: 'api', kind: 'rect', at: [220, 200], box: [120, 60], label: 'API' },
+    { id: 'db', kind: 'rect', at: [400, 200], box: [120, 60], label: 'DB' },
+  ],
+  arrows: [
+    { id: 'web-api', from: 'web', to: 'api', flow: { look: 'comet' } },
+    { id: 'api-db', from: 'api', to: 'db', flow: { look: 'comet', scenes: ['s2'], delay: 0.5 } },
+  ],
+});
 ```
 
 ## Database
@@ -78,9 +102,10 @@ canvas.diagram({ tables: [{ id: 'orders', title: 'Orders', fields: [
 - Use a page of 1280 by 800 or larger for four or more tables: `size` in `crtalo.open`.
 - For many tables or components, `canvas.auto_layout` with `kind: 'erd'` (entity layering: left-to-right ranks, hubs first, lone children aligned to their parent) places them deterministically; `kind: 'swimlane'` lays out each lane's members in rank order inside their lane. Preview first (`preview: true` changes nothing and spends no revision), then apply the identical call. See `examples/auto-layout-diagram.json` for the same preview-then-apply pattern on a 29-component architecture.
 
-## Mermaid, SQL, SVG and table import
+## Mermaid, D2, SQL, SVG and table import
 
-- `canvas.place` with `mermaid` takes Mermaid source. Flowcharts, sequence, state and class diagrams become editable shapes and bound arrows, and a subgraph becomes a labelled box. An ER diagram (such as `CUSTOMER ||--o{ ORDER : places`) becomes tables with their fields, and its relationships become bound arrows with the cardinalities. Mermaid `pie` and `xychart-beta` diagrams become native chart elements (see `charts.md`). Other Mermaid kinds (such as Gantt) are refused.
+- **Diagram blocks**: when a diagram should stay owned by its source (mirrored in a README, edited as text, or re-laid out after edits), keep it as one editable block instead of loose shapes: `canvas.place({diagram: {lang: 'mermaid' | 'd2', text}, at, box, element_id})`, or `canvas.place({mermaid: text, keep: true})` for Mermaid. `canvas.diagram_edit` edits its source, language, direction or dragged node positions and can convert it to loose shapes; `canvas.diagram_source` prints source back out; `get_state`/`query` full report its language, node/edge counts and warnings. Choose loose shapes when the layout is heavily art-directed or mixes other elements. See `diagrams.md` for the D2 subset and when to keep a block.
+- `canvas.place` with `mermaid` takes Mermaid source. Flowcharts, sequence, state and class diagrams become editable shapes and bound arrows, and a subgraph becomes a labelled box. An ER diagram (such as `CUSTOMER ||--o{ ORDER : places`) becomes tables with their fields, and its relationships become bound arrows with the cardinalities. Mermaid `pie` and `xychart-beta` diagrams become native chart elements (see `charts.md`). Other Mermaid kinds (such as Gantt) are refused as loose shapes (and as blocks with a message to paste them as a picture).
 - `sql` takes CREATE TABLE statements and places one ERD table per statement, with its keys (PK, FK, UQ). Each REFERENCES or FOREIGN KEY becomes a bound arrow. A source with no CREATE TABLE is refused.
 - `svg` places rectangles, ellipses, lines and paths as editable elements, and text as text. `table` takes CSV or Markdown and places an editable table.
 - Give `at` for the top-left corner and `box` for the width. See `examples/import-diagrams.json`.

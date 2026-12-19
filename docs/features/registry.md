@@ -97,8 +97,10 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `layout_align` | headless, editor, live | id + revision | canvas tool |
 | `tidy` | headless, editor, live | id + revision | canvas tool |
 | `inspect` | headless, editor, live | id | canvas tool |
+| `diagram_source` | headless, editor, live | id | canvas tool |
 | `timeline_edit` | headless, editor, live | id + revision | canvas tool |
 | `chart_edit` | headless, editor, live | id + revision | canvas tool |
+| `diagram_edit` | headless, editor, live | id + revision | canvas tool |
 | `components` | headless, editor, live | id + revision | canvas tool |
 | `finish` | headless, editor, live | id, revision optional | canvas tool |
 | `export` | headless | own | - |

@@ -4,14 +4,14 @@ This is the detailed reference for the functions called inside the single `scrip
 
 Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. See `scripting.md` for how a program is written, and `functions.md` for every function's signature and a runnable example.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
 
 
 ## Rules for every call
 
 - `id` is the drawing's id, from `crtalo.open` (or the job id from `crtalo.create_drawing`). It is required on every function except `crtalo.open` (for a new drawing), `crtalo.create_drawing`, `crtalo.list`, `crtalo.stamps`, `crtalo.import_copy` and `crtalo.job`, which takes `job_id`. `crtalo.wait` and `crtalo.open_in_editor` take the drawing or job id as `id`.
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
-- `revision` is required on every edit: `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.place`, `canvas.picture`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.components`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`. It is optional on `canvas.finish`. It is not used by read-only functions. Use the `revision` from the newest answer: `crtalo.open`, or the last edit, or `canvas.look`.
+- `revision` is required on every edit: `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.place`, `canvas.picture`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.components`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`. It is optional on `canvas.finish`. It is not used by read-only functions. Use the `revision` from the newest answer: `crtalo.open`, or the last edit, or `canvas.look`.
 - A refused `canvas.<name>` call throws a catchable error: `e.message` starts with the function's name and names each wrong argument, and nothing it would have changed is saved. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
 - Any editing function and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `crtalo.preview.apply`; see its section. This includes mutating `components` ops directly (not only via `script`): preview a master/token/style change headlessly, read the before/after, then apply the token. `preview: true` is refused on functions that save nothing (`canvas.look`, `canvas.get_state`, `canvas.inspect`, `canvas.finish`) and on drawings open in a window, so a live/editor agent previews nothing — it makes the change in its draft and finishes as one undo step.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
@@ -277,6 +277,8 @@ Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame
 
 Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone or a chart data point, see `timeline.md` and `charts.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `relation` (`association`, `directed`, `generalization`, `realization`, `dependency`, `aggregation`, `composition`, `include`, `extend`, `transition`, or `none`), `start_label` and `end_label` (text beside the `from` and `to` ends, at most 200 characters), `color`, `dash` (`solid`, `dashed` or `dotted`), `via` (points the arrow passes through), and `flow` (`true`, `false`, or `{look, speed, spacing, direction, color, size, scenes, delay}`; look is `dots`, `dashes`, `comet` or `pulse`; direction is `forward`, `reverse` or `both`). Arrowheads: `arrow`, `none`, `triangle`, `triangle_open`, `dot`, `bar`, `diamond`, `diamond_open`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`. A `relation` writes its preset dash and heads unless the same call gives `head`, `tail` or `dash`; hand edits later keep the relation meaning.
 
+Connector flow (`flow`): for a new arrow, `true` uses the defaults, `false` or omitting it leaves the connector still, and an object takes any of `look` (`dots` default, `dashes`, `comet`, `pulse`), `speed` (5–1000 world units per second, default 90), `spacing` (8–2000, default 36; `pulse` ignores it), `direction` (`forward` default, `reverse`, `both`), `color` (`#rrggbb` or a `$token`; default the connector's stroke colour), `size` (1–6, a multiple of the stroke width, default 2.2), `scenes` (up to 64 scene ids, each at most 128 characters) and `delay` (0–60 seconds, default 0). Unknown fields are refused with the list. In `revise` `style`, false removes flow and omitting `flow` leaves it unchanged. Flow animates in the editor, presentations and replays/videos; still exports and `canvas.look` never draw particles. In the editor every flow runs from the window clock and ignores `scenes` and `delay`. In presentations and scene replays/videos a flow with `scenes` runs only while one of those scenes is current, starting `delay` seconds after the scene's cue; without `scenes` it runs for the whole show after `delay`. A document replay starts a connector's flow after its pen reveal finishes, plus `delay`. Deleting a scene removes its id from flows, and a dangling scene id is dropped with a warning on save. In the app, **Flows in this scene…** on a selected Scenes panel row edits `flow.scenes` (empty means every scene; at least one scene must remain), and **Animate connector flow** freezes the editor and live presentations without changing live replays or video exports. `canvas.query` filters with `has_flow`, and `get_state` reports `flow` on connectors that have it.
+
 Every shape and arrow is `clean` by default, in every mode; give `hand` on the call or on one shape for a hand-drawn diagram.
 
 Answer: as for `draw`.
@@ -359,7 +361,7 @@ Changes what is already there, without drawing it again. Every change is in one 
 | `scale` | Each `{ids, by, about}`: scale by a factor, about the centre of `ids` unless `about` is given. |
 | `rotate` | Each `{ids, degrees, about}`. A moved, scaled or turned outline takes its colour areas (from `fill`) along. |
 | `recolor` | Each `{ids, colors}`: `colors` maps a stamp palette entry name (such as `Colour 1` or `Brand`) to a `#rrggbb` colour. The elements of `ids` tagged with that entry (their fill, outline or text colour, and an SVG picture's colour drawn under it) take the colour. Only those elements change, and the stamp file does not. A name the elements do not have is refused, and the error lists the names they have. Use it to recolour a placed stamp's copy. |
-| `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `font`, `font_size`, `align`, `text_color` (label colour), `corner_radius`, `route` (connector), `dash`, `fill_angle`, `flow` (connector; same forms as arrows), `head`, `tail` (connector ends), `relation` (connector; `none` clears it), `start_label`, `end_label` (connector end text; empty clears), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
+| `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `font`, `font_size`, `align`, `text_color` (label colour), `corner_radius`, `route` (connector), `dash`, `fill_angle`, `flow` (lines and arrows only; `true`, `false` or the same settings object as an arrow in `shapes`, refused on other kinds), `head`, `tail` (connector ends), `relation` (connector; `none` clears it), `start_label`, `end_label` (connector end text; empty clears), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
 | `replace` | Each `{id, d, points, closed, color, size, label, at, box, pressure, style}`: a new path or points for the same id. `box` `[w, h]` resizes a shape, and `at` `[x, y]` moves its top left, so a `text` or box can be resized without redrawing it. `pressure` gives per-point widths for a new line; `style` takes the look fields (`brush`, `color`, `size`, `hand`, `fill`, `fill_style`, `fill_angle`, `opacity`, `dash`, `stage`, `group`, `closed`). A colour area that filled exactly this closed outline takes its new shape; one filled from several strokes gets a `stale_fill` warning naming it, so delete it and fill again. |
 | `delete` | Element ids or group names to delete. |
 | `duplicate` | Each `{ids, by, children, group}`: copies the elements, and their children unless `children` is false, by `by` (default `[20, 20]`). Copies get fresh ids and groups; a binding between copies points at the copies, and an end left outside them is dropped. `group` puts the copies in one named group. |
@@ -480,6 +482,41 @@ A chart linked to a table (`data_from`) takes its data from that table, so data 
 
 Answer: as for `draw`, plus `chart` with the parsed type, categories, series, datum ids and the new `source`.
 
+### `canvas.diagram_edit`
+
+Drawing run: `canvas.diagram_edit(args)`, without `id` and `revision`.
+
+Edits a diagram block in place: its Mermaid or D2 source, language, layout direction or dragged node positions, or converts it to the loose shapes a paste of the same source makes. One call is one undo step and one revision. The block keeps its id, position and width; a source edit takes the new natural aspect for its height, keeps dragged positions for nodes that remain, and refuses removing a node an arrow or pin is bound to.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. `id` is the drawing; in-editor calls take the block's id as `id`. |
+| `element_id` | Required for headless calls: the id of the diagram block to edit. |
+| `text` (alias `source`) | Whole new Mermaid or D2 source, at most 200,000 characters. A parse error names its line and leaves the block unchanged. |
+| `lang` | `mermaid` or `d2`. With `text`, the new source is read in this language; without `text`, an existing block is converted to this language, keeping node positions where ids match. |
+| `direction` | `down`, `right`, `up` or `left`; `auto` clears the override and follows the source. |
+| `relayout` | `true` clears every dragged node position so the block lays out from its source again. |
+| `place` | `{node id: [x, y]}` positions for nodes of a graph block, as fractions of the block's box (each from -1 to 2). Unknown nodes are refused with the block's node ids. |
+| `convert` | `shapes`: replace the block with the loose shapes, tables and arrows a paste of its source makes, in its place in the order and as one edit. Cannot be combined with `direction`, `relayout` or `place`. |
+
+Give at least one of `text`, `lang`, `direction`, `relayout`, `place` or `convert`. Example: `canvas.diagram_edit({element_id: 'd1', text: 'flowchart LR\n  A[Start] --> B[End]\n  B --> C[Done]', direction: 'down'})`
+
+Answer: as for `draw`, plus `diagram` with the block's `lang`, node and edge counts, warnings and updated details; with `convert: 'shapes'`, `converted: 'shapes'` and the new element ids in `ids`.
+
+### `canvas.diagram_source`
+
+Drawing run: `canvas.diagram_source(args)`, without `id` and `revision`.
+
+Prints the source text of a diagram block or loose shapes as Mermaid or D2 without changing the drawing. The drawing's revision does not advance and nothing is saved.
+
+| Argument | Meaning |
+|---|---|
+| `ids` | One or more element ids (or group names) of loose shapes or a single diagram block. Give `ids` or the single element argument, not both. |
+| `id`, `element_id` | One diagram block or loose shape. `element_id` is the element name inside a drawing run (`id` is the drawing id on a direct headless call; in-editor calls use `id`). |
+| `lang` | `mermaid` or `d2`. Omitted: a diagram block keeps its own language, and loose shapes print as Mermaid. |
+
+Answer: `text` (the printed source) and `warnings` (parse or extraction warnings, such as an unsupported Mermaid kind or a bound arrow whose ends are outside the selection). A diagram that does not parse is an error naming the line; the drawing is unchanged. Example: `canvas.diagram_source({ids: ['a', 'b'], lang: 'd2'})` prints two selected shapes as D2 source.
+
 ### `canvas.place`
 
 Drawing run: `canvas.place(args)`, without `id` and `revision`.
@@ -499,7 +536,9 @@ Puts a picture, code, a Markdown card, a saved stamp, a saved template or an imp
 | `colors` | With `stamp`: palette entry names to `#rrggbb` colours, for this placed copy only. The stamp file is not changed and other copies keep the stamp's colours. Refused without `stamp`, and a name the stamp lacks is refused with the names it has. |
 | `stamp` | A saved stamp, by name (see `stamps`). Use it only when the person asks for that stamp. Placing a stamp is an independent snapshot, not a component instance: the copies keep their look, group and internal connections but no master/style link, even for an older stamp saved from a component instance. Use `components` `insert` when a linked instance is wanted. |
 | `template` | A saved template, by slug (see `crtalo.templates.list()`). Pastes fresh copies of the template's elements into the current drawing with new ids, groups, parents and bindings, without changing the template. Works with `at`, `box` and `group`. |
-| `mermaid` | Mermaid source. A flowchart, sequence, state, class or ER diagram becomes editable shapes, tables and bound arrows; `pie` and `xychart-beta` / `xychart` become native chart elements. Other kinds (such as a Gantt chart) are refused. |
+| `mermaid` | Mermaid source. A flowchart, sequence, state, class or ER diagram becomes editable shapes, tables and bound arrows; `pie` and `xychart-beta` / `xychart` become native chart elements. Other kinds (such as a Gantt chart) are refused. With `keep: true` the source stays one editable diagram block instead of loose shapes. |
+| `diagram` | A diagram block kept editable as source text: `{lang: 'mermaid' or 'd2', text}`. A parse error names its line; D2 covers the subset in `diagrams.md`. |
+| `keep` | With `mermaid`: `true` makes one editable diagram block (a shorthand for `diagram` with `lang: 'mermaid'`); absent or `false` imports loose shapes as before. Refused without `mermaid`. |
 | `svg` | SVG markup. Rectangles, ellipses, lines and paths become editable elements, and text stays text. Scripts and external references are refused; images and gradients are skipped with a warning. |
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
 | `table` | CSV or Markdown: an editable table. |
@@ -509,7 +548,7 @@ Puts a picture, code, a Markdown card, a saved stamp, a saved template or an imp
 | `openapi` | OpenAPI or Swagger, JSON or YAML: the HTTP operations, grouped by their first tag. |
 | `excalidraw` | Excalidraw scene JSON: its shapes, text and arrows, translated into Crtalo elements. External images are not loaded. |
 | `at` | The top-left corner, for every source. Without `at`, the content is centred on the page. |
-| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A code card or a chart given one number is that width, with its natural height (one row per line of code) or its default shape (640 by 420). A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
+| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A code card or a chart given one number is that width, with its natural height (one row per line of code) or its default shape (640 by 420). A diagram block given one number is that width with its natural diagram aspect; with no box it keeps 640 wide and takes its natural height. A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
 | `alt` | Alt text for a picture. |
 | `group` | A group name for the placed element or elements, so they move together. |
 | `hand` | The hand the element is drawn with (see `hand-drawing.md`). |
@@ -728,7 +767,7 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
 | `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |
 
-Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). For a project drawing it also gives `relative_path`, such as `.crtalo/drawings/export/fox-drawing-001.png`, counted from `folder`. Answer for `mp4` and `gif`: `status` `running`, `stage` `exporting` and `flow`.
+Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). For a project drawing it also gives `relative_path`, such as `.crtalo/drawings/export/fox-drawing-001.png`, counted from `folder`. Answer for `mp4` and `gif`: `status` `running`, `stage` `exporting` and `flow`. In videos, flowing connectors animate during their scene's cue in scene replays/slideshows (or after each connector is drawn in a document replay) and keep moving through the finished hold; `flow: false` keeps them still, and still formats never draw particles.
 
 ### `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`
 

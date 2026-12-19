@@ -4,8 +4,8 @@ use super::registry::ToolDef;
 
 type Tool = ToolDef;
 use crate::scene::{
-    Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, MAX_OBSCURE, MIN_OBSCURE, Relation,
-    Route, Stage,
+    Align, Arrowhead, Brush, Dash, DiagramLang, FillStyle, Font, Hand, MAX_OBSCURE, MIN_OBSCURE,
+    Relation, Route, Stage,
 };
 use serde_json::{Value, json};
 
@@ -613,9 +613,9 @@ pub(crate) fn chart_edit_tool(profile: Profile) -> Tool {
 pub(crate) fn place_tool(profile: Profile) -> Tool {
     let headless = profile == Profile::Headless;
     let description = if headless {
-        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). A diagram block keeps Mermaid or D2 source editable: diagram {lang, text}, or mermaid with keep:true. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). A diagram block keeps Mermaid or D2 source editable: diagram {lang, text}, or mermaid with keep:true. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
     // Headless calls take the drawing id as id, so the element id is element_id there; editor calls use id.
     let element_key = if headless { "element_id" } else { "id" };
@@ -630,6 +630,8 @@ pub(crate) fn place_tool(profile: Profile) -> Tool {
             "template": text("Saved template slug or name to paste at"),
             "colors": {"type":"object","description":"With stamp: palette name to #rrggbb"},
             "mermaid": {"type":"string"},
+            "diagram": {"type":"object","description":"Diagram block: {lang: mermaid or d2, text}. Keeps the source editable; see diagrams.md","properties":{"lang":choice(DiagramLang::NAMES),"text":text("Mermaid or D2 source")},"required":["text"]},
+            "keep": {"type":"boolean","description":"With mermaid: keep the source as one editable diagram block instead of loose shapes"},
             "svg": {"type":"string"},
             "sql": {"type":"string"},
             "table": text("CSV or Markdown table"),
@@ -818,6 +820,51 @@ pub(crate) fn finish_tool(profile: Profile) -> Tool {
             &[],
             json!({"summary":{"type":"string"},"accept":{"type":"array","items":{"type":"string"},"description":"Warning or finding codes kept on purpose, e.g. text_clipped"}}),
         ),
+    }
+}
+
+pub(crate) fn diagram_edit_tool(profile: Profile) -> Tool {
+    let headless = profile == Profile::Headless;
+    let target = if headless { "element_id" } else { "id" };
+    let description = if headless {
+        r##"Edit a diagram block in place: its source text, language, layout direction, dragged node positions, or convert it to loose shapes. Keeps its id and box; a source edit updates the height to the new natural aspect and refuses removing a node an arrow or pin is bound to. Headless calls take the drawing as id and the block as element_id. Example: {"id":"<drawing id>","revision":3,"element_id":"d1","text":"flowchart LR\n  A[Start] --> B[End]"}"##
+    } else {
+        r##"Edit a diagram block in place: its source text, language, layout direction, dragged node positions, or convert it to loose shapes. Keeps its id and box; a source edit updates the height to the new natural aspect and refuses removing a node an arrow or pin is bound to. Example: {"id":"d1","text":"flowchart LR\n  A[Start] --> B[End]"}"##
+    };
+    let mut props = json!({
+        "text": text("New Mermaid or D2 source; a parse error names its line"),
+        "lang": choice(DiagramLang::NAMES),
+        "direction": {"type":"string","enum":["down","right","up","left","auto"],"description":"Layout direction override; auto follows the source"},
+        "relayout": {"type":"boolean","description":"Clear every dragged node position so the block lays out from its source again"},
+        "place": {"type":"object","description":"Dragged node positions as {node id: [x, y]} fractions of the block's box (each -1 to 2)","additionalProperties":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},
+        "convert": choice(&["shapes"]),
+    });
+    props[target] = text("Diagram block id");
+    Tool {
+        name: "diagram_edit",
+        title: "Edit a diagram block",
+        read_only: false,
+        destructive: false,
+        description,
+        schema: object(&[target], props),
+    }
+}
+
+pub(crate) fn diagram_source_tool(profile: Profile) -> Tool {
+    let headless = profile == Profile::Headless;
+    let target = if headless { "element_id" } else { "id" };
+    let mut props = json!({
+        "ids": ids(),
+        "lang": choice(DiagramLang::NAMES),
+    });
+    props[target] = text("Diagram block id, or one loose shape; use ids for several shapes");
+    Tool {
+        name: "diagram_source",
+        title: "Read diagram source",
+        read_only: true,
+        destructive: false,
+        description: r##"Print the source text of a diagram block or loose shapes as Mermaid or D2, without changing the drawing. Give id (or element_id) or ids; lang is mermaid or d2 (a block keeps its own language when omitted, loose shapes default to Mermaid). Returns {text, warnings}. Example: {"ids":["a","b"],"lang":"mermaid"}"##,
+        schema: object(&[], props),
     }
 }
 
@@ -1608,9 +1655,11 @@ mod tests {
         // Measured 70,912 with scripting on and 64,165 off before the surface was removed; the
         // catalogue carries the script entry in both states, so it is one number now. About 1,090 bytes
         // of headroom over the last measurement.
+        // diagram_source adds about 850 bytes of schema and description (measured 74,784).
+        // diagram_edit adds about 1,300 bytes and place adds diagram/keep (measured 76,881).
         let catalogue_headless = catalogue_size(Profile::Headless);
         assert!(
-            catalogue_headless <= 74_000,
+            catalogue_headless <= 78_500,
             "catalogue (every tool's schema): {catalogue_headless}"
         );
         for tool in super::super::registry::catalogue(Profile::Headless) {
@@ -1812,6 +1861,8 @@ mod tests {
                 "chart_edit",
                 "components",
                 "diagram",
+                "diagram_edit",
+                "diagram_source",
                 "draw",
                 "edit_content",
                 "fill",
@@ -2085,7 +2136,10 @@ mod tests {
                     let mut args: Value = serde_json::from_str(example.trim())
                         .unwrap_or_else(|e| panic!("{name}: {e}: {example}"));
                     if profile == Profile::Headless
-                        && matches!(name, "timeline_edit" | "chart_edit" | "components")
+                        && matches!(
+                            name,
+                            "timeline_edit" | "chart_edit" | "diagram_edit" | "components"
+                        )
                     {
                         // The headless service takes the drawing id and revision and passes the rest on.
                         args.as_object_mut()
@@ -2166,6 +2220,16 @@ mod tests {
                         .unwrap_or_else(|e| panic!("components setup: {e}"));
                         draft.base = draft.document.clone();
                     }
+                    if name == "diagram_source" {
+                        // The example prints two loose shapes, which need to exist first.
+                        let made = call(
+                            &mut draft,
+                            "shapes",
+                            &json!({"shapes":[{"id":"a","kind":"rect","at":[0,0],"label":"A"},{"id":"b","kind":"rect","at":[160,0],"label":"B"}],"arrows":[{"id":"ab","from":"a","to":"b"}]}),
+                            &mut host,
+                        );
+                        assert!(!made.error, "diagram_source setup shapes: {}", made.value);
+                    }
                     if name == "chart_edit" {
                         // The example edits a chart, so the drawing it runs against has c1.
                         let mut chart = crate::scene::Element::new("chart", 0.0, 0.0);
@@ -2173,6 +2237,15 @@ mod tests {
                         chart.chart.as_mut().unwrap().text =
                             "chart bar\ndata\nQuarter,Sales\nQ1,120\nQ2,135\n".into();
                         draft.document_mut().elements.push(chart);
+                    }
+                    if name == "diagram_edit" {
+                        // The example edits a diagram block, so the drawing it runs against has d1.
+                        let mut block = crate::scene::Element::new("diagram", 0.0, 0.0);
+                        block.id = "d1".into();
+                        if let Some(data) = block.diagram.as_mut() {
+                            data.text = "flowchart LR\n  A[Start] --> B[End]\n".into();
+                        }
+                        draft.document_mut().elements.push(block);
                     }
                     if name == "diagram" && args.get("lanes").is_some() {
                         // The lane-order example edits swimlanes, so this drawing has two.

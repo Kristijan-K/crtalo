@@ -7,7 +7,7 @@ use super::smart_grid;
 use super::snapping::{self, set_point_guides, snap_point};
 use super::{AppState, Modal};
 use crate::geometry::{self, Point};
-use crate::scene::{Author, Bindings, Brush, Document, Element, Viewport};
+use crate::scene::{Arrowhead, Author, Bindings, Brush, Document, Element, Viewport};
 use crate::spatial::DocCache;
 use rune::{Cursor, Drag, Phase, WheelEvent};
 use std::collections::{HashMap, HashSet};
@@ -494,6 +494,17 @@ pub(super) enum Gesture {
         current: Point,
         /// Whether Alt is held, which turns port snapping off.
         alt_held: bool,
+    },
+    /// Dragging a node inside a selected diagram block; writes its placed fraction on release.
+    DiagramNode {
+        before: Document,
+        active: ActiveEdit,
+        block_id: String,
+        node_id: String,
+        /// Pointer minus node centre when the drag began, in world units.
+        grab: [f32; 2],
+        start: Point,
+        moved: bool,
     },
     /// Dragging a smart elbow's interior segment handle to pin that segment on the grid.
     PinSegment {
@@ -1215,6 +1226,9 @@ impl AppState {
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point, tx: &mut rune::Tx) {
         self.space_pan = None;
+        let had_inner = self.diagram_inner_node().is_some();
+        // A new press leaves any inner-node selection unless it lands on that node below.
+        self.diagram.inner = None;
         // A new gesture starts with the active layer on its elements, never on a stale offset.
         self.camera.clear_drag_offset();
         // Space held: a drag pans the view whatever the tool. Panning is not an edit.
@@ -1413,6 +1427,24 @@ impl AppState {
             }
             return;
         }
+        // With a diagram block selected, a press on one of its nodes selects that node and
+        // starts dragging it; a double-click still falls through to the source editor.
+        if (drag.clicks < 2 || had_inner)
+            && self.selected.len() == 1
+            && self.tool == Tool::Select
+            && let Some(block_id) = self.selected.first().cloned()
+            && self
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == block_id && e.kind == "diagram")
+            && self.unlocked_hit(point[0], point[1]).as_deref() == Some(block_id.as_str())
+            && let Some(node_id) = super::diagram::node_at(&self.store.document, &block_id, point)
+        {
+            self.begin_diagram_node_drag(block_id, node_id, point);
+            return;
+        }
         // Smart elbow segment handles: double-clicking the pinned segment releases it; dragging
         // a handle pins that segment on the grid.
         if drag.clicks >= 2
@@ -1608,6 +1640,28 @@ impl AppState {
             origin,
             step,
             shift: 0.0,
+            moved: false,
+        });
+    }
+
+    fn begin_diagram_node_drag(&mut self, block_id: String, node_id: String, point: Point) {
+        let Some(centre) = super::diagram::node_center(&self.store.document, &block_id, &node_id)
+        else {
+            return;
+        };
+        let grab = [point[0] - centre[0], point[1] - centre[1]];
+        let before = self.store.document.clone();
+        let before_key = self.alloc_snapshot_key();
+        let edited_ids: HashSet<String> = HashSet::from([block_id.clone()]);
+        let active = ActiveEdit::for_edited(&before, before_key, &edited_ids, &self.selected);
+        self.diagram.inner = Some((block_id.clone(), node_id.clone()));
+        self.gesture = Some(Gesture::DiagramNode {
+            before,
+            active,
+            block_id,
+            node_id,
+            grab,
+            start: point,
             moved: false,
         });
     }
@@ -1870,6 +1924,27 @@ impl AppState {
                 *alt_held = mods.alt;
                 apply_connector_end(&mut self.store.document, id, *end, point, mods.alt);
             }
+            Some(Gesture::DiagramNode {
+                block_id,
+                node_id,
+                grab,
+                start,
+                moved,
+                ..
+            }) => {
+                let zoom = self.store.document.viewport.zoom;
+                if (point[0] - start[0]).abs() + (point[1] - start[1]).abs() > 3.0 / zoom {
+                    let centre = [point[0] - grab[0], point[1] - grab[1]];
+                    if super::diagram::set_node_center(
+                        &mut self.store.document,
+                        block_id,
+                        node_id,
+                        centre,
+                    ) {
+                        *moved = true;
+                    }
+                }
+            }
             Some(Gesture::PinSegment {
                 id,
                 segment,
@@ -2044,6 +2119,12 @@ impl AppState {
                     self.commit(after);
                 } else {
                     self.selected.clear();
+                }
+            }
+            Some(Gesture::DiagramNode { before, moved, .. }) => {
+                let after = std::mem::replace(&mut self.store.document, before);
+                if !drag.cancelled() && moved {
+                    self.commit(after);
                 }
             }
             Some(Gesture::PinSegment {
@@ -2871,6 +2952,7 @@ impl AppState {
             | Gesture::Rotate { before, .. }
             | Gesture::PinSegment { before, .. }
             | Gesture::ConnectorPoint { before, .. }
+            | Gesture::DiagramNode { before, .. }
             | Gesture::ShapeDrag { before, .. }
             | Gesture::Erase { before, .. },
         ) = self.gesture.take()
@@ -3522,6 +3604,7 @@ impl AppState {
             Some(Gesture::Resize { active, .. })
             | Some(Gesture::Rotate { active, .. })
             | Some(Gesture::ConnectorPoint { active, .. })
+            | Some(Gesture::DiagramNode { active, .. })
             | Some(Gesture::PinSegment { active, .. })
             | Some(Gesture::ShapeDrag { active, .. }) => Some(ActiveManipulation {
                 affected_set: &active.affected_set,
@@ -3549,6 +3632,7 @@ impl AppState {
             Some(Gesture::Resize { before, active, .. })
             | Some(Gesture::Rotate { before, active, .. })
             | Some(Gesture::ConnectorPoint { before, active, .. })
+            | Some(Gesture::DiagramNode { before, active, .. })
             | Some(Gesture::PinSegment { before, active, .. })
             | Some(Gesture::ShapeDrag { before, active, .. }) => Some(ActiveEditView {
                 before,
@@ -3763,13 +3847,30 @@ impl AppState {
         e.style.line_jump = self.defaults.line_jump;
         e.style.arrow_start = self.defaults.arrow_start;
         e.style.arrow_end = self.defaults.arrow_end;
-        if self.defaults.relation.is_some() {
-            e.connector = Some(crate::scene::ConnectorExtras {
-                relation: self.defaults.relation,
-                start_label: None,
-                end_label: None,
-            });
-            if let Some(relation) = self.defaults.relation {
+        // An explicit relationship choice wins; otherwise a connector started on a placed pack
+        // shape takes that shape's default relationship (a state → transition, an actor →
+        // association, a note → dependency).
+        let shape_relation = self.defaults.relation.or_else(|| {
+            let start_id = from.id.as_deref()?;
+            let start = self
+                .store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == start_id)?;
+            let stencil = start.stencil.as_ref()?;
+            crate::packs::default_relation(&stencil.pack, &stencil.id)
+        });
+        if let Some(relation) = shape_relation {
+            if self.defaults.relation.is_none() {
+                let (dash, tail, head, label) = crate::uml::relation::preset(relation);
+                e.style.dash = dash;
+                e.style.arrow_start = Some(tail.unwrap_or(Arrowhead::None));
+                e.style.arrow_end = Some(head.unwrap_or(Arrowhead::None));
+                if let Some(label) = label {
+                    e.label = Some(label.to_owned());
+                }
+            } else {
                 let replace = e.label.as_deref().is_none_or(|text| {
                     text.is_empty()
                         || crate::scene::Relation::ALL
@@ -3780,6 +3881,11 @@ impl AppState {
                     e.label = Some(label.to_owned());
                 }
             }
+            e.connector = Some(crate::scene::ConnectorExtras {
+                relation: Some(relation),
+                start_label: None,
+                end_label: None,
+            });
         }
         e
     }
@@ -6181,5 +6287,115 @@ mod port_snap_tests {
             None,
         );
         assert_eq!(anchor, Some([200.0, 150.0]));
+    }
+}
+
+#[cfg(test)]
+mod uml_default_relation_tests {
+    use super::*;
+    use crate::app::tests::state;
+    use crate::scene::{ConnectorExtras, Dash, Relation, StencilRef};
+
+    fn placed_shape(id: &str, stencil: &str) -> Element {
+        let mut e = Element::new("shape", 0.0, 0.0);
+        e.id = id.into();
+        e.x = 0.0;
+        e.y = 0.0;
+        e.w = 80.0;
+        e.h = 60.0;
+        e.stencil = Some(StencilRef {
+            pack: "uml".into(),
+            id: stencil.into(),
+            version: "1.0.0".into(),
+        });
+        e
+    }
+
+    fn connector_from(s: &AppState, id: &str) -> Element {
+        s.connector_element(
+            "arrow",
+            &ConnectorAttach {
+                at: [80.0, 30.0],
+                id: Some(id.into()),
+                ..ConnectorAttach::default()
+            },
+            &ConnectorAttach {
+                at: [200.0, 30.0],
+                ..ConnectorAttach::default()
+            },
+        )
+    }
+
+    #[test]
+    fn a_connector_started_on_a_uml_shape_takes_its_default_relation() {
+        let mut s = state();
+        s.store.document.elements = vec![
+            placed_shape("st", "state"),
+            placed_shape("act", "actor"),
+            placed_shape("note", "note"),
+            placed_shape("lolli", "interface-lollipop"),
+        ];
+
+        let transition = connector_from(&s, "st");
+        assert_eq!(
+            transition.connector,
+            Some(ConnectorExtras {
+                relation: Some(Relation::Transition),
+                start_label: None,
+                end_label: None,
+            })
+        );
+        assert_eq!(transition.style.dash, Dash::Solid);
+        assert_eq!(transition.style.arrow_start, Some(Arrowhead::None));
+        assert_eq!(transition.style.arrow_end, Some(Arrowhead::Arrow));
+
+        let association = connector_from(&s, "act");
+        assert_eq!(
+            association.connector.as_ref().and_then(|c| c.relation),
+            Some(Relation::Association)
+        );
+        assert_eq!(association.style.dash, Dash::Solid);
+        assert_eq!(association.style.arrow_start, Some(Arrowhead::None));
+        assert_eq!(association.style.arrow_end, Some(Arrowhead::None));
+
+        let dependency = connector_from(&s, "note");
+        assert_eq!(
+            dependency.connector.as_ref().and_then(|c| c.relation),
+            Some(Relation::Dependency)
+        );
+        assert_eq!(dependency.style.dash, Dash::Dashed);
+        assert_eq!(dependency.style.arrow_end, Some(Arrowhead::Arrow));
+
+        let realization = connector_from(&s, "lolli");
+        assert_eq!(
+            realization.connector.as_ref().and_then(|c| c.relation),
+            Some(Relation::Realization)
+        );
+        assert_eq!(realization.style.dash, Dash::Dashed);
+        assert_eq!(realization.style.arrow_end, Some(Arrowhead::TriangleOpen));
+    }
+
+    #[test]
+    fn an_explicit_relationship_choice_wins_over_the_shape_default() {
+        let mut s = state();
+        s.store.document.elements = vec![placed_shape("st", "state")];
+        s.defaults.relation = Some(Relation::Include);
+        let e = connector_from(&s, "st");
+        assert_eq!(
+            e.connector,
+            Some(ConnectorExtras {
+                relation: Some(Relation::Include),
+                start_label: None,
+                end_label: None,
+            })
+        );
+        assert_eq!(e.label.as_deref(), Some("«include»"));
+
+        s.defaults.relation = None;
+        let plain = connector_from(&s, "st");
+        assert_eq!(
+            plain.connector.as_ref().and_then(|c| c.relation),
+            Some(Relation::Transition)
+        );
     }
 }

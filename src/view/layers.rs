@@ -285,6 +285,9 @@ fn name_of(s: &AppState, slot: RowSlot) -> String {
         .and_then(|row| row.first())
         .map(String::as_str)
         .or(e.label.as_deref());
+    if e.kind == "diagram" && label.map(str::trim).is_none_or(str::is_empty) {
+        return crate::app::diagram::layer_name(e);
+    }
     match label.map(str::trim) {
         Some(n) if e.pin && !n.is_empty() => format!("Pin {n}"),
         _ => row_label(&e.kind, label, slot.number),

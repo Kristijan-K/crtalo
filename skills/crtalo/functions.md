@@ -33,8 +33,10 @@ Each row is one registry operation and the function or functions that call it. A
 | `layout_align` | tool | `canvas.layout_align` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
 | `tidy` | tool | `canvas.tidy` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
 | `inspect` | tool | `canvas.inspect` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
+| `diagram_source` | tool | `canvas.diagram_source` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
 | `timeline_edit` | tool | `canvas.timeline_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `chart_edit` | tool | `canvas.chart_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `diagram_edit` | tool | `canvas.diagram_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `components` | tool | `canvas.components` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `finish` | tool | `canvas.finish` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `export` | service | `crtalo.export` | service-level runs only: a drawing run refuses it | outside |
@@ -168,9 +170,9 @@ canvas.place({ markdown: '# Title', at: [40, 200], box: [300, 160], element_id: 
 
 ### `canvas.place`
 
-Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template or import on the canvas.
+Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block or import on the canvas.
 
-- Arguments: `alt` (string), `at` (array), `box` (value), `chart` (value), `code` (string), `colors` (object), `compose` (string), `element_id` (string), `excalidraw` (string), `group` (string), `hand` (string), `highlight` (array), `image` (value), `lang` (string), `markdown` (string), `mermaid` (string), `openapi` (string), `plain` (boolean), `sql` (string), `stamp` (string), `svg` (string), `table` (string), `template` (string), `timeline` (string), `title` (string)
+- Arguments: `alt` (string), `at` (array), `box` (value), `chart` (value), `code` (string), `colors` (object), `compose` (string), `diagram` (object), `element_id` (string), `excalidraw` (string), `group` (string), `hand` (string), `highlight` (array), `image` (value), `keep` (boolean), `lang` (string), `markdown` (string), `mermaid` (string), `openapi` (string), `plain` (boolean), `sql` (string), `stamp` (string), `svg` (string), `table` (string), `template` (string), `timeline` (string), `title` (string)
 - Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram)
 - Effect: edit
 
@@ -274,6 +276,18 @@ Deterministic quality check: clipped or awkward text, overlapping shapes and lab
 return canvas.inspect({ min_severity: 'blocking' }).summary
 ```
 
+### `canvas.diagram_source`
+
+Print the source text of a diagram block or loose shapes as Mermaid or D2, without changing the drawing.
+
+- Arguments: `element_id` (string), `ids` (array), `lang` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: read
+
+```js
+return canvas.diagram_source({ ids: ['left', 'right'], lang: 'd2' }).text
+```
+
 ### `canvas.timeline_edit`
 
 Edit a timeline's lanes, tracks and events in place; keeps its id, box and arrows.
@@ -296,6 +310,18 @@ Edit a chart's type, data, series and options in place; keeps its id, box and ar
 
 ```js
 canvas.place({ chart: { type: 'bar', categories: ['A', 'B'], series: [{ name: 'Sales', values: [3, 5] }] }, at: [40, 200], box: [400, 300], element_id: 'chart' }); canvas.chart_edit({ element_id: 'chart', ops: [{ op: 'set_value', series: 'Sales', category: 'A', value: 4 }] }); return canvas.ids()
+```
+
+### `canvas.diagram_edit`
+
+Edit a diagram block in place: its source text, language, layout direction, dragged node positions, or convert it to loose shapes.
+
+- Arguments: `convert` (string), `direction` (string), `element_id` (string, required), `lang` (string), `place` (object), `relayout` (boolean), `text` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+const p = canvas.place({ diagram: { lang: 'mermaid', text: 'flowchart LR\n  A[Start] --> B[End]' }, at: [40, 200], box: [400, 240], element_id: 'flow' }); canvas.diagram_edit({ element_id: 'flow', text: 'flowchart LR\n  A[Start] --> B[End]\n  B --> C[Done]', direction: 'down' }); return canvas.ids()
 ```
 
 ### `canvas.components`

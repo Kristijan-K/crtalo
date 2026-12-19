@@ -5,10 +5,15 @@
 //! take a `--snap` or a `--video` fails here, not later in the MCP tools.
 //! Debug builds always take Rune's agent flags, so a release-only break shows only in a release run:
 //! `cargo test --release --locked --test headless_render` is the build `bin/install` ships.
+use reqwest::blocking::Client;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// A new folder with its own HOME and XDG directories and a copy of the showcase document.
@@ -1081,6 +1086,339 @@ fn flow_particles_animate_in_replay_frames_and_stop_with_replay_flow_off() {
         );
     }
     let _ = fs::remove_dir_all(&root);
+}
+
+/// A running headless service on its own port, data folders and token, for end-to-end tests.
+struct RunningService {
+    child: Child,
+    port: u16,
+    token: String,
+    root: PathBuf,
+}
+
+impl Drop for RunningService {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[cfg(unix)]
+fn owner_only(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[cfg(not(unix))]
+fn owner_only(_path: &Path) {}
+
+#[cfg(unix)]
+fn private_folder(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(path).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(not(unix))]
+fn private_folder(path: &Path) {
+    fs::create_dir_all(path).unwrap();
+}
+
+fn spawn_service(label: &str, settings: &Value) -> RunningService {
+    let root = std::env::temp_dir().join(format!(
+        "crtalo-narrated-{label}-{}",
+        Uuid::new_v4().simple()
+    ));
+    let data = root.join("data");
+    private_folder(&data);
+    for dir in [
+        root.join("home"),
+        root.join("config"),
+        root.join("state"),
+        root.join("data-home"),
+        root.join("cache"),
+    ] {
+        fs::create_dir_all(&dir).unwrap();
+    }
+    let config = root.join("config/crtalo");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("settings.json"),
+        serde_json::to_vec(settings).unwrap(),
+    )
+    .unwrap();
+    let token = Uuid::new_v4().simple().to_string() + &Uuid::new_v4().simple().to_string();
+    let token_file = root.join("service-token");
+    fs::write(&token_file, &token).unwrap();
+    owner_only(&token_file);
+    let port = free_port();
+    let child = Command::new(env!("CARGO_BIN_EXE_crtalo"))
+        .arg("--serve")
+        .arg("--token-file")
+        .arg(&token_file)
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("--data-dir")
+        .arg(&data)
+        .env("HOME", root.join("home"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_DATA_HOME", root.join("data-home"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the crtalo service starts");
+    RunningService {
+        child,
+        port,
+        token,
+        root,
+    }
+}
+
+/// Starts a service and waits until its MCP endpoint actually answers `tools/list`; a port picked
+/// just before spawning can be taken by a parallel test, so a failed attempt is retried.
+fn start_service(label: &str, settings: &Value) -> RunningService {
+    for _ in 0..4 {
+        let mut service = spawn_service(label, settings);
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(30) {
+            if service.child.try_wait().ok().flatten().is_some() {
+                break;
+            }
+            if TcpStream::connect(("127.0.0.1", service.port)).is_ok() {
+                let ready = Client::new()
+                    .post(format!("http://127.0.0.1:{}/mcp", service.port))
+                    .header("authorization", format!("Bearer {}", service.token))
+                    .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}))
+                    .send()
+                    .is_ok_and(|reply| reply.status().is_success());
+                if ready {
+                    return service;
+                }
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    panic!("the crtalo service did not start");
+}
+
+fn rpc(service: &RunningService, method: &str, params: Value) -> Value {
+    let client = Client::new();
+    let reply: Value = client
+        .post(format!("http://127.0.0.1:{}/mcp", service.port))
+        .header("authorization", format!("Bearer {}", service.token))
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+        .send()
+        .expect("the service answers")
+        .json()
+        .expect("a JSON reply");
+    reply.get("result").cloned().unwrap_or(reply)
+}
+
+fn script_call(service: &RunningService, arguments: Value) -> Value {
+    let result = rpc(
+        service,
+        "tools/call",
+        json!({"name": "script", "arguments": arguments}),
+    );
+    let text = result["content"][0]["text"].as_str().unwrap_or("null");
+    let value: Value = serde_json::from_str(text).unwrap_or_else(|_| json!(text));
+    assert!(
+        !(result["isError"] == true) && value["ok"] == true,
+        "{arguments}: {value}"
+    );
+    value
+}
+
+/// First non-silent sample (absolute amplitude above `threshold`) decoded from an MP4's audio.
+fn audio_onsets(path: &Path, threshold: i16) -> Vec<f64> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args([
+            "-map", "0:a", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let samples: Vec<i16> = output
+        .stdout
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| i16::from_le_bytes(*p))
+        .collect();
+    let mut onsets = Vec::new();
+    let (mut sounding, mut quiet_since) = (false, 0.0f64);
+    for (i, sample) in samples.into_iter().enumerate() {
+        let loud = sample.unsigned_abs() > threshold as u16;
+        if loud {
+            if !sounding {
+                onsets.push(i as f64 / 48_000.0);
+                sounding = true;
+            }
+            quiet_since = i as f64 / 48_000.0;
+        } else if sounding && i as f64 / 48_000.0 - quiet_since > 0.15 {
+            sounding = false;
+        }
+    }
+    onsets
+}
+
+#[test]
+fn a_narrated_mp4_has_an_audio_stream_aligned_to_its_scenes() {
+    // A fake engine: ffmpeg speaks 0.4 s of a 440 Hz tone (the text itself does not matter for
+    // timing). Each scene's clip starts at scene arrival + lead-in (0.4 s), so with two 3 s
+    // slides and a cut between them the onsets are at 0.4 s and 3.4 s.
+    let settings = json!({
+        "voice": {
+            "engine": "command",
+            "command": {
+                "program": "ffmpeg",
+                "args": [
+                    "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                    "sine=frequency=440:duration=0.4", "-y", "{out}"
+                ]
+            }
+        }
+    });
+    let service = start_service("audio", &settings);
+    let opened = script_call(
+        &service,
+        json!({"code": "return crtalo.open({title: 'Narrated tour', mode: 'diagram'})"}),
+    )["value"]
+        .clone();
+    let id = opened["id"].as_str().expect("drawing id").to_owned();
+    let revision = opened["revision"].clone();
+    let edit = json!({
+        "id": id,
+        "revision": revision,
+        "code": "canvas.shapes({shapes:[{id:'a',kind:'rect',at:[50,50],box:[180,100],label:'One'},{id:'b',kind:'rect',at:[550,50],box:[180,100],label:'Two'}]}); canvas.scenes({set:[{id:'s1',at:[0,0],box:[320,220],label:'One',show_for:3.0,narration:'Open the first door and look inside.'},{id:'s2',at:[480,0],box:[320,220],label:'Two',show_for:3.0,transition:'cut',narration:'Then close it gently behind you.'}],slides:{narration:{lead_in:0.4,tail:0.4,rate:1.0}}}); return canvas.finish({summary:'two narrated scenes'});"
+    });
+    let edited = script_call(&service, edit);
+    assert_eq!(edited["ok"], true, "{edited}");
+    let started = script_call(
+        &service,
+        json!({"code": format!("return crtalo.export({})", json!({
+            "id": id,
+            "format": "mp4",
+            "camera": "scenes",
+            "style": "slides",
+            "rest": "skip",
+            "seconds": 6,
+            "width": 320,
+            "height": 240,
+            "narration": true,
+            "subtitles": ["burned", "track", "files"]
+        }))}),
+    )["value"]
+        .clone();
+    assert_eq!(started["status"], "running", "{started}");
+    let waited = script_call(
+        &service,
+        json!({"code": format!("return crtalo.wait({})", json!({"id": id, "seconds": 60}))}),
+    )["value"]
+        .clone();
+    assert_eq!(waited["status"], "succeeded", "{waited}");
+    let mp4 = PathBuf::from(waited["mp4_path"].as_str().expect("the mp4 path"));
+    assert!(mp4.is_file(), "{}", mp4.display());
+    // The decoded audio starts with the two clips at 0.4 s and 3.4 s, within one 30 fps frame.
+    let onsets = audio_onsets(&mp4, 800);
+    assert!(onsets.len() >= 2, "audio onsets {onsets:?}");
+    for (found, expected) in onsets.iter().zip([0.4f64, 3.4]) {
+        assert!(
+            (found - expected).abs() <= 1.0 / 30.0 + 0.03,
+            "audio starts at {found:.3}s, expected {expected:.3}s (all {onsets:?})"
+        );
+    }
+    // Subtitle files sit beside the MP4 named for it.
+    let srt = mp4.with_extension("srt");
+    let vtt = mp4.with_extension("vtt");
+    let srt_text = fs::read_to_string(&srt).unwrap_or_else(|e| panic!("{}: {e}", srt.display()));
+    assert!(srt_text.contains("Open the first door"), "{srt_text}");
+    assert!(srt_text.contains("Then close it gently"), "{srt_text}");
+    let vtt_text = fs::read_to_string(&vtt).unwrap_or_else(|e| panic!("{}: {e}", vtt.display()));
+    assert!(vtt_text.starts_with("WEBVTT"), "{vtt_text}");
+    // The MP4 carries an AAC audio stream and a mov_text subtitle track.
+    let streams = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_name,codec_type",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&mp4)
+        .output()
+        .unwrap();
+    let streams = String::from_utf8_lossy(&streams.stdout);
+    assert!(streams.contains("aac"), "{streams}");
+    assert!(streams.contains("mov_text"), "{streams}");
+    // Burned captions: the lower middle has the dark caption backdrop while the cue is active,
+    // and not after it ends.
+    let dark_center_bottom = |frame: &[u8]| {
+        let mut dark = 0;
+        for y in 150..230 {
+            for x in 80..240 {
+                let i = (y * 320 + x) * 3;
+                if frame[i] < 90 && frame[i + 1] < 90 && frame[i + 2] < 90 {
+                    dark += 1;
+                }
+            }
+        }
+        dark
+    };
+    let frames = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&mp4)
+        .args([
+            "-vf",
+            "select=eq(n\\,18)+eq(n\\,45)",
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        frames.status.success(),
+        "{}",
+        String::from_utf8_lossy(&frames.stderr)
+    );
+    let bytes = frames.stdout;
+    assert!(
+        bytes.len() >= 320 * 240 * 3 * 2,
+        "two frames decoded: {}",
+        bytes.len()
+    );
+    let during = dark_center_bottom(&bytes[..320 * 240 * 3]);
+    let after = dark_center_bottom(&bytes[320 * 240 * 3..]);
+    assert!(
+        during > after + 2000,
+        "burned caption not visible: dark pixels during {during}, after {after}"
+    );
 }
 
 #[test]

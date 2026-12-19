@@ -146,8 +146,9 @@ const EDITOR_ONLY: &[Profile] = &[Profile::Editor];
 
 use super::schema;
 use super::{
-    auto_layout, callouts, chart_edit, components, content, diagram, draw, generate, inspect, look,
-    picture, pins, place, revise, scenes, shapes, stamp, state, tidy, timeline_edit, work_mode,
+    auto_layout, callouts, chart_edit, components, content, diagram, diagram_edit, draw, generate,
+    inspect, look, picture, pins, place, revise, scenes, shapes, stamp, state, tidy, timeline_edit,
+    work_mode,
 };
 
 fn layout_align(draft: &mut Draft, args: &Value, host: &mut dyn Host) -> Outcome {
@@ -426,6 +427,17 @@ pub const ENTRIES: &[Entry] = &[
         legacy: false,
     },
     Entry {
+        name: "diagram_source",
+        schema: schema::diagram_source_tool,
+        profiles: HEADLESS_EDITOR_LIVE,
+        modes: MODE_ALL,
+        draft: Some(crate::diagram::print::diagram_source),
+        headless: HeadlessRoute::Draft,
+        revision: Revision::ReadOnly,
+        script: ScriptBinding::Tool,
+        legacy: false,
+    },
+    Entry {
         name: "timeline_edit",
         schema: schema::timeline_edit_tool,
         profiles: HEADLESS_EDITOR_LIVE,
@@ -442,6 +454,17 @@ pub const ENTRIES: &[Entry] = &[
         profiles: HEADLESS_EDITOR_LIVE,
         modes: MODE_DRAW | MODE_DIAGRAM | MODE_TIDY,
         draft: Some(chart_edit::chart_edit),
+        headless: HeadlessRoute::Draft,
+        revision: Revision::Edit,
+        script: ScriptBinding::Tool,
+        legacy: false,
+    },
+    Entry {
+        name: "diagram_edit",
+        schema: schema::diagram_edit_tool,
+        profiles: HEADLESS_EDITOR_LIVE,
+        modes: MODE_DRAW | MODE_DIAGRAM | MODE_TIDY,
+        draft: Some(diagram_edit::diagram_edit),
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,

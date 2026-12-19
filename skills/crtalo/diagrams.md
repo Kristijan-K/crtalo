@@ -26,6 +26,8 @@ Each arrow:
 - If you leave out an arrow's `id` the service names it (for example `s1`). Name the arrows you will refer to.
 - In the editor, elements with named ports (pack stencils and component instances) show port dots while you drag a connector end; the end snaps to a port within 12 screen pixels and the binding keeps a fractional anchor through resizes. Hold Alt while placing the end to skip port snapping and bind to the edge.
 
+Crtalo also ships bundled **shape packs** for diagrams: Flowchart (process, decision, terminator, data, document, storage, connectors and logic shapes), BPMN 2.0 (events with markers, task types, sub-processes, gateways, data objects and artifacts), UML (use case, structure, state and activity notation with default relationship presets), C4 model, Network line icons, generic Cloud shapes and our own Kubernetes pictograms (cluster, workloads, networking, configuration, storage and extensions). Each stencil is a unit-box vector drawing with a category, keywords, default size, label placement, style and named ports (`n`, `e`, `s`, `w` or shape-specific); shapes with slanted edges carry ports on the real outline. See `docs/features/shape-packs.md` for the pack contents, format and `crtalo pack` command line; the Shapes panel and `canvas.stencils` lookup are documented with those packages.
+
 ```js
 canvas.shapes({
   shapes: [
@@ -94,6 +96,40 @@ The pattern in `examples/login-wireframe.json`:
 - `sticky` notes and `frame` slides exist. Use them only when the request asks for them. A frame made by `canvas.shapes` has no tag unless it is given a `label`.
 - `canvas.place` adds one source per call: `mermaid` (flowchart, sequence, state, class, ER, `pie` or `xychart-beta`), `svg`, `sql` (CREATE TABLE statements), `table` (CSV or Markdown), `chart`, `timeline`, `markdown`, `code`, `compose`, `openapi`, `excalidraw`, `image` or `stamp`. An import comes out as editable shapes, arrows and tables. `at` is its top-left corner and `box` its size; check the result with `canvas.look`.
 - To keep an import on the page, give `at` and `box`: `at` is where its top-left corner goes, and `box` is the width it is scaled to (for a wide flow, `box` 900 or so).
+
+## Diagram blocks (Mermaid and D2)
+
+A **Diagram block** keeps its Mermaid or D2 source as one element and draws ordinary shapes, labels and arrows from it. Supported Mermaid sources are flowchart, sequence, state, class, ER, pie and xychart; D2 covers the subset below. Use a block when the diagram is owned by text — for example it is mirrored in a README or Markdown file, edited over time, or should re-lay out when the text changes. Use loose shapes when the layout is heavily art-directed, when you need elements from other kinds mixed in, or when the importer's result needs per-node styling and hand placement; **Convert to shapes** (or `canvas.diagram_edit({convert: 'shapes'})`) replaces a block with the loose shapes a paste would make in one step.
+
+### In the editor
+
+Insert one with the Insert menu (`/` then `G`) or paste the source; the paste chooser offers **Diagram block** by default and **Shapes** beside it for the loose import. The source is editable: double-click the block or press Ctrl+E, with a debounced live preview while typing and parse errors shown in the editor. The block bar switches direction, re-lays out dragged nodes, fits the box to the diagram, converts between Mermaid and D2 source with the printers (one undo step, keeping dragged positions; charts are refused), copies source text, shows warnings and converts to loose shapes in one undo step. With a block selected, click a node inside it to drag or arrow-nudge that node; placed positions survive source edits and external arrows bind with `{id: block, mark: node id}`. In the Layers list an unlabelled block reads for example `Diagram · Mermaid flowchart`.
+
+### From a program
+
+- **Place a block**: `canvas.place({diagram: {lang: 'mermaid', text}, at, box, element_id})`; D2 uses `lang: 'd2'`. `canvas.place({mermaid: text, keep: true})` is the shorthand for a Mermaid block; without `keep` a `mermaid` import is still loose shapes. `at` is the top-left corner; `box` is `[w, h]` or a width (the height follows the diagram's natural aspect).
+- **Edit it**: `canvas.diagram_edit({element_id, text?, lang?, direction?, relayout?, place?, convert?})`. `text` replaces the source (a parse error names its line and changes nothing); `lang` without `text` converts between Mermaid and D2, keeping node positions where ids match; `direction` is `down`, `right`, `up` or `left` (`auto` clears the override); `relayout: true` clears dragged positions; `place` is `{node id: [x, y]}` fractions of the block's box; `convert: 'shapes'` replaces the block with the loose import in one undo step. One call is one revision. Editing keeps the block's id, position and width; the height follows the new natural aspect, and removing a node an arrow or pin is bound to is refused with the arrow or pin id.
+- **Read it**: `canvas.diagram_source({ids | element_id, lang})` prints a block or loose selection as Mermaid or D2 without changing anything. `canvas.get_state({detail: 'full'})` and `canvas.query({projection: 'full'})` report the block's `diagram` with `lang`, node and edge counts and `warnings`.
+- **Marks**: an arrow or callout can bind to a node inside a block with `{id: block, mark: node id}`; it follows the node when the block re-lays out or the node is dragged.
+
+### D2 subset
+
+| D2 construct | Result |
+|---|---|
+| `a`, `a: Label`, `"a b": Label` | Node |
+| `a -> b`, `a <- b`, `a <-> b`, `a -- b`, chains, `a -> b: label` | Edges, arrowheads by operator |
+| `a.b` and `a: { b; c -> d }` | Containers, as clusters |
+| `direction: right/down/left/up` (root or container) | Layout direction |
+| `x.shape: rectangle/square/circle/oval/diamond/hexagon/cylinder/queue/page/document/parallelogram/cloud/person/package/step/callout/stored_data/text` | Node shape; an unknown shape falls back to rectangle with a warning |
+| `x.shape: sql_table` with columns `col: type {constraint: primary_key}` | ERD table node with fields |
+| `x.shape: class` with fields and methods | Two-compartment class table |
+| `x.shape: sequence_diagram` | Sequence model (participants and messages; spans ignored with a warning) |
+| `style.fill`, `style.stroke`, `style.stroke-dash`, `style.stroke-width`, `style.font-color`, `style.bold`, `style.opacity` | Node or edge style |
+| `x.label`, `vars`, `classes` | Applied |
+| `x.tooltip`, `x.near` | Ignored |
+| `x.link`, `x.icon`, `layers`, `scenarios`, `steps` | Ignored with a warning (`layers`/`scenarios`/`steps`: use scenes) |
+
+Comments start with `#`; block strings `|md … |` and `|…|` become plain text labels. Errors carry a line number; unsupported constructs are warnings, not errors.
 
 ## Checks before you finish
 
