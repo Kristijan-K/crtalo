@@ -77,6 +77,7 @@ pub(crate) fn state() -> AppState {
         hand_path: None,
         calibration: super::hand::Calibration::default(),
         image_tool: annotate::ImageTool::default(),
+        obscure_strength: annotate::DEFAULT_OBSCURE_STRENGTH,
         svg_colour: None,
         svg_hex: std::cell::RefCell::new(rune::TextEdit::new("")),
         svg_source: std::cell::RefCell::default(),

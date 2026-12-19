@@ -44,7 +44,7 @@ Start here for the everyday path from a first mark to sharing a result:
 | Select & arrange | 4 |
 | Insert & structure | 7 |
 | Paste & import | 6 |
-| Images & annotation | 8 |
+| Images & annotation | 9 |
 | AI & regions | 8 |
 | Replay & presentation | 3 |
 | Export | 3 |
@@ -637,6 +637,19 @@ Black out areas in exports while the source stays intact.
 4. Reset restores the area, so edit the source file to delete pixels.
 
 **Keywords:** redact, redaction, privacy, black, hide, export, secure, source, reset
+
+### Blur or pixelate part of a picture
+
+**ID** `image-blur-pixelate` · **Shortcut** — · **Icon** `redact`
+
+Hide incidental detail in exports with a blur or mosaic instead of a black block.
+
+1. Select a picture and choose Blur or Pixelate on its image toolbar.
+2. Pick Light, Medium or Strong, then drag over each area to obscure.
+3. Blur and Pixelate hide things from a casual look; use Redact for keys, passwords and secrets.
+4. Alt+click a region in the same mode to remove it, or choose Reset to bring everything back.
+
+**Keywords:** blur, pixelate, pixelated, mosaic, hide, privacy, face, obscure, picture, image, export, reset
 
 ### Trace over a picture
 
