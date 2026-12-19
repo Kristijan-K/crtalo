@@ -325,6 +325,9 @@ fn format_gap(value: f32) -> String {
 }
 
 fn friendly_kind_name(kind: &str) -> &'static str {
+    if let Some(source) = crate::source_element::named(kind) {
+        return source.title();
+    }
     match kind {
         "ellipse" => "Circle",
         "rect" => "Box",
@@ -335,8 +338,6 @@ fn friendly_kind_name(kind: &str) -> &'static str {
         "code" => "Code",
         "table" => "Table",
         "markdown" => "Markdown",
-        "timeline" => "Timeline",
-        "chart" => "Chart",
         "image" => "Image",
         "ui_button" => "Button",
         "ui_input" => "Input",

@@ -60,9 +60,13 @@ const BOX_KINDS: &[&str] = &[
     "table",
     "code",
     "markdown",
-    "timeline",
-    "chart",
 ];
+
+/// Whether a kind is a box for overlaps, spacing and coverage checks: ordinary boxes plus every
+/// registered source kind.
+fn is_box_kind(kind: &str) -> bool {
+    BOX_KINDS.contains(&kind) || crate::source_element::is_source(kind)
+}
 
 /// How much a finding matters. Blocking findings are the ones finish refuses to close
 /// over (clipped text, meaningful overlaps, a blank result, off-page content and broken
@@ -838,12 +842,11 @@ fn build_labels(ctx: &mut Ctx) {
                 | "image"
                 | "code"
                 | "markdown"
-                | "timeline"
-                | "chart"
                 | "freehand"
                 | "table"
                 | "erd_table"
-        ) {
+        ) || crate::source_element::is_source(e.kind.as_str())
+        {
             continue;
         }
         let centre = ctx.centre(i);
@@ -1361,9 +1364,7 @@ fn points_json(points: &[Point]) -> Value {
 fn check_overlaps(ctx: &mut Ctx, considered: usize) {
     let boxes: Vec<(usize, Rect)> = (0..considered)
         .filter(|&i| {
-            ctx.visible(i)
-                && !ctx.doc.elements[i].pin
-                && BOX_KINDS.contains(&ctx.doc.elements[i].kind.as_str())
+            ctx.visible(i) && !ctx.doc.elements[i].pin && is_box_kind(&ctx.doc.elements[i].kind)
         })
         .map(|i| (i, to_rect(ctx.bounds[i])))
         .collect();
@@ -1649,19 +1650,16 @@ fn virtual_label_rect(e: &Element) -> Option<Rect> {
     ])
 }
 
-/// The visible text labels inside a chart or timeline element, with their glyph rectangles.
-fn expanded_labels(ctx: &Ctx, i: usize) -> Vec<(String, Rect)> {
-    let e = &ctx.doc.elements[i];
-    let parts = match e.kind.as_str() {
-        "timeline" => crate::timeline::expand(e, e.timeline.as_ref().and_then(|t| t.until)),
-        "chart" => {
-            let shown = crate::chart::linked(e, &|id| ctx.doc.elements.iter().find(|x| x.id == id))
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| e.clone());
-            crate::chart::expand(&shown, None)
-        }
-        _ => return Vec::new(),
+/// The visible text labels inside a source element, with their glyph rectangles.
+pub(crate) fn source_labels(doc: &Document, dark: bool, i: usize) -> Vec<(String, Rect)> {
+    let e = &doc.elements[i];
+    let Some(kind) = crate::source_element::of(e) else {
+        return Vec::new();
+    };
+    let source = crate::source_element::Ctx::new(Some(doc), dark);
+    let parts = match kind.expand(e, &source, kind.reveal(e)) {
+        Ok(parts) => parts,
+        Err(err) => kind.error_parts(e, &err),
     };
     parts
         .iter()
@@ -1676,10 +1674,19 @@ fn expanded_labels(ctx: &Ctx, i: usize) -> Vec<(String, Rect)> {
         .collect()
 }
 
+/// The visible text labels inside a source element in an inspection context.
+fn expanded_labels(ctx: &Ctx, i: usize) -> Vec<(String, Rect)> {
+    source_labels(ctx.doc, ctx.theme.dark, i)
+}
+
 /// Two timeline event labels overlapping each other (the timeline lays them out without checking).
 fn check_timeline_labels(ctx: &mut Ctx) {
     let timelines: Vec<usize> = (0..ctx.doc.elements.len())
-        .filter(|&i| ctx.visible(i) && ctx.doc.elements[i].kind == "timeline")
+        .filter(|&i| {
+            ctx.visible(i)
+                && crate::source_element::of(&ctx.doc.elements[i])
+                    .is_some_and(|kind| kind.kind() == "timeline")
+        })
         .collect();
     for owner in timelines {
         let labels = expanded_labels(ctx, owner);
@@ -1849,17 +1856,13 @@ fn path_length(path: &[Point]) -> f32 {
 /// A callout's note box or arrow covering a chart or timeline's value/event label.
 fn check_callout_covers_label(ctx: &mut Ctx, considered: usize) {
     let expanded: Vec<(usize, Vec<(String, Rect)>)> = (0..considered)
-        .filter(|&i| {
-            ctx.visible(i) && matches!(ctx.doc.elements[i].kind.as_str(), "chart" | "timeline")
-        })
+        .filter(|&i| ctx.visible(i) && crate::source_element::is_source(&ctx.doc.elements[i].kind))
         .map(|i| (i, expanded_labels(ctx, i)))
         .filter(|(_, labels)| !labels.is_empty())
         .collect();
     let boxes: Vec<usize> = (0..considered)
         .filter(|&i| {
-            ctx.visible(i)
-                && !ctx.doc.elements[i].pin
-                && BOX_KINDS.contains(&ctx.doc.elements[i].kind.as_str())
+            ctx.visible(i) && !ctx.doc.elements[i].pin && is_box_kind(&ctx.doc.elements[i].kind)
         })
         .collect();
     let connectors: Vec<usize> = (0..considered)
@@ -1906,7 +1909,8 @@ fn check_callout_covers_label(ctx: &mut Ctx, considered: usize) {
                     say: format!(
                         "{} covers the {} label \"{}\" on {}, so the value cannot be read. Move the callout or note box away from the label.",
                         ctx.doc.elements[j].id,
-                        if ctx.doc.elements[owner].kind == "chart" { "chart" } else { "timeline" },
+                        crate::source_element::of(&ctx.doc.elements[owner])
+                            .map_or("element", |kind| kind.kind()),
                         label,
                         owner_id
                     ),
@@ -1958,7 +1962,8 @@ fn check_callout_covers_label(ctx: &mut Ctx, considered: usize) {
                     say: format!(
                         "{} crosses the {} label \"{}\" on {}, covering it. Reroute the callout arrow away from the label.",
                         e.id,
-                        if ctx.doc.elements[owner].kind == "chart" { "chart" } else { "timeline" },
+                        crate::source_element::of(&ctx.doc.elements[owner])
+                            .map_or("element", |kind| kind.kind()),
                         label,
                         owner_id
                     ),
@@ -2122,9 +2127,7 @@ fn check_crossings(ctx: &mut Ctx, considered: usize) {
     // Connector through an unrelated box.
     let boxes: Vec<usize> = (0..considered)
         .filter(|&i| {
-            ctx.visible(i)
-                && !ctx.doc.elements[i].pin
-                && BOX_KINDS.contains(&ctx.doc.elements[i].kind.as_str())
+            ctx.visible(i) && !ctx.doc.elements[i].pin && is_box_kind(&ctx.doc.elements[i].kind)
         })
         .collect();
     'boxes: for conn in &conns {
@@ -2280,7 +2283,7 @@ fn check_spacing(ctx: &mut Ctx, considered: usize) {
             ctx.visible(i)
                 && !ctx.doc.elements[i].pin
                 && ctx.doc.elements[i].parent.is_none()
-                && BOX_KINDS.contains(&ctx.doc.elements[i].kind.as_str())
+                && is_box_kind(&ctx.doc.elements[i].kind)
         })
         .map(|i| (i, to_rect(ctx.bounds[i])))
         .collect();
@@ -2747,7 +2750,7 @@ fn check_bindings(ctx: &mut Ctx) {
 fn nearest_box(ctx: &Ctx, from: usize, centre: Point) -> Option<String> {
     let mut best: Option<(f32, String)> = None;
     for (j, other) in ctx.doc.elements.iter().enumerate() {
-        if j == from || other.hidden || !BOX_KINDS.contains(&other.kind.as_str()) {
+        if j == from || other.hidden || !is_box_kind(&other.kind) {
             continue;
         }
         let d = geometry::distance(centre, ctx.centre(j));

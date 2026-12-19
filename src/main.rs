@@ -42,6 +42,7 @@ mod mcp;
 mod merge;
 mod migrate;
 mod objects;
+mod packs;
 mod paths;
 mod persistence;
 mod process;
@@ -60,6 +61,7 @@ mod service;
 mod service_manager;
 mod setup_assistant;
 mod shortcut_text;
+mod source_element;
 mod spatial;
 mod stamps;
 // The styles store and its compile (docs/next/styles.md): the service functions use it now; the palette and
@@ -127,7 +129,7 @@ fn main() {
         std::process::exit(code);
     }
     type Subcommand = fn(&[String]) -> Option<Result<(), String>>;
-    let subcommands: [(&str, Subcommand); 8] = [
+    let subcommands: [(&str, Subcommand); 9] = [
         ("install", install::run_cli),
         ("service", service_manager::run_cli),
         ("migrate", migrate::run_cli),
@@ -136,6 +138,7 @@ fn main() {
         ("selftest", selftest::run_cli),
         ("recipes", recipes::run_cli),
         ("share", collab::links::run_cli),
+        ("pack", packs::run_cli),
     ];
     for (name, run) in subcommands {
         if let Some(result) = run(&args) {
