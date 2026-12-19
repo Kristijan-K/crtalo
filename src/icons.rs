@@ -242,6 +242,7 @@ fn label_element(
         font,
         size,
         weight: 550.0,
+        italic: false,
     };
     let (x, y, w, h, align) = match at {
         LabelAt::Inside => {

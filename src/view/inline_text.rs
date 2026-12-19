@@ -156,6 +156,7 @@ fn label_place(
             font: geometry::font(target),
             size: geometry::font_size(target),
             weight: render::text::weight(target, 550.0),
+            italic: render::text::italic(target),
         },
         at: [0.0, 0.0],
         width: target.w.max(120.0),

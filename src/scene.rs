@@ -151,6 +151,7 @@ pub const KINDS: &[&str] = &[
     "diagram",
     "scene",
     "shape",
+    "uml_class",
 ];
 
 /// Declares a snake_case document enum with the list of names used in tool schemas and errors.
@@ -662,6 +663,9 @@ pub struct Element {
     /// A vector shape's parts in a unit box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<ShapeData>,
+    /// A UML class box: name, stereotypes and member compartments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uml_class: Option<UmlClassData>,
     /// Where a shape or icon came from; informational only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stencil: Option<StencilRef>,
@@ -875,6 +879,75 @@ pub struct ChartData {
 
 names!(DiagramLang { Mermaid = "mermaid", D2 = "d2" });
 
+names!(
+    /// The UML class box kind, shown as a stereotype or italic name where UML calls for it.
+    ClassKind { Class = "class", Abstract = "abstract", Interface = "interface", Enum = "enum", Record = "record" }
+);
+
+/// A UML class member: an attribute, operation or enum literal. Its id is stable so arrows and
+/// pins can bind to the row while the class is edited or reordered.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Hash)]
+pub struct Member {
+    pub id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_static: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_abstract: bool,
+}
+
+/// The structured data of a `uml_class` element: a named box with stereotypes, attributes,
+/// operations and enum literals. Rendered through the source-element dispatcher.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Hash)]
+pub struct UmlClassData {
+    /// May carry generics, e.g. "Repository<T>".
+    pub name: String,
+    #[serde(default, skip_serializing_if = "ClassKind::is_default")]
+    pub kind: ClassKind,
+    /// Shown as «...» above the name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stereotypes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attributes: Vec<Member>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operations: Vec<Member>,
+    /// Enum literals (kind = enum).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub literals: Vec<Member>,
+    /// Hide empty compartments (UML allows it). Default true.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub hide_empty: bool,
+}
+
+impl Default for UmlClassData {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            kind: ClassKind::Class,
+            stereotypes: Vec::new(),
+            attributes: Vec::new(),
+            operations: Vec::new(),
+            literals: Vec::new(),
+            hide_empty: true,
+        }
+    }
+}
+
+impl UmlClassData {
+    /// Every member in display order: attributes, then operations, then literals.
+    pub fn members(&self) -> impl Iterator<Item = &Member> {
+        self.attributes
+            .iter()
+            .chain(self.operations.iter())
+            .chain(self.literals.iter())
+    }
+
+    /// The total number of members across all compartments.
+    pub fn member_count(&self) -> usize {
+        self.members().count()
+    }
+}
+
 /// A diagram block's source and what the person has changed about its layout.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct DiagramData {
@@ -1070,6 +1143,9 @@ pub struct Style {
     pub font: Option<Font>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub bold: bool,
+    /// Italic text: the font's italic face, or a synthetic oblique when it has none.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1129,6 +1205,7 @@ impl Default for Style {
             arrow_size: None,
             font: None,
             bold: false,
+            italic: false,
             font_size: None,
             align: None,
             text_color: None,
@@ -1240,6 +1317,7 @@ impl Element {
             "timeline" => (760.0, 520.0),
             "chart" => (640.0, 420.0),
             "diagram" => (640.0, 420.0),
+            "uml_class" => (220.0, 120.0),
             "markdown" => (420.0, 320.0),
             _ => (160.0, 100.0),
         };
@@ -1293,6 +1371,12 @@ impl Element {
                 style.fill = "transparent".into();
                 style.corner_radius = 0.0;
             }
+            "uml_class" => {
+                style.stroke = "auto".into();
+                style.fill = "auto".into();
+                style.stroke_width = 1.2;
+                style.corner_radius = 6.0;
+            }
             "code" | "markdown" => {
                 style.stroke = "auto".into();
                 style.fill = "auto".into();
@@ -1300,7 +1384,7 @@ impl Element {
             }
             _ => {}
         }
-        Self {
+        let mut e = Self {
             id: format!("el_{}", Uuid::new_v4().simple()),
             kind: kind.into(),
             x: x - w / 2.0,
@@ -1336,8 +1420,15 @@ impl Element {
                 direction: None,
                 reveal: None,
             }),
+            uml_class: (kind == "uml_class").then(crate::uml::class::sample_data),
             ..Self::default()
+        };
+        if kind == "uml_class" {
+            crate::uml::class::sync_height(&mut e);
+            e.x = x - e.w / 2.0;
+            e.y = y - e.h / 2.0;
         }
+        e
     }
 }
 
@@ -1631,6 +1722,7 @@ fn valid_content(e: &Element) -> bool {
         "chart" => e.chart.is_some(),
         "diagram" => e.diagram.is_some(),
         "shape" => e.shape.is_some(),
+        "uml_class" => e.uml_class.is_some(),
         _ => true,
     };
     content
@@ -1692,6 +1784,7 @@ fn valid_content(e: &Element) -> bool {
                     .all(|(id, at)| !id.is_empty() && id.len() <= 256 && valid_placed(at))
         })
         && e.shape.as_ref().is_none_or(valid_shape)
+        && e.uml_class.as_ref().is_none_or(valid_uml_class)
         && e.stencil.as_ref().is_none_or(valid_stencil)
         && valid_ports(e)
 }
@@ -1700,6 +1793,26 @@ const MAX_PORTS: usize = 64;
 
 /// The shape limits of docs/next/shape-packs.md §2: at most 64 parts and 200,000 path
 /// characters, at most one outline part (the first), valid fractions and widths.
+fn valid_uml_class(data: &UmlClassData) -> bool {
+    const MAX_MEMBER_CHARS: usize = 500;
+    data.name.chars().count() <= MAX_MEMBER_CHARS
+        && data.stereotypes.len() <= 50
+        && data
+            .stereotypes
+            .iter()
+            .all(|s| s.chars().count() <= MAX_MEMBER_CHARS)
+        && data.member_count() <= 500
+        && data.members().all(|m| {
+            !m.id.is_empty() && m.id.len() <= 128 && m.text.chars().count() <= MAX_MEMBER_CHARS
+        })
+        && data
+            .members()
+            .map(|m| m.id.as_str())
+            .collect::<HashSet<_>>()
+            .len()
+            == data.member_count()
+}
+
 fn valid_shape(shape: &ShapeData) -> bool {
     if shape.parts.len() > crate::shape::MAX_PARTS {
         return false;

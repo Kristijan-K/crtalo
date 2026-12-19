@@ -77,6 +77,10 @@ canvas.shapes({
 });
 ```
 
+## UML class elements
+
+A native `uml_class` element is a structure box saved as `elements[].uml_class` with `name`, `kind` (`class`, `abstract`, `interface`, `enum` or `record`), `stereotypes`, `attributes`, `operations`, `literals` and `hide_empty`. Each member has a stable `id` (`m_` plus 8 hex characters), `text` (such as `+ find(id: Id): T`) and optional `is_static` / `is_abstract` flags. Members are attributes, operations and enum literals in that order; the element expands to ordinary rects, divider lines, texts and static underlines for render, export, replay and inspect, and its height follows the content while its width is the person's. Abstract class names and abstract members carry the element's regular font with italic styling (real italic/oblique faces in the window, SVG and PDF; default font stays unchanged). Marks are the member ids and sit at the left or right edge midpoint of the member row, based on which side faces the other end; bind arrows with `{id: class_id, mark: "m_..."}`. In `canvas.shapes`, an arrow end `{id: class_id, field: "find"}` resolves a member by its name before binding. The editor's whole-class text format uses `#n` markers for existing member ids, `+`/unmarked lines for new members, `kind ...` and `hide_empty false` header lines, `--` separators between attributes, operations and enum literals, and `{static}`/`{abstract}` flags; deleting a member bound to an arrow or pin is refused. The inspector reports `label_clipped`, `uml_inheritance_cycle`, `uml_composition_two_owners`, `uml_unnamed_class` and `uml_relation_heads_mismatch`.
+
 ## Reading and editing fields: diagram
 
 `canvas.state({detail: 'full'})` shows an ERD table with kind `table`. Its `table.rows` has the title in `rows[0][0]`, and each later row is `[name, type, key]`. `table.row_ids` gives the field id for each row (the title's is `__title`). Read the ids from there before you edit.
