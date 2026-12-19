@@ -406,16 +406,7 @@ impl Headless {
 
 /// The viewport showing `[left, top, right, bottom]` centred and as large as fits.
 pub fn fitted(world: [f32; 4], size: [f32; 2], most: f32) -> Viewport {
-    let (w, h) = (
-        (world[2] - world[0]).max(1e-6),
-        (world[3] - world[1]).max(1e-6),
-    );
-    let zoom = (size[0] / w).min(size[1] / h).clamp(1e-9, most);
-    Viewport {
-        pan_x: size[0] / 2.0 - (world[0] + w / 2.0) * zoom,
-        pan_y: size[1] / 2.0 - (world[1] + h / 2.0) * zoom,
-        zoom,
-    }
+    crate::camera::fitted_viewport(world, size, most)
 }
 
 #[cfg(test)]

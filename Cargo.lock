@@ -497,6 +497,7 @@ dependencies = [
  "i_overlay",
  "image",
  "iroh",
+ "js-sys",
  "kurbo",
  "libc",
  "miniz_oxide 0.9.1",
@@ -513,6 +514,8 @@ dependencies = [
  "tokio",
  "uuid",
  "wait-timeout",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "windows-sys 0.61.2",
  "x11rb",
 ]
