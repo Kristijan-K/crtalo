@@ -147,6 +147,47 @@ pub fn viewport_for(rect: [f32; 4], size: [f32; 2]) -> Viewport {
     }
 }
 
+/// The zoom range the editor allows (its `ZOOM` in `app::gesture`); the browser viewer
+/// clamps its gestures to the same range so a drawing navigates identically everywhere.
+#[allow(dead_code)] // the browser viewer (lib) clamps with these; the editor has its own.
+pub const ZOOM_MIN: f32 = 0.00001;
+#[allow(dead_code)]
+pub const ZOOM_MAX: f32 = 4.0;
+
+/// The viewport showing `world` (`[left, top, right, bottom]`) centred and as large as
+/// fits in `size`, with the magnification capped at `most`. This is the headless
+/// `--fit` math (`app::headless::fitted`), shared so the browser viewer's Fit opens on
+/// the same framing as a native capture at the same window size.
+pub fn fitted_viewport(world: [f32; 4], size: [f32; 2], most: f32) -> Viewport {
+    let w = (world[2] - world[0]).max(1e-6);
+    let h = (world[3] - world[1]).max(1e-6);
+    let zoom = (size[0] / w).min(size[1] / h).clamp(1e-9, most);
+    Viewport {
+        pan_x: size[0] / 2.0 - (world[0] + w / 2.0) * zoom,
+        pan_y: size[1] / 2.0 - (world[1] + h / 2.0) * zoom,
+        zoom,
+    }
+}
+
+/// `viewport` zoomed by `factor` about the window point `at`, clamped to the editor's
+/// zoom range: the world point under `at` stays under `at`.
+#[allow(dead_code)] // used by the browser viewer (lib) and the tests here.
+pub fn zoom_about(viewport: &Viewport, at: [f32; 2], factor: f32) -> Viewport {
+    if !factor.is_finite() || factor <= 0.0 {
+        return viewport.clone();
+    }
+    let zoom = (viewport.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+    let world = [
+        (at[0] - viewport.pan_x) / viewport.zoom.max(1e-9),
+        (at[1] - viewport.pan_y) / viewport.zoom.max(1e-9),
+    ];
+    Viewport {
+        pan_x: at[0] - world[0] * zoom,
+        pan_y: at[1] - world[1] * zoom,
+        zoom,
+    }
+}
+
 /// Cubic ease in and out of `t`, from 0 to 1.
 pub fn ease(t: f32) -> f32 {
     if t < 0.5 {
@@ -1862,5 +1903,62 @@ mod tests {
             cam.zoom_settle_remaining(changed + ZOOM_SETTLE_PRESSURE),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod web_camera_tests {
+    use super::*;
+
+    #[test]
+    fn fitted_viewport_matches_the_headless_fit() {
+        // --fit pads the content bounds by 24 and caps magnification at 8.
+        let world = [76.0, 76.0, 524.0, 324.0];
+        let got = fitted_viewport(world, [800.0, 600.0], 8.0);
+        let zoom: f32 = (800.0_f32 / 448.0).min(600.0 / 248.0);
+        assert!((got.zoom - zoom).abs() < 1e-6);
+        assert!((got.pan_x - (400.0 - 300.0 * zoom)).abs() < 1e-4);
+        assert!((got.pan_y - (300.0 - 200.0 * zoom)).abs() < 1e-4);
+        // A tiny drawing in a big window stops at the cap, still centred.
+        let tiny = fitted_viewport([0.0, 0.0, 10.0, 10.0], [800.0, 600.0], 8.0);
+        assert_eq!(tiny.zoom, 8.0);
+        assert_eq!(
+            [tiny.pan_x, tiny.pan_y],
+            [400.0 - 5.0 * 8.0, 300.0 - 5.0 * 8.0]
+        );
+    }
+
+    #[test]
+    fn zoom_about_keeps_the_world_point_under_the_cursor() {
+        let viewport = Viewport {
+            pan_x: 13.0,
+            pan_y: -7.0,
+            zoom: 0.5,
+        };
+        for factor in [1.1, 2.0, 0.3] {
+            let at = [640.0, 360.0];
+            let world_before = [
+                (at[0] - viewport.pan_x) / viewport.zoom,
+                (at[1] - viewport.pan_y) / viewport.zoom,
+            ];
+            let zoomed = zoom_about(&viewport, at, factor);
+            let world_after = [
+                (at[0] - zoomed.pan_x) / zoomed.zoom,
+                (at[1] - zoomed.pan_y) / zoomed.zoom,
+            ];
+            assert!((world_before[0] - world_after[0]).abs() < 1e-3, "{factor}");
+            assert!((world_before[1] - world_after[1]).abs() < 1e-3, "{factor}");
+            assert!(zoomed.zoom >= ZOOM_MIN && zoomed.zoom <= ZOOM_MAX);
+        }
+        // Extreme factors clamp to the editor's zoom range.
+        assert_eq!(zoom_about(&viewport, [640.0, 360.0], 100.0).zoom, ZOOM_MAX);
+        assert_eq!(
+            zoom_about(&viewport, [640.0, 360.0], 0.00001).zoom,
+            ZOOM_MIN
+        );
+        // A non-finite or non-positive factor moves nothing.
+        for factor in [f32::NAN, f32::INFINITY, 0.0, -1.0] {
+            assert_eq!(zoom_about(&viewport, [0.0, 0.0], factor), viewport);
+        }
     }
 }

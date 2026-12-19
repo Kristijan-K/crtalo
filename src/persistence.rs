@@ -1,7 +1,9 @@
 //! Debounced, conflict-aware atomic persistence. No worker holds Rune or scene locks.
 use crate::ai::{SharedWake, wake};
 use crate::assets::{self, Assets};
-use crate::scene::{Document, EMBEDDED_VERSION, VERSION, valid_asset};
+#[cfg(test)]
+use crate::scene::VERSION;
+use crate::scene::{Document, EMBEDDED_VERSION, valid_asset};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -295,13 +297,7 @@ fn check_embedded(document: &Document) -> Result<(), String> {
 /// A document as it loads from disk: old plans' retired default fill is dropped (see
 /// [`crate::scene::retire_default_fills`]).
 pub fn read_document(bytes: &[u8]) -> Result<Document, serde_json::Error> {
-    let mut document: Document = serde_json::from_slice(bytes)?;
-    // A version 3 file is the same drawing as a version 2 one; only the file's own version differs.
-    if document.version == EMBEDDED_VERSION {
-        document.version = VERSION;
-    }
-    crate::scene::retire_default_fills(&mut document);
-    Ok(document)
+    crate::scene::parse_document(bytes)
 }
 
 pub(crate) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
