@@ -40,6 +40,7 @@ pub(crate) fn state() -> AppState {
         chart_edit: chart::ChartEditor::default(),
         table_edit: table::TableEditor::default(),
         diagram: super::diagram::DiagramUi::default(),
+        uml: super::uml::UmlUi::default(),
         layoutui: super::layoutui::LayoutUi::default(),
         draft_text: None,
         popover: None,

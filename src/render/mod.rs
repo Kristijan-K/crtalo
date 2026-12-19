@@ -1962,6 +1962,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         chart,
         diagram,
         shape,
+        uml_class,
         stencil,
         ports,
         source: _,
@@ -2114,6 +2115,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         (shape.label_at as u8).hash(state);
         shape.label_box.map(|b| b.map(f32::to_bits)).hash(state);
     }
+    uml_class.hash(state);
     if let Some(stencil) = stencil {
         (&stencil.pack, &stencil.id, &stencil.version).hash(state);
     }
