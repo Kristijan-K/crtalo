@@ -3,7 +3,9 @@
 use super::args::{Field, Object, Problems};
 use super::draw::{check_id, receipt};
 use super::{Draft, Host, Outcome, ToolResult, geometry, look, review};
-use crate::scene::{Author, CodeData, Document, Element, Hand, ImageData, MarkdownData};
+use crate::scene::{
+    Author, CodeData, DiagramData, DiagramLang, Document, Element, Hand, ImageData, MarkdownData,
+};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -29,6 +31,42 @@ const TEXT_FORMATS: &[&str] = &[
 
 /// The key a chart argument comes under. It is not a text format: it takes source text or a JSON object.
 const CHART_KEY: &[&str] = &["chart"];
+/// The key a diagram block comes under: `{lang, text}` (or the text string as Mermaid).
+const DIAGRAM_KEY: &[&str] = &["diagram"];
+
+/// The language and source a `diagram` argument names.
+fn diagram_argument(call: &Object, problems: &mut Problems) -> Option<(DiagramLang, String)> {
+    let value = call.get("diagram")?;
+    if let Value::String(text) = value {
+        if text.trim().is_empty() {
+            problems.add("diagram", "is empty");
+            return None;
+        }
+        return Some((DiagramLang::Mermaid, text.clone()));
+    }
+    let object = Object::read(
+        value,
+        "diagram",
+        &[("lang", &["language"]), ("text", &["source"])],
+        problems,
+    );
+    let lang = object
+        .one_of(
+            "lang",
+            DiagramLang::NAMES,
+            DiagramLang::parse,
+            &[],
+            problems,
+        )
+        .unwrap_or(DiagramLang::Mermaid);
+    object.require("text", "diagram source text", problems);
+    let text = object.text("text", crate::diagram::MAX_CHARS * 4, problems)?;
+    if text.trim().is_empty() {
+        problems.add(object.path("text"), "is empty");
+        return None;
+    }
+    Some((lang, text))
+}
 
 /// The source a chart argument gives: text as it is, or a JSON object (or that object encoded as
 /// a string) converted to source text.
@@ -91,6 +129,8 @@ const FIELDS: &[Field] = &[
     ("table", &["csv"]),
     ("timeline", &[]),
     ("chart", &[]),
+    ("diagram", &[]),
+    ("keep", &[]),
     ("at", &["position", "pos"]),
     ("box", &["size", "wh"]),
     ("lang", &["language"]),
@@ -136,6 +176,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         .iter()
         .chain(TEXT_FORMATS)
         .chain(CHART_KEY)
+        .chain(DIAGRAM_KEY)
         .copied()
         .filter(|f| call.has(f))
         .collect();
@@ -161,7 +202,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         problems.add(
             "arguments",
             if given.is_empty() {
-                "give one of image, code, markdown, stamp, template, mermaid, svg, sql, compose, openapi, excalidraw, table, timeline or chart"
+                "give one of image, code, markdown, stamp, template, mermaid, diagram, svg, sql, compose, openapi, excalidraw, table, timeline or chart"
                     .to_owned()
             } else {
                 format!("give only one of {}", given.join(", "))
@@ -177,7 +218,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     let source = (*what == "image")
         .then(|| look::source(draft, &call, "image", &mut problems))
         .flatten();
-    let text = (*what != "image" && *what != "chart")
+    let text = (*what != "image" && *what != "chart" && *what != "diagram")
         .then(|| call.text(what, 800_000, &mut problems))
         .flatten();
     let chart_text = if *what == "chart" {
@@ -185,6 +226,15 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     } else {
         None
     };
+    let diagram_source = if *what == "diagram" {
+        diagram_argument(&call, &mut problems)
+    } else {
+        None
+    };
+    let keep = call.flag("keep", &mut problems);
+    if call.has("keep") && *what != "mermaid" {
+        problems.add("keep", "only applies to mermaid");
+    }
     let plain = call.flag("plain", &mut problems).unwrap_or(false);
     if *what == "markdown"
         && text
@@ -202,6 +252,15 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     if text.as_ref().is_some_and(|t| t.trim().is_empty()) {
         problems.add(*what, "is empty");
     }
+    let block_source: Option<(DiagramLang, String)> = if *what == "mermaid" && keep == Some(true) {
+        let source = text.clone().unwrap_or_default();
+        if source.trim().is_empty() {
+            problems.add("mermaid", "is empty");
+        }
+        Some((DiagramLang::Mermaid, source))
+    } else {
+        diagram_source
+    };
     let lang = call.text("lang", 64, &mut problems);
     let title = call.text("title", 500, &mut problems);
     let alt = call.text("alt", 2_000, &mut problems);
@@ -240,123 +299,159 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         draft.canvas[1] + draft.canvas[3] / 2.0,
     ];
     let mut warnings = Vec::new();
-    let mut elements = match *what {
-        "stamp" => {
-            let mut elements = match super::stamp::elements(
+    let mut elements = if let Some((lang, source)) = block_source.as_ref() {
+        let mut e = Element::new("diagram", 0.0, 0.0);
+        e.hand = Some(hand);
+        e.diagram = Some(DiagramData {
+            lang: *lang,
+            text: source.clone(),
+            ..DiagramData::default()
+        });
+        if width_only && let Some([w, _]) = size {
+            e.w = w;
+        }
+        let kind = crate::source_element::of(&e).expect("the diagram kind is registered");
+        let notes = kind.set_source(&mut e, source.clone()).map_err(|err| {
+            Problems::one(
+                if *what == "diagram" {
+                    "diagram"
+                } else {
+                    "mermaid"
+                },
+                err.full(),
+            )
+        })?;
+        warnings.extend(
+            notes
+                .into_iter()
+                .take(10)
+                .map(|say| json!({"code":"diagram","say":say})),
+        );
+        if let Some(size) = size
+            && !width_only
+        {
+            (e.w, e.h) = (size[0], size[1]);
+        }
+        vec![e]
+    } else {
+        match *what {
+            "stamp" => {
+                let mut elements = match super::stamp::elements(
+                    draft,
+                    host,
+                    &text.unwrap_or_default(),
+                    size,
+                    width_only,
+                    at,
+                ) {
+                    Ok(elements) => elements,
+                    Err(e) => return Err(Problems::one("stamp", e)),
+                };
+                if let Err(e) = crate::stamps::recolor(&mut elements, &colors) {
+                    return Err(Problems::one("colors", e));
+                }
+                elements
+            }
+            "template" => place_template(
                 draft,
                 host,
                 &text.unwrap_or_default(),
                 size,
                 width_only,
                 at,
-            ) {
-                Ok(elements) => elements,
-                Err(e) => return Err(Problems::one("stamp", e)),
-            };
-            if let Err(e) = crate::stamps::recolor(&mut elements, &colors) {
-                return Err(Problems::one("colors", e));
-            }
-            elements
-        }
-        "template" => place_template(
-            draft,
-            host,
-            &text.unwrap_or_default(),
-            size,
-            width_only,
-            at,
-            centre,
-        )?,
-        "markdown" => {
-            let text = text.unwrap_or_default();
-            let [natural_w, natural_h] = crate::import::markdown_note_size(&text, plain);
-            let [w, h] = match size {
-                // A single number is the width; the height is the text's own.
-                Some([w, _]) if width_only => [w, natural_h],
-                Some(size) => size,
-                None => [natural_w, natural_h],
-            };
-            let mut e = Element::new("markdown", 0.0, 0.0);
-            (e.w, e.h) = (w, h);
-            e.markdown = Some(MarkdownData { text, plain });
-            vec![e]
-        }
-        "chart" => {
-            let source = chart_text.unwrap_or_default();
-            crate::chart::parse(&source).map_err(|e| Problems::one("chart", e))?;
-            let mut e = Element::new("chart", 0.0, 0.0);
-            [e.w, e.h] = match size {
-                // A single number is the width; the height keeps the default chart's shape.
-                Some([w, _]) if width_only => [w, w * CHART_DEFAULT[1] / CHART_DEFAULT[0]],
-                Some(size) => size,
-                None => CHART_DEFAULT,
-            };
-            e.chart = Some(crate::scene::ChartData {
-                text: source,
-                reveal: None,
-            });
-            vec![e]
-        }
-        "code" => {
-            let text = text.unwrap_or_default();
-            let columns = text
-                .lines()
-                .map(|l| l.chars().count())
-                .max()
-                .unwrap_or(0)
-                .clamp(20, 100) as f32;
-            let lines = text.lines().count().max(1) as f32;
-            let natural = [columns * 8.4 + 72.0, lines * 20.0 + 40.0];
-            let mut e = Element::new("code", 0.0, 0.0);
-            [e.w, e.h] = match size {
-                // A single number is the width; the height is the code's own, one row per line.
-                Some([w, _]) if width_only => [w, natural[1]],
-                Some(size) => size,
-                None => natural,
-            };
-            e.code = Some(CodeData {
-                text,
-                lang,
-                title,
-                line_numbers: true,
-                start_line: 1,
-                highlight,
-                ..CodeData::default()
-            });
-            vec![e]
-        }
-        format => match import_text(
-            format,
-            &text.unwrap_or_default(),
-            [0.0, 0.0],
-            hand,
-            draft.dark,
-        ) {
-            Ok((elements, notes)) => {
-                warnings.extend(
-                    notes
-                        .into_iter()
-                        .take(10)
-                        .map(|say| json!({"code":"import","say":say})),
-                );
-                // An import is sized and placed as a stamp is: box scales it, at is its corner.
-                let document = Document {
-                    elements,
-                    ..Document::default()
+                centre,
+            )?,
+            "markdown" => {
+                let text = text.unwrap_or_default();
+                let [natural_w, natural_h] = crate::import::markdown_note_size(&text, plain);
+                let [w, h] = match size {
+                    // A single number is the width; the height is the text's own.
+                    Some([w, _]) if width_only => [w, natural_h],
+                    Some(size) => size,
+                    None => [natural_w, natural_h],
                 };
-                let (mut elements, bounds) =
-                    super::stamp::fit(&document, size, width_only, super::stamp::boxes)
-                        .map_err(|e| Problems::one(format, e))?;
-                super::stamp::position(&mut elements, bounds, at, centre);
-                elements
+                let mut e = Element::new("markdown", 0.0, 0.0);
+                (e.w, e.h) = (w, h);
+                e.markdown = Some(MarkdownData { text, plain });
+                vec![e]
             }
-            Err(e) => return Err(Problems::one(format, e)),
-        },
+            "chart" => {
+                let source = chart_text.unwrap_or_default();
+                crate::chart::parse(&source).map_err(|e| Problems::one("chart", e))?;
+                let mut e = Element::new("chart", 0.0, 0.0);
+                [e.w, e.h] = match size {
+                    // A single number is the width; the height keeps the default chart's shape.
+                    Some([w, _]) if width_only => [w, w * CHART_DEFAULT[1] / CHART_DEFAULT[0]],
+                    Some(size) => size,
+                    None => CHART_DEFAULT,
+                };
+                e.chart = Some(crate::scene::ChartData {
+                    text: source,
+                    reveal: None,
+                });
+                vec![e]
+            }
+            "code" => {
+                let text = text.unwrap_or_default();
+                let columns = text
+                    .lines()
+                    .map(|l| l.chars().count())
+                    .max()
+                    .unwrap_or(0)
+                    .clamp(20, 100) as f32;
+                let lines = text.lines().count().max(1) as f32;
+                let natural = [columns * 8.4 + 72.0, lines * 20.0 + 40.0];
+                let mut e = Element::new("code", 0.0, 0.0);
+                [e.w, e.h] = match size {
+                    // A single number is the width; the height is the code's own, one row per line.
+                    Some([w, _]) if width_only => [w, natural[1]],
+                    Some(size) => size,
+                    None => natural,
+                };
+                e.code = Some(CodeData {
+                    text,
+                    lang,
+                    title,
+                    line_numbers: true,
+                    start_line: 1,
+                    highlight,
+                    ..CodeData::default()
+                });
+                vec![e]
+            }
+            format => match import_text(
+                format,
+                &text.unwrap_or_default(),
+                [0.0, 0.0],
+                hand,
+                draft.dark,
+            ) {
+                Ok((elements, notes)) => {
+                    warnings.extend(
+                        notes
+                            .into_iter()
+                            .take(10)
+                            .map(|say| json!({"code":"import","say":say})),
+                    );
+                    // An import is sized and placed as a stamp is: box scales it, at is its corner.
+                    let document = Document {
+                        elements,
+                        ..Document::default()
+                    };
+                    let (mut elements, bounds) =
+                        super::stamp::fit(&document, size, width_only, super::stamp::boxes)
+                            .map_err(|e| Problems::one(format, e))?;
+                    super::stamp::position(&mut elements, bounds, at, centre);
+                    elements
+                }
+                Err(e) => return Err(Problems::one(format, e)),
+            },
+        }
     };
     if elements.is_empty() {
         return Err(Problems::one(*what, "contains nothing to place"));
     }
-    if matches!(*what, "code" | "markdown" | "chart") {
+    if matches!(*what, "code" | "markdown" | "chart" | "diagram") || block_source.is_some() {
         let e = &mut elements[0];
         [e.x, e.y] = at.unwrap_or([centre[0] - e.w / 2.0, centre[1] - e.h / 2.0]);
         e.id = match &id {
@@ -1121,5 +1216,125 @@ mod template_place_tests {
             unknown_err.contains("No template 'no-such-template'"),
             "{unknown_err}"
         );
+    }
+}
+
+#[cfg(test)]
+mod diagram_place_tests {
+    use super::super::testing::{fails, run};
+    use super::super::{Draft, Mode, Profile};
+    use crate::scene::{DiagramLang, Document};
+    use serde_json::json;
+
+    #[test]
+    fn place_makes_mermaid_and_d2_diagram_blocks_with_the_requested_box() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        let value = run(
+            &mut d,
+            "place",
+            json!({
+                "diagram": {"lang": "mermaid", "text": "flowchart LR\n  A[Start] --> B[End]\n"},
+                "at": [40, 60],
+                "box": [500, 260],
+                "element_id": "flow"
+            }),
+        );
+        assert_eq!(value["ids"], json!(["flow"]));
+        let e = d.element("flow").unwrap();
+        assert_eq!(e.kind, "diagram");
+        assert_eq!([e.x, e.y, e.w, e.h], [40.0, 60.0, 500.0, 260.0]);
+        let data = e.diagram.as_ref().unwrap();
+        assert_eq!(data.lang, DiagramLang::Mermaid);
+        assert!(data.text.contains("A[Start]"));
+        let ctx = crate::source_element::Ctx::new(Some(&d.document), false);
+        let children = crate::source_element::of(e)
+            .unwrap()
+            .expand(e, &ctx, None)
+            .unwrap();
+        assert!(!children.is_empty());
+
+        // D2 with a single number keeps its natural aspect under the width.
+        run(
+            &mut d,
+            "place",
+            json!({
+                "diagram": {"lang": "d2", "text": "api -> db: query\ndb: Database\n"},
+                "at": [100, 100],
+                "box": 600,
+                "element_id": "d2"
+            }),
+        );
+        let d2 = d.element("d2").unwrap();
+        assert_eq!(d2.diagram.as_ref().unwrap().lang, DiagramLang::D2);
+        assert_eq!(d2.w, 600.0);
+        assert!(d2.h > 0.0 && d2.h != 600.0, "natural aspect: {}", d2.h);
+
+        // Without box the block keeps the default width and takes its natural height.
+        run(
+            &mut d,
+            "place",
+            json!({
+                "diagram": {"text": "flowchart LR\n  X --> Y\n"},
+                "element_id": "plain"
+            }),
+        );
+        let plain = d.element("plain").unwrap();
+        assert_eq!(plain.diagram.as_ref().unwrap().lang, DiagramLang::Mermaid);
+        assert_eq!(plain.w, 640.0);
+        assert!(plain.h > 0.0 && plain.h != 420.0);
+    }
+
+    #[test]
+    fn mermaid_keep_true_makes_a_block_and_default_mermaid_stays_loose() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "place",
+            json!({"mermaid": "flowchart LR\n  A[Start] --> B[End]\n", "keep": true, "at": [0, 0], "element_id": "kept"}),
+        );
+        let kept = d.element("kept").unwrap();
+        assert_eq!(kept.kind, "diagram");
+        assert_eq!(kept.diagram.as_ref().unwrap().lang, DiagramLang::Mermaid);
+        run(
+            &mut d,
+            "place",
+            json!({"mermaid": "flowchart LR\n  A[Start] --> B[End]\n", "at": [0, 0]}),
+        );
+        assert!(
+            d.document
+                .elements
+                .iter()
+                .any(|e| e.kind != "diagram" && e.kind != "arrow"),
+            "a plain mermaid import is still loose shapes"
+        );
+        let error = fails(&mut d, "place", json!({"code": "x", "keep": true}));
+        assert!(error.contains("only applies to mermaid"), "{error}");
+    }
+
+    #[test]
+    fn a_bad_diagram_block_names_the_line_or_reason_and_changes_nothing() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        let error = fails(
+            &mut d,
+            "place",
+            json!({"diagram": {"lang": "d2", "text": "a: {\n  b\n"}}),
+        );
+        assert!(
+            error.contains("line 1") || error.contains("not closed"),
+            "{error}"
+        );
+        let error = fails(
+            &mut d,
+            "place",
+            json!({"diagram": {"lang": "mermaid", "text": "gantt\n  title A\n"}}),
+        );
+        assert!(error.contains("not supported as a block"), "{error}");
+        assert!(d.document.elements.is_empty());
+        let error = fails(
+            &mut d,
+            "place",
+            json!({"diagram": {"lang": "plantuml", "text": "a -> b"}}),
+        );
+        assert!(error.contains("plantuml"), "{error}");
     }
 }
