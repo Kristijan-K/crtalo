@@ -236,7 +236,12 @@ fn swatch(node: &Node) -> Swatch {
         | Shape::Trapezoid
         | Shape::TrapezoidAlt
         | Shape::Flag => Some(Role::Data),
-        Shape::Note => Some(Role::Note),
+        Shape::Note | Shape::Callout => Some(Role::Note),
+        Shape::Queue => Some(Role::Queue),
+        Shape::Page | Shape::Document | Shape::Package => Some(Role::Data),
+        Shape::Cloud => Some(Role::External),
+        Shape::Person => Some(Role::Client),
+        Shape::Step => Some(Role::Service),
         _ => None,
     };
     node.role
@@ -312,6 +317,20 @@ fn node_size(node: &Node, scale: f32, across: bool) -> [f32; 2] {
         }
         Shape::Table => table_size(&node.rows, scale),
         Shape::Bare => at_least(tw + 12.0, th + 8.0, [20.0, 20.0]),
+        Shape::Square => {
+            let side = (tw + 36.0).max(th + 26.0).max(88.0).ceil();
+            [side, side]
+        }
+        Shape::Queue => at_least(tw + 54.0, th + 26.0, [104.0, 48.0]),
+        Shape::Page | Shape::Document => at_least(tw + 44.0, th + 34.0, [100.0, 62.0]),
+        Shape::Cloud => at_least(tw + 76.0, th + 48.0, [132.0, 76.0]),
+        Shape::Person => {
+            let crowd = (tw * 1.5 + 16.0).max(64.0);
+            [crowd.ceil(), (th + 82.0).ceil().max(104.0)]
+        }
+        Shape::Package => at_least(tw + 48.0, th + 38.0, [108.0, 62.0]),
+        Shape::Step => at_least(tw + 72.0, th + 26.0, [116.0, 48.0]),
+        Shape::Callout => at_least(tw + 48.0, th + 40.0, [104.0, 58.0]),
     }
 }
 
@@ -937,10 +956,52 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
             e.style.align = Some(Align::Center);
             e.id.clone()
         }
-        Shape::Rect | Shape::Round | Shape::Stadium | Shape::Subroutine => {
+        Shape::Person => {
+            // A head and shoulders above the label; arrows bind to the figure's box.
+            let main = canvas
+                .shape(
+                    "rect",
+                    [x, y + h * 0.15, w, h * 0.85],
+                    Swatch {
+                        stroke: "transparent",
+                        fill: "transparent",
+                    },
+                    label,
+                )
+                .id
+                .clone();
+            let head = (w.min(h * 0.55) * 0.34).max(10.0);
+            let head_cy = y + head + 4.0;
+            canvas.shape(
+                "ellipse",
+                [x + w / 2.0 - head, head_cy - head, head * 2.0, head * 2.0],
+                paint,
+                "",
+            );
+            let shoulders_top = head_cy + head + 4.0;
+            let shoulders_bottom = (y + h - 30.0).max(shoulders_top + 22.0);
+            let shoulder_half = (w * 0.34).max(head * 1.5).min(w * 0.46);
+            let body = canvas.path(
+                "freehand",
+                &[
+                    [x + w / 2.0 - shoulder_half, shoulders_bottom],
+                    [x + w / 2.0 - shoulder_half * 0.82, shoulders_top],
+                    [x + w / 2.0, shoulders_top - 5.0],
+                    [x + w / 2.0 + shoulder_half * 0.82, shoulders_top],
+                    [x + w / 2.0 + shoulder_half, shoulders_bottom],
+                ],
+                true,
+            );
+            body.style.stroke = paint.stroke.into();
+            body.style.fill = paint.fill.into();
+            body.style.stroke_width = 1.75;
+            main
+        }
+        Shape::Rect | Shape::Round | Shape::Stadium | Shape::Subroutine | Shape::Square => {
             let e = canvas.shape("rect", r, paint, label);
             e.style.corner_radius = match node.shape {
                 Shape::Rect => 6.0,
+                Shape::Square => 2.0,
                 Shape::Round => 16.0,
                 Shape::Stadium => h / 2.0,
                 _ => 3.0,
@@ -1047,6 +1108,100 @@ fn polygon(shape: Shape, [x, y, w, h]: [f32; 4]) -> Vec<[f32; 2]> {
             p.extend(arc(0.0, PI, h - cap));
             p.extend(arc(PI, 0.0, cap));
             p
+        }
+        Shape::Queue => {
+            // A box whose right end is a semicircle.
+            let r = (h / 2.0).min(w * 0.28);
+            let straight = (w - r).max(0.0);
+            let mut p = vec![[0.0, 0.0], [straight, 0.0]];
+            for i in 1..=10 {
+                let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 10.0;
+                p.push([
+                    straight + r * t.cos().max(0.0),
+                    h / 2.0 + (h / 2.0) * t.sin(),
+                ]);
+            }
+            p.push([straight, h]);
+            p.push([0.0, h]);
+            p.push([0.0, 0.0]);
+            p
+        }
+        Shape::Page => {
+            let fold = (w * 0.22).min(h * 0.28).min(22.0);
+            vec![
+                [0.0, 0.0],
+                [w - fold, 0.0],
+                [w, fold],
+                [w, h],
+                [0.0, h],
+                [0.0, 0.0],
+            ]
+        }
+        Shape::Document => {
+            let wave = (h * 0.12).min(12.0);
+            let mut p = vec![[0.0, 0.0], [w, 0.0], [w, h - wave]];
+            for i in 1..=12 {
+                let t = i as f32 / 12.0;
+                let x = w * (1.0 - t);
+                let y = h - wave + (t * std::f32::consts::TAU).sin() * wave * 0.7;
+                p.push([x, y]);
+            }
+            p.push([0.0, h - wave]);
+            p.push([0.0, 0.0]);
+            p
+        }
+        Shape::Cloud => {
+            let cx = w / 2.0;
+            let cy = h / 2.0;
+            let mut p = Vec::new();
+            for i in 0..=36 {
+                let a = std::f32::consts::TAU * i as f32 / 36.0;
+                let ripple = 1.0 + 0.1 * (a * 6.0).sin() + 0.05 * (a * 3.0).cos();
+                p.push([
+                    cx + cx * 0.92 * ripple * a.cos(),
+                    cy + cy * 0.86 * ripple * a.sin(),
+                ]);
+            }
+            p
+        }
+        Shape::Package => {
+            let tab_w = (w * 0.42).min(w);
+            let tab_h = (h * 0.2).min(18.0);
+            vec![
+                [0.0, 0.0],
+                [tab_w, 0.0],
+                [tab_w + tab_h * 0.6, tab_h],
+                [w, tab_h],
+                [w, h],
+                [0.0, h],
+                [0.0, 0.0],
+            ]
+        }
+        Shape::Step => {
+            let lx = (h * 0.25).min(w * 0.14).min(18.0);
+            vec![
+                [0.0, 0.0],
+                [w - lx, 0.0],
+                [w, h / 2.0],
+                [w - lx, h],
+                [0.0, h],
+                [lx, h / 2.0],
+                [0.0, 0.0],
+            ]
+        }
+        Shape::Callout => {
+            let tail = (h * 0.18).min(12.0);
+            let body = h - tail;
+            vec![
+                [0.0, 0.0],
+                [w, 0.0],
+                [w, body],
+                [w * 0.3, body],
+                [w * 0.12, h],
+                [w * 0.18, body],
+                [0.0, body],
+                [0.0, 0.0],
+            ]
         }
         _ => vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h], [0.0, 0.0]],
     };

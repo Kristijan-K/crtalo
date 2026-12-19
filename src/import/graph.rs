@@ -79,6 +79,24 @@ pub enum Shape {
     Table,
     /// Text with no box.
     Bare,
+    /// A square box.
+    Square,
+    /// A horizontal queue: a box with a rounded right end.
+    Queue,
+    /// A page with a folded corner.
+    Page,
+    /// A document with a wavy bottom.
+    Document,
+    /// A cloud outline.
+    Cloud,
+    /// A person figure.
+    Person,
+    /// A package with a tab.
+    Package,
+    /// A chevron step.
+    Step,
+    /// A speech bubble callout.
+    Callout,
 }
 
 /// What a node stands for. Decides its colours when the source names none.
