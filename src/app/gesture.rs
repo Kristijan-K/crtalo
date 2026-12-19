@@ -959,6 +959,7 @@ impl AppState {
     }
 
     pub fn track_canvas_cursor(&mut self, x: f32, y: f32) {
+        self.note_flow_activity();
         if self.modal != Modal::None || self.popover.is_some() {
             return;
         }
@@ -1110,6 +1111,7 @@ impl AppState {
 
     /// A drag event from the window, with the `Tx` its live frames report through.
     pub fn drag_tx(&mut self, drag: &mut Drag, tx: &mut rune::Tx) {
+        self.note_flow_activity();
         let mods = tx.mods();
         self.drag_with(drag, mods, tx);
     }
@@ -2393,6 +2395,7 @@ impl AppState {
 
     /// A wheel event from the window, with the `Tx` its live frame reports through.
     pub fn wheel_tx(&mut self, e: WheelEvent, tx: &mut rune::Tx) -> bool {
+        self.note_flow_activity();
         // Never serialize the uncommitted geometry of a drag; a presentation has its own camera.
         if self.gesture.is_some() || self.presenting() {
             return true;
@@ -2484,6 +2487,7 @@ impl AppState {
     /// - Drag: smoothly live-pan the canvas via `tx.live_only()`, settling tiles on release.
     /// - Double-click: fit all content into the viewport.
     pub fn minimap_drag_tx(&mut self, drag: &mut Drag, tx: &mut rune::Tx) {
+        self.note_flow_activity();
         if self.modal != Modal::None || self.presenting() || self.gesture.is_some() {
             return;
         }
@@ -2543,6 +2547,7 @@ impl AppState {
     /// Scroll wheel over the minimap interior: zoom around the mapped world point, keeping that
     /// world coordinate fixed under its screen projection so zooming in converges on it.
     pub fn minimap_wheel_tx(&mut self, e: WheelEvent, tx: &mut rune::Tx) -> bool {
+        self.note_flow_activity();
         if self.modal != Modal::None || self.gesture.is_some() || self.presenting() {
             return true;
         }
@@ -3513,6 +3518,7 @@ impl AppState {
         pressing: bool,
         tx: &mut rune::Tx,
     ) -> bool {
+        self.note_flow_activity();
         let Some(last) = self.space_pan else {
             return false;
         };

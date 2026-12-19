@@ -6,8 +6,8 @@ use super::{Palette, button, panel, small};
 use crate::app::style::Mixed;
 use crate::app::{AppState, Popover, Tool};
 use crate::scene::{
-    Align, Arrowhead, Brush, Dash, ELBOW_CORNER_PRESETS, FillStyle, Font, Hand, LineJump, Relation,
-    Route,
+    Align, Arrowhead, Brush, Dash, ELBOW_CORNER_PRESETS, FillStyle, Flow, FlowDirection, FlowLook,
+    Font, Hand, LineJump, Relation, Route,
 };
 use crate::shortcut_text::shortcut_label;
 use rune::{Color, Cursor, El, LineCap, Phase, Shape, canvas, col, el, row, text, text_input};
@@ -791,6 +791,265 @@ fn line_jump_choice(current: Mixed<LineJump>, p: &Palette) -> El {
         );
     }
     r
+}
+
+/// A tiny visual for one flow look, drawn in the style panel.
+fn flow_look_icon(look: Option<FlowLook>, color: Color) -> El {
+    let mut shape = Shape::new();
+    let dot = |shape: Shape, x: f32, y: f32, r: f32| {
+        shape.fill(crate::geometry::ellipse([x, y], [r, r], 0.08), color)
+    };
+    match look {
+        None => {
+            shape = shape.line([4.0, 16.0], [16.0, 4.0], 1.6, LineCap::Round, color);
+            shape = shape.line(
+                [4.5, 10.0],
+                [15.5, 10.0],
+                1.2,
+                LineCap::Round,
+                color.alpha(0.45),
+            );
+        }
+        Some(FlowLook::Dots) => {
+            shape = dot(shape, 5.0, 10.0, 1.7);
+            shape = dot(shape, 10.0, 10.0, 1.7);
+            shape = dot(shape, 15.0, 10.0, 1.7);
+        }
+        Some(FlowLook::Dashes) => {
+            shape = shape.line([3.5, 10.0], [7.5, 10.0], 2.0, LineCap::Round, color);
+            shape = shape.line([9.5, 10.0], [13.5, 10.0], 2.0, LineCap::Round, color);
+            shape = shape.line([15.5, 10.0], [18.5, 10.0], 2.0, LineCap::Round, color);
+        }
+        Some(FlowLook::Comet) => {
+            shape = dot(shape, 6.0, 10.0, 1.0);
+            shape = dot(shape, 10.0, 10.0, 1.5);
+            shape = dot(shape, 13.5, 10.0, 2.0);
+            shape = dot(shape, 16.5, 10.0, 2.6);
+        }
+        Some(FlowLook::Pulse) => {
+            shape = shape.stroke_with(
+                crate::geometry::ellipse([10.0, 10.0], [5.5, 5.5], 0.1),
+                true,
+                1.6,
+                LineCap::Round,
+                color,
+            );
+            shape = dot(shape, 10.0, 10.0, 1.8);
+        }
+    }
+    canvas(shape).size(20.0, 20.0)
+}
+
+/// The five flow choices: Off, Dots, Dashes, Comet and Pulse.
+fn flow_look_row(current: Mixed<Option<FlowLook>>, p: &Palette) -> El {
+    const CHOICES: [Option<FlowLook>; 5] = [
+        None,
+        Some(FlowLook::Dots),
+        Some(FlowLook::Dashes),
+        Some(FlowLook::Comet),
+        Some(FlowLook::Pulse),
+    ];
+    let mut buttons = row().key("style-flow-choice").gap(3.0).flex_wrap();
+    for choice in CHOICES {
+        let active = current == Mixed::Value(choice);
+        let slug = choice.map(FlowLook::name).unwrap_or("off");
+        let label = match choice {
+            None => "Off",
+            Some(FlowLook::Dots) => "Dots",
+            Some(FlowLook::Dashes) => "Dashes",
+            Some(FlowLook::Comet) => "Comet",
+            Some(FlowLook::Pulse) => "Pulse",
+        };
+        let help = match choice {
+            None => "No flow on this connector",
+            Some(FlowLook::Dots) => "Dots travel along the connector",
+            Some(FlowLook::Dashes) => "Short dashes travel along the connector",
+            Some(FlowLook::Comet) => "A comet head with a trailing tail",
+            Some(FlowLook::Pulse) => "One pulse traverses the connector and pauses",
+        };
+        buttons = buttons.child(
+            col()
+                .key(format!("style-flow-{slug}"))
+                .center()
+                .w(p.sp(28.0).max(24.0))
+                .h(p.sp(28.0).max(24.0))
+                .radius(p.sp(6.0).max(4.0))
+                .fill(if active { p.wash } else { Color::TRANSPARENT })
+                .role("button")
+                .label(label)
+                .help(help)
+                .focusable(true)
+                .child(flow_look_icon(
+                    choice,
+                    if active { p.accent } else { p.ink },
+                ))
+                .on_press(move |s: &mut AppState| s.set_flow_look(choice)),
+        );
+    }
+    buttons
+}
+
+/// Direction chips: forward, reverse or both ways.
+fn flow_direction_row(current: Mixed<FlowDirection>, p: &Palette) -> El {
+    let choices = [
+        (FlowDirection::Forward, "→", "Forward"),
+        (FlowDirection::Reverse, "←", "Reverse"),
+        (FlowDirection::Both, "↔", "Both"),
+    ];
+    let mut buttons = row().key("style-flow-dir").gap(3.0);
+    for (direction, glyph, label) in choices {
+        let active = current == Mixed::Value(direction);
+        let slug = direction.name();
+        buttons = buttons.child(
+            row()
+                .key(format!("style-flow-dir-{slug}"))
+                .center()
+                .w(p.sp(30.0).max(26.0))
+                .h(p.sp(24.0).max(20.0))
+                .radius(p.sp(6.0).max(4.0))
+                .fill(if active { p.wash } else { Color::TRANSPARENT })
+                .role("button")
+                .label(label)
+                .help(format!("{label} flow"))
+                .focusable(true)
+                .child(text(glyph).font(p.font_label()).color(if active {
+                    p.accent
+                } else {
+                    p.ink
+                }))
+                .on_press(move |s: &mut AppState| s.set_flow_direction(direction)),
+        );
+    }
+    buttons
+}
+
+/// Speed preset chips and the custom speed slider.
+fn flow_speed_row(speed: f32, p: &Palette) -> El {
+    let presets = [
+        ("slow", 40.0, "Slow", "40"),
+        ("normal", 90.0, "Normal", "90"),
+        ("fast", 200.0, "Fast", "200"),
+    ];
+    let mut buttons = row().key("style-flow-speed").gap(3.0);
+    for (slug, value, name, number) in presets {
+        let active = (speed - value).abs() < 0.5;
+        let label = format!("{name} {number}");
+        let color = if active { p.accent } else { p.ink };
+        buttons = buttons.child(
+            col()
+                .key(format!("style-flow-speed-{slug}"))
+                .center()
+                .gap(0.0)
+                .px(p.sp(7.0).max(4.0))
+                .py(p.sp(3.0).max(2.0))
+                .radius(p.sp(6.0).max(4.0))
+                .fill(if active { p.wash } else { Color::TRANSPARENT })
+                .role("button")
+                .label(label.clone())
+                .help(format!("{label} world units per second"))
+                .focusable(true)
+                .child(small(p, name).color(color))
+                .child(text(number).font(rune::tok::type_::LABEL).color(color))
+                .on_press(move |s: &mut AppState| s.set_flow_speed(value)),
+        );
+    }
+    buttons
+}
+
+/// The flow controls for selected connectors (or new connectors when nothing is selected).
+fn flow_section(s: &AppState, p: &Palette, palette_colors: &[&str]) -> El {
+    let look = s.connector_style_value(
+        |st| st.flow.as_ref().map(|flow| flow.look),
+        s.defaults.flow.as_ref().map(|flow| flow.look),
+    );
+    let mut body = col().gap(6.0).w_full().child(flow_look_row(look, p));
+    let on = !matches!(look, Mixed::Value(None));
+    if on {
+        let direction = s.connector_style_value(
+            |st| {
+                st.flow
+                    .as_ref()
+                    .map(|flow| flow.direction)
+                    .unwrap_or_default()
+            },
+            s.defaults
+                .flow
+                .as_ref()
+                .map(|flow| flow.direction)
+                .unwrap_or_default(),
+        );
+        let speed = match s.connector_style_value(
+            |st| {
+                st.flow
+                    .as_ref()
+                    .map(|flow| flow.speed.to_bits())
+                    .unwrap_or_else(|| Flow::default().speed.to_bits())
+            },
+            s.defaults
+                .flow
+                .as_ref()
+                .map(|flow| flow.speed.to_bits())
+                .unwrap_or_else(|| Flow::default().speed.to_bits()),
+        ) {
+            Mixed::Value(bits) => f32::from_bits(bits),
+            Mixed::Mixed => Flow::default().speed,
+        };
+        let colour = s.connector_style_value(
+            |st| {
+                st.flow
+                    .as_ref()
+                    .and_then(|flow| flow.color.clone())
+                    .unwrap_or_else(|| "auto".into())
+            },
+            s.defaults
+                .flow
+                .as_ref()
+                .and_then(|flow| flow.color.clone())
+                .unwrap_or_else(|| "auto".into()),
+        );
+        body = body
+            .child(flow_direction_row(direction, p))
+            .child(flow_speed_row(speed, p))
+            .child(slider_row(
+                "flow-speed",
+                "Speed",
+                format!("{speed:.0}"),
+                ((speed - 5.0) / 995.0).clamp(0.0, 1.0),
+                p,
+                |s, phase, frac| {
+                    let speed = 5.0 + frac * 995.0;
+                    s.connector_style_slider(
+                        phase,
+                        move |st| {
+                            if let Some(flow) = &mut st.flow {
+                                flow.speed = speed;
+                            }
+                        },
+                        move |defaults| {
+                            if let Some(flow) = &mut defaults.flow {
+                                flow.speed = speed;
+                            }
+                        },
+                    );
+                },
+            ))
+            .child(
+                col()
+                    .key("flow-colour")
+                    .gap(3.0)
+                    .w_full()
+                    .child(small(p, "Colour"))
+                    .child(swatch_row(
+                        "flow-colour-swatches",
+                        palette_colors,
+                        colour,
+                        p,
+                        |s, colour| s.set_flow_color(colour),
+                        None,
+                    )),
+            );
+    }
+    section(p, "FLOW", body)
 }
 
 /// The elbow corner controls for connectors: the Sharp, Soft and Round presets and the radius
@@ -1650,6 +1909,7 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
     // The less common groups start collapsed under "More".
     let mut more: Vec<El> = Vec::new();
     if want.connector {
+        more.push(flow_section(s, p, palette_colors));
         more.push(relationship_section(s, p));
     }
     if want.dash {
@@ -2272,5 +2532,153 @@ mod fill_row_tests {
         assert!(!hex_invalid(&edit));
         edit = rune::TextEdit::new("nope");
         assert!(hex_invalid(&edit));
+    }
+}
+
+#[cfg(test)]
+mod flow_panel_tests {
+    use super::*;
+    use crate::app::tests::state;
+    use crate::scene::Element;
+    use rune::{Env, Runtime};
+
+    fn rt_for(s: AppState) -> Runtime<AppState> {
+        let mut rt = Runtime::new(
+            s,
+            crate::view::view,
+            (1200.0, 1400.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(crate::app::on_key);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn has(rt: &Runtime<AppState>, key: &str) -> bool {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn press(rt: &mut Runtime<AppState>, key: &str) {
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .rect;
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.02);
+    }
+
+    #[test]
+    fn flow_controls_edit_connector_defaults_through_the_panel() {
+        let mut s = state();
+        s.tool = Tool::Arrow;
+        let mut rt = rt_for(s);
+        press(&mut rt, "style-more");
+        for key in [
+            "style-section-FLOW",
+            "style-flow-off",
+            "style-flow-dots",
+            "style-flow-dashes",
+            "style-flow-comet",
+            "style-flow-pulse",
+        ] {
+            assert!(has(&rt, key), "{key} is missing from the FLOW group");
+        }
+        assert!(rt.state.defaults.flow.is_none());
+        assert!(!has(&rt, "style-flow-dir-reverse"));
+
+        press(&mut rt, "style-flow-comet");
+        assert_eq!(
+            rt.state.defaults.flow.as_ref().map(|f| f.look),
+            Some(FlowLook::Comet)
+        );
+        for key in [
+            "style-flow-dir-forward",
+            "style-flow-dir-reverse",
+            "style-flow-dir-both",
+            "style-flow-speed-slow",
+            "style-flow-speed-normal",
+            "style-flow-speed-fast",
+            "flow-speed-slider",
+            "flow-colour-swatches-auto",
+        ] {
+            assert!(has(&rt, key), "{key} is missing while flow is on");
+        }
+        press(&mut rt, "style-flow-dir-reverse");
+        assert_eq!(
+            rt.state.defaults.flow.as_ref().map(|f| f.direction),
+            Some(FlowDirection::Reverse)
+        );
+        press(&mut rt, "style-flow-speed-fast");
+        assert_eq!(
+            rt.state.defaults.flow.as_ref().map(|f| f.speed),
+            Some(200.0)
+        );
+        press(&mut rt, "style-flow-speed-slow");
+        assert_eq!(rt.state.defaults.flow.as_ref().map(|f| f.speed), Some(40.0));
+        let colour = rt.state.active_palette()[0].to_owned();
+        press(&mut rt, &format!("flow-colour-swatches-{colour}"));
+        assert_eq!(
+            rt.state
+                .defaults
+                .flow
+                .as_ref()
+                .and_then(|f| f.color.clone()),
+            Some(colour)
+        );
+        press(&mut rt, "flow-colour-swatches-auto");
+        assert_eq!(
+            rt.state
+                .defaults
+                .flow
+                .as_ref()
+                .and_then(|f| f.color.clone()),
+            None,
+            "auto means the connector's stroke colour"
+        );
+        let arrow = rt.state.defaults.element("arrow", 0.0, 0.0);
+        assert_eq!(
+            arrow.style.flow.as_ref().map(|f| (f.look, f.speed)),
+            Some((FlowLook::Comet, 40.0)),
+            "new connectors take the chosen flow"
+        );
+        press(&mut rt, "style-flow-off");
+        assert!(rt.state.defaults.flow.is_none());
+        assert!(!has(&rt, "style-flow-dir-reverse"));
+        assert!(
+            rt.state
+                .defaults
+                .element("arrow", 0.0, 0.0)
+                .style
+                .flow
+                .is_none(),
+            "turning flow off gives later connectors none"
+        );
+    }
+
+    #[test]
+    fn a_selected_flowing_connector_shows_and_edits_its_own_flow() {
+        let mut s = state();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.id = "rel".into();
+        (arrow.w, arrow.h) = (200.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [200.0, 0.0]];
+        arrow.style.flow = Some(Flow {
+            look: FlowLook::Pulse,
+            speed: 200.0,
+            ..Default::default()
+        });
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["rel".into()];
+        let mut rt = rt_for(s);
+        press(&mut rt, "style-more");
+        assert!(has(&rt, "style-section-FLOW"));
+        assert!(has(&rt, "style-flow-speed-fast"));
+        assert!(has(&rt, "style-flow-dir-forward"));
     }
 }

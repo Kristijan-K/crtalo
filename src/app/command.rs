@@ -5,7 +5,7 @@ use super::{AppState, Modal};
 use crate::boolean_ops::BooleanOp;
 use crate::scene::{
     Align, Arrowhead, Brush, DEFAULT_CLEARANCE, DEFAULT_ELBOW_CORNER_RADIUS, DEFAULT_GRID_STEP,
-    DEFAULT_LINE_SPACING, Dash, Element, FillStyle, Font, Hand, LineJump, Route, Style,
+    DEFAULT_LINE_SPACING, Dash, Element, FillStyle, Flow, Font, Hand, LineJump, Route, Style,
 };
 
 /// The active tool: what a canvas gesture does. Replaces the old three-way `Mode`.
@@ -100,6 +100,8 @@ pub struct Defaults {
     pub clearance: f32,
     /// Whether the smart router avoids crossings when another route is possible.
     pub avoid_crossings: bool,
+    /// Flow particles new connectors start with; `None` means none.
+    pub flow: Option<Flow>,
     /// How a crossing is drawn where two routed lines meet.
     pub line_jump: LineJump,
     pub arrow_start: Option<Arrowhead>,
@@ -171,6 +173,7 @@ impl Default for Defaults {
             line_spacing: DEFAULT_LINE_SPACING,
             clearance: DEFAULT_CLEARANCE,
             avoid_crossings: s.avoid_crossings,
+            flow: None,
             line_jump: s.line_jump,
             arrow_start: s.arrow_start,
             arrow_end: s.arrow_end,
@@ -233,6 +236,7 @@ impl Defaults {
             e.style.clearance = self.clearance;
             e.style.avoid_crossings = self.avoid_crossings;
             e.style.line_jump = self.line_jump;
+            e.style.flow = self.flow.clone();
             e.style.arrow_start = self.arrow_start;
             e.style.arrow_end = self.arrow_end;
             if self.relation.is_some() {
@@ -469,6 +473,10 @@ pub enum Command {
     TogglePenPressure,
     /// Turn recorded freehand stroke smoothing on or off. The choice is persisted.
     ToggleStrokeSmoothing,
+    /// Turn the persisted "Animate connector flow" setting on or off.
+    ToggleAnimateFlow,
+    /// Give every selected connector without a flow the default flow.
+    AddConnectorFlow,
     /// Toggle the auto-layout panel (opening previews the layout on the canvas).
     /// Alt+Shift+L. See layoutui.rs.
     ToggleAutoLayout,
@@ -558,7 +566,13 @@ impl AppState {
             | Command::ToggleSmartSnap
             | Command::ToggleHoldToShape
             | Command::TogglePenPressure
-            | Command::ToggleStrokeSmoothing => !busy,
+            | Command::ToggleStrokeSmoothing
+            | Command::ToggleAnimateFlow => !busy,
+            Command::AddConnectorFlow => {
+                !busy
+                    && self
+                        .selected_any(|e| !e.locked && matches!(e.kind.as_str(), "line" | "arrow"))
+            }
             Command::ToggleInspect => !busy,
             Command::InspectNext | Command::InspectPrev => {
                 !busy && self.inspect.open && !self.inspect_filtered().is_empty()
@@ -651,6 +665,8 @@ impl AppState {
             Command::ToggleHoldToShape => self.toggle_hold_to_shape(),
             Command::TogglePenPressure => self.toggle_pen_pressure(),
             Command::ToggleStrokeSmoothing => self.toggle_stroke_smoothing(),
+            Command::ToggleAnimateFlow => self.toggle_animate_flow(),
+            Command::AddConnectorFlow => self.add_flow_to_selected_connectors(),
             Command::ToggleInspect => self.toggle_inspect_panel(),
             Command::InspectNext => self.inspect_next(),
             Command::InspectPrev => self.inspect_prev(),

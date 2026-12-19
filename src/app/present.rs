@@ -231,6 +231,18 @@ pub struct Presenting {
     /// When the "Presenter bar hidden" hint last appeared while the bar is hidden. It fades like
     /// the HUD.
     hidden_hint_at: Option<Instant>,
+    /// When this presentation began, the zero for its global flow clock.
+    pub started: Instant,
+    /// `(scene id, start, end)` presentation times for flow scene gating. `end` is infinite while
+    /// that slide is the current one.
+    pub flow_starts: Vec<(String, f32, f32)>,
+}
+
+/// The id of the scene element presented as slide `index`, when slides are scenes (frames have
+/// no scene id).
+fn slide_scene_id(document: &Document, index: usize) -> Option<String> {
+    let found = scenes::scenes(document);
+    found.get(index).map(|s| s.id.clone())
 }
 
 /// What the presenter HUD shows of the clock.
@@ -354,6 +366,15 @@ impl AppState {
         self.laser_trail.clear();
         tx.set_full_screen(true);
         let cut = target.transition == Transition::Cut;
+        let landed = if cut { now } else { now + MOVE };
+        let mut flow_starts = Vec::new();
+        if let Some(id) = slide_scene_id(&self.store.document, index) {
+            flow_starts.push((
+                id,
+                landed.saturating_duration_since(now).as_secs_f32(),
+                f32::INFINITY,
+            ));
+        }
         self.slideshow = Some(Presenting {
             slide: index,
             from_rect: visible_rect(&self.store.document.viewport, self.canvas_size),
@@ -364,7 +385,7 @@ impl AppState {
             hud_pointer: None,
             hud_pointer_at: None,
             hud_rect: Cell::new(None),
-            landed: if cut { now } else { now + MOVE },
+            landed,
             wait_from: None,
             remaining: None,
             paused: false,
@@ -376,6 +397,8 @@ impl AppState {
             controls,
             show_notes,
             hidden_hint_at: (controls == PresentControls::None).then_some(now),
+            started: now,
+            flow_starts,
         });
         self.presentation_intro_cache.clear();
         if self
@@ -469,6 +492,24 @@ impl AppState {
             self.presentation_frame = None;
         }
         self.laser_trail.clear();
+        let landed = if cut { now } else { now + MOVE };
+        let now_elapsed = now.saturating_duration_since(current.started).as_secs_f32();
+        let mut flow_starts = current.flow_starts.clone();
+        for entry in flow_starts.iter_mut().rev() {
+            if entry.2.is_infinite() {
+                entry.2 = now_elapsed.max(entry.1);
+                break;
+            }
+        }
+        if let Some(id) = slide_scene_id(&self.store.document, index) {
+            flow_starts.push((
+                id,
+                landed
+                    .saturating_duration_since(current.started)
+                    .as_secs_f32(),
+                f32::INFINITY,
+            ));
+        }
         self.slideshow = Some(Presenting {
             slide: index,
             from_rect: visible_rect(&from, size),
@@ -479,7 +520,7 @@ impl AppState {
             hud_pointer: current.hud_pointer,
             hud_pointer_at: current.hud_pointer_at,
             hud_rect: Cell::new(None),
-            landed: if cut { now } else { now + MOVE },
+            landed,
             wait_from: None,
             remaining: None,
             paused: current.paused,
@@ -491,6 +532,8 @@ impl AppState {
             controls: current.controls,
             show_notes: current.show_notes,
             hidden_hint_at: current.hidden_hint_at,
+            started: current.started,
+            flow_starts,
         });
         let landed = self.slideshow.as_ref().unwrap().landed;
         self.begin_slide_intro(index, landed, now);
@@ -756,6 +799,15 @@ impl AppState {
                 let wait = until - now;
                 out.wake = Some(out.wake.map_or(wait, |w| w.min(wait)));
             }
+        }
+        let (flow_running, flow_wait) = self.presentation_flow_status(now);
+        if flow_running {
+            let frame = Duration::from_millis(33);
+            out.wake = Some(out.wake.map_or(frame, |w| w.min(frame)));
+            out.changed = true;
+        }
+        if let Some(wait) = flow_wait {
+            out.wake = Some(out.wake.map_or(wait, |w| w.min(wait)));
         }
         out
     }
@@ -1122,6 +1174,7 @@ impl AppState {
     /// Wakes the HUD when the pointer moves while presenting, ignoring tiny movements and
     /// movements sooner than HUD_POINTER_GAP so it does not request a frame for every pixel.
     pub fn present_pointer_move(&mut self, x: f32, y: f32) {
+        self.note_flow_activity();
         let Some(p) = self.slideshow.as_mut() else {
             return;
         };
@@ -1143,7 +1196,76 @@ impl AppState {
         }
     }
 
-    /// Whether a presentation needs another frame: the camera is moving or the HUD is showing.
+    /// The flow clock for the current presentation, or `None` outside one or behind a dialog.
+    pub(super) fn presentation_flow_frame(
+        &self,
+        now: Instant,
+    ) -> Option<crate::render::FlowFrame<'_>> {
+        if self.modal != Modal::None {
+            return None;
+        }
+        let presenting = self.slideshow.as_ref()?;
+        let seconds = now
+            .saturating_duration_since(presenting.started)
+            .as_secs_f32();
+        Some(crate::render::FlowFrame {
+            seconds,
+            clock: crate::flow::FlowClock::Scenes {
+                starts: &presenting.flow_starts,
+            },
+        })
+    }
+
+    /// Whether the current slide has a flow running at now, and how long until a delayed flow on
+    /// this slide begins (when it has not started yet).
+    fn presentation_flow_status(&self, now: Instant) -> (bool, Option<Duration>) {
+        if self.modal != Modal::None {
+            return (false, None);
+        }
+        let Some(presenting) = &self.slideshow else {
+            return (false, None);
+        };
+        let seconds = now
+            .saturating_duration_since(presenting.started)
+            .as_secs_f32();
+        let starts = &presenting.flow_starts;
+        let clock = crate::flow::FlowClock::Scenes { starts };
+        let mut running = false;
+        let mut wait: Option<Duration> = None;
+        for element in &self.store.document.elements {
+            if element.hidden || !geometry::is_connector(element) {
+                continue;
+            }
+            let Some(flow) = element.style.flow.as_ref() else {
+                continue;
+            };
+            if crate::flow::flow_time(flow, &clock, seconds).is_some() {
+                running = true;
+                continue;
+            }
+            let start = if flow.scenes.is_empty() {
+                Some(flow.delay)
+            } else {
+                starts
+                    .iter()
+                    .rev()
+                    .find(|(id, _, end)| {
+                        end.is_infinite() && flow.scenes.iter().any(|scene| scene == id)
+                    })
+                    .map(|(_, start, _)| *start + flow.delay)
+            };
+            if let Some(start) = start
+                && start > seconds
+            {
+                let until = Duration::from_secs_f32(start - seconds);
+                wait = Some(wait.map_or(until, |current| current.min(until)));
+            }
+        }
+        (running, wait)
+    }
+
+    /// Whether a presentation needs another frame: the camera is moving, the HUD is showing, or
+    /// the current slide is animating connector flow.
     pub(super) fn presentation_busy(&self, now: Instant) -> bool {
         let Some(p) = &self.slideshow else {
             return false;
@@ -1156,11 +1278,13 @@ impl AppState {
         moving
             || (!sticky_end && self.hud_alpha(now).is_some())
             || self.hidden_hint_alpha(now).is_some()
+            || self.presentation_flow_status(now).0
     }
 
     /// Keys while presenting: they navigate, replay or pause. Other keys, Q included, do nothing,
     /// and the editor's tool is never changed by a presentation.
     pub(super) fn present_key(&mut self, ev: &KeyEvent) -> bool {
+        self.note_flow_activity();
         match &ev.key {
             Key::Right | Key::Down | Key::PageDown | Key::Enter => self.present_next(),
             Key::Left | Key::Up | Key::PageUp | Key::Backspace => self.present_previous(),
@@ -1194,6 +1318,7 @@ impl AppState {
         if !self.presenting() {
             return false;
         }
+        self.note_flow_activity();
         let on_hud = self
             .slideshow
             .as_ref()
@@ -2904,5 +3029,168 @@ mod tests {
         rt.pointer_up(600.0, 760.0);
         rt.frame(0.016);
         assert_eq!(index_of(&rt.state), 1);
+    }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+    use crate::app::tests::{rt_for, state};
+    use crate::scene::{
+        Document, Element, Flow, FlowLook, PresentControls, SceneSettings, SlideSettings, Store,
+        Transition,
+    };
+    use rune::Tx;
+
+    fn flow_scene(id: &str, order: u32, x: f32) -> Element {
+        let mut e = Element::new("scene", x, 0.0);
+        e.id = id.into();
+        (e.w, e.h) = (400.0, 260.0);
+        e.scene = Some(SceneSettings {
+            order,
+            hold: None,
+            speed: None,
+            transition: Transition::Cut,
+            show_for: None,
+            notes: None,
+            narration: None,
+        });
+        e
+    }
+
+    fn flowing_deck() -> AppState {
+        let mut s = state();
+        let mut a = Element::new("rect", 40.0, 80.0);
+        a.id = "a".into();
+        (a.w, a.h) = (120.0, 70.0);
+        let mut b = Element::new("rect", 300.0, 80.0);
+        b.id = "b".into();
+        (b.w, b.h) = (120.0, 70.0);
+        let mut arrow = Element::new("arrow", 160.0, 115.0);
+        arrow.id = "flow".into();
+        (arrow.w, arrow.h) = (140.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [140.0, 0.0]];
+        arrow.style.flow = Some(Flow {
+            look: FlowLook::Comet,
+            scenes: vec!["s2".into()],
+            delay: 0.5,
+            ..Flow::default()
+        });
+        let doc = Document {
+            elements: vec![
+                flow_scene("s1", 1, 0.0),
+                flow_scene("s2", 2, 600.0),
+                a,
+                b,
+                arrow,
+            ],
+            ..Default::default()
+        };
+        s.store = Store::new(doc).unwrap();
+        s.canvas_size = [1200.0, 800.0];
+        s
+    }
+
+    #[test]
+    fn presentation_flow_waits_for_its_scene_and_delay() {
+        let mut s = flowing_deck();
+        s.store.document.meta.slides = Some(SlideSettings {
+            auto_advance: false,
+            controls: PresentControls::None,
+            ..Default::default()
+        });
+        // Start on the second scene, whose id the flow names.
+        s.start_presenting_at(1, &mut Tx::default());
+        let now = s.slideshow.as_ref().unwrap().started;
+        // The HUD is not what this test measures.
+        let presenting = s.slideshow.as_mut().unwrap();
+        presenting.hud_at = None;
+        presenting.hidden_hint_at = None;
+        presenting.landed = now;
+        let before = s.tick_presentation(now + Duration::from_millis(250));
+        assert!(!s.presentation_busy(now + Duration::from_millis(250)));
+        let wait = before.wake.expect("the delayed flow wakes when it starts");
+        assert!((wait.as_secs_f32() - 0.25).abs() < 0.02, "wake in {wait:?}");
+        let during = s.tick_presentation(now + Duration::from_millis(600));
+        assert!(
+            s.presentation_busy(now + Duration::from_millis(600)),
+            "the running flow keeps frames coming"
+        );
+        assert_eq!(during.wake, Some(Duration::from_millis(33)));
+        let frame = s
+            .presentation_flow_frame(now + Duration::from_millis(600))
+            .expect("a presentation draws on its flow clock");
+        let flow = s.store.document.elements[4].style.flow.as_ref().unwrap();
+        let local = crate::flow::flow_time(flow, &frame.clock, frame.seconds);
+        assert!(
+            local.is_some_and(|seconds| (seconds - 0.1).abs() < 0.05),
+            "scene 2 started at 0 and delay 0.5 leaves 0.1s: {local:?}"
+        );
+        // Moving to the first scene stops that flow.
+        s.present_go(0);
+        let left = s.slideshow.as_ref().unwrap().started;
+        s.slideshow.as_mut().unwrap().hud_at = None;
+        s.slideshow.as_mut().unwrap().hidden_hint_at = None;
+        s.slideshow.as_mut().unwrap().landed = left;
+        assert!(
+            !s.presentation_busy(left + Duration::from_millis(800)),
+            "the flow only runs in its scene"
+        );
+    }
+
+    #[test]
+    fn editor_flow_animates_and_freezes_when_idle() {
+        let mut s = flowing_deck();
+        s.settings.animate_flow = true;
+        s.flow.last_activity = Instant::now();
+        let mut rt = rt_for(s);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("flow-overlay")),
+            "the editor draws the flow overlay"
+        );
+        let tile_keys = rt.state.tiles.slice_keys();
+        let tile_gen = rt.state.tiles.content_gen();
+        let mut tx = Tx::default();
+        assert!(
+            crate::app::poll(&mut rt.state, 0.0, &mut tx),
+            "an active flow wakes the poll for a frame"
+        );
+        rt.frame(1.0 / 30.0);
+        assert_eq!(
+            rt.state.tiles.slice_keys(),
+            tile_keys,
+            "animating flow never changes a tile key"
+        );
+        assert_eq!(rt.state.tiles.content_gen(), tile_gen);
+        // Panning and zooming hide the overlay without rebuilding tiles.
+        rt.state.space_held = true;
+        rt.state.space_pan = Some([0.0, 0.0]);
+        let mut pan = Tx::default();
+        assert!(crate::app::poll(&mut rt.state, 0.0, &mut pan));
+        assert_eq!(rt.state.flow.opacity.get(), 0.0);
+        rt.state.space_pan = None;
+        rt.state.space_held = false;
+        let mut settled = Tx::default();
+        assert!(crate::app::poll(&mut rt.state, 0.0, &mut settled));
+        assert_eq!(rt.state.flow.opacity.get(), 1.0);
+        rt.state.flow.last_activity = Instant::now() - Duration::from_secs(61);
+        let mut idle = Tx::default();
+        assert!(
+            !crate::app::poll(&mut rt.state, 0.0, &mut idle),
+            "after a minute of no input the flow stops asking for frames"
+        );
+        // The cache stays built, and the flow is still in view while idle.
+        assert_eq!(rt.state.flow.cache.borrow().items.len(), 1);
+        assert!(rt.state.flow_in_view());
+        // Input resumes the clock and animation.
+        rt.state.note_flow_activity();
+        assert!(
+            Instant::now().saturating_duration_since(rt.state.flow.last_activity)
+                < Duration::from_secs(1)
+        );
+        let mut awake = Tx::default();
+        assert!(crate::app::poll(&mut rt.state, 0.0, &mut awake));
     }
 }

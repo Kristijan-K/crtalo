@@ -23,8 +23,8 @@
 
 use super::{
     Pictures, RenderContext, Theme, append_batched_vector_clipped, can_batch_vector,
-    element_fingerprint_pictures, image_pictures, is_pixels_element, is_wash, paint_order,
-    picture_pixels, picture_slot, render_element_into_tile_clipped_pictures,
+    element_fingerprint_pictures, flow_element, image_pictures, is_pixels_element, is_wash,
+    paint_order, picture_pixels, picture_slot, render_element_into_tile_clipped_pictures,
     render_element_into_tile_pictures, replay_cursor,
 };
 use crate::assets::{Assets, Picture};
@@ -1481,6 +1481,20 @@ pub fn active_layer(
             "active",
             end_boxes,
         ));
+        if let Some(frame) = context.flow
+            && let Some(particle) = flow_element(
+                document,
+                &index,
+                &theme,
+                &element,
+                frame,
+                zoom,
+                format!("flow-active-{}", element.id),
+                |point| [point[0] * zoom, point[1] * zoom],
+            )
+        {
+            children.push(particle);
+        }
     }
     el().key("active-layer")
         .absolute(0.0, 0.0)
@@ -1645,6 +1659,7 @@ pub fn active_rigid_layer(
 
     let box_w = ((max_x - min_x) * zoom).max(1.0);
     let box_h = ((max_y - min_y) * zoom).max(1.0);
+    let has_flow = items.iter().any(|item| item.element.style.flow.is_some());
     let can_cache = !items.is_empty()
         && !has_pixels
         && finite_bounds
@@ -1664,6 +1679,9 @@ pub fn active_rigid_layer(
         box_w.to_bits().hash(&mut rigid_hash);
         box_h.to_bits().hash(&mut rigid_hash);
         items.len().hash(&mut rigid_hash);
+        if has_flow && let Some(frame) = context.flow {
+            frame.seconds.to_bits().hash(&mut rigid_hash);
+        }
         let mut children = Vec::with_capacity(items.len());
         for item in items {
             item.fingerprint.hash(&mut rigid_hash);
@@ -1685,6 +1703,27 @@ pub fn active_rigid_layer(
                 "active-rigid",
                 item.end_boxes,
             ));
+            if let Some(frame) = context.flow
+                && let Some(particle) = index.as_ref().and_then(|index| {
+                    flow_element(
+                        document,
+                        index,
+                        &theme,
+                        item.element.as_ref(),
+                        frame,
+                        zoom,
+                        format!("flow-rigid-{}", item.element.id),
+                        |point| {
+                            [
+                                (point[0] - tile_origin[0]) * zoom,
+                                (point[1] - tile_origin[1]) * zoom,
+                            ]
+                        },
+                    )
+                })
+            {
+                children.push(particle);
+            }
         }
         let cached = el()
             .key("active-rigid-cache")
@@ -1717,6 +1756,22 @@ pub fn active_rigid_layer(
             "active-rigid",
             item.end_boxes,
         ));
+        if let Some(frame) = context.flow
+            && let Some(particle) = index.as_ref().and_then(|index| {
+                flow_element(
+                    document,
+                    index,
+                    &theme,
+                    item.element.as_ref(),
+                    frame,
+                    zoom,
+                    format!("flow-rigid-{}", item.element.id),
+                    |point| [point[0] * zoom, point[1] * zoom],
+                )
+            })
+        {
+            children.push(particle);
+        }
     }
     el().key("active-rigid-layer")
         .absolute(0.0, 0.0)
@@ -1776,6 +1831,22 @@ pub fn active_dependents_layer(
             "active-dep",
             item.end_boxes,
         ));
+        if let Some(frame) = context.flow
+            && let Some(particle) = index.as_ref().and_then(|index| {
+                flow_element(
+                    document,
+                    index,
+                    &theme,
+                    item.element.as_ref(),
+                    frame,
+                    zoom,
+                    format!("flow-dep-{}", item.element.id),
+                    |point| [point[0] * zoom, point[1] * zoom],
+                )
+            })
+        {
+            children.push(particle);
+        }
     }
     el().key("active-dependents-layer")
         .absolute(0.0, 0.0)

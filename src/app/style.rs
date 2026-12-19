@@ -3,8 +3,8 @@
 use super::AppState;
 use super::command::{Defaults, Tool};
 use crate::scene::{
-    Align, Arrowhead, Author, Brush, ConnectorExtras, Dash, Element, FillStyle, Font, Hand,
-    LineJump, Relation, Route, Style,
+    Align, Arrowhead, Author, Brush, ConnectorExtras, Dash, Element, FillStyle, Flow,
+    FlowDirection, FlowLook, Font, Hand, LineJump, Relation, Route, Style,
 };
 use rune::{Phase, TextEdit};
 
@@ -364,6 +364,107 @@ impl AppState {
 
     pub fn set_dash(&mut self, dash: Dash) {
         self.apply(move |s| s.dash = dash, move |d| d.dash = dash);
+    }
+
+    /// Turns connector flow off (`None`) or picks its look, on selected connectors and on the
+    /// defaults for new ones.
+    pub fn set_flow_look(&mut self, look: Option<FlowLook>) {
+        self.apply_connectors(
+            move |e| match look {
+                Some(look) => {
+                    let flow = e.style.flow.get_or_insert_with(Flow::default);
+                    flow.look = look;
+                }
+                None => e.style.flow = None,
+            },
+            move |d| match look {
+                Some(look) => {
+                    let flow = d.flow.get_or_insert_with(Flow::default);
+                    flow.look = look;
+                }
+                None => d.flow = None,
+            },
+        );
+    }
+
+    /// Sets the direction of an existing flow on selected connectors and on the defaults.
+    pub fn set_flow_direction(&mut self, direction: FlowDirection) {
+        self.apply_connectors(
+            move |e| {
+                if let Some(flow) = &mut e.style.flow {
+                    flow.direction = direction;
+                }
+            },
+            move |d| {
+                if let Some(flow) = &mut d.flow {
+                    flow.direction = direction;
+                }
+            },
+        );
+    }
+
+    /// Sets the speed of an existing flow in world units per second (5..=1000).
+    pub fn set_flow_speed(&mut self, speed: f32) {
+        if !speed.is_finite() {
+            return;
+        }
+        let speed = speed.clamp(5.0, 1000.0);
+        self.apply_connectors(
+            move |e| {
+                if let Some(flow) = &mut e.style.flow {
+                    flow.speed = speed;
+                }
+            },
+            move |d| {
+                if let Some(flow) = &mut d.flow {
+                    flow.speed = speed;
+                }
+            },
+        );
+    }
+
+    /// Sets the particle colour of an existing flow. `"auto"` clears the override so particles use
+    /// the connector's own stroke colour.
+    pub fn set_flow_color(&mut self, color: &str) {
+        let color = if color == "auto" {
+            None
+        } else {
+            Some(color.to_owned())
+        };
+        self.apply_connectors(
+            {
+                let color = color.clone();
+                move |e| {
+                    if let Some(flow) = &mut e.style.flow {
+                        flow.color = color.clone();
+                    }
+                }
+            },
+            move |d| {
+                if let Some(flow) = &mut d.flow {
+                    flow.color = color;
+                }
+            },
+        );
+    }
+
+    /// Gives each selected connector that has no flow the default flow, as one undo step.
+    pub fn add_flow_to_selected_connectors(&mut self) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let mut any = false;
+        for e in &mut next.elements {
+            if self.selected.contains(&e.id) && is_connector(e) && e.style.flow.is_none() {
+                e.style.flow = Some(Flow::default());
+                e.author.get_or_insert(Author::User);
+                any = true;
+            }
+        }
+        if any {
+            self.commit(next);
+        }
     }
 
     pub fn set_route(&mut self, route: Route) {

@@ -8,6 +8,7 @@ use crate::scene::{Document, Element, Hand, Viewport};
 use crate::spatial::DocCache;
 use rune::{Color, El, LineCap, Shape, canvas, el, text};
 use std::collections::HashSet;
+use std::time::Instant;
 
 pub(super) fn grid(s: &AppState, context: &RenderContext, p: &Palette) -> El {
     let [w, h] = context.size;
@@ -281,6 +282,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = remote_presence(overlays, s, doc, p, w, h, &overlay_viewport);
     overlays = image_drag(overlays, s, p, w, h, &overlay_viewport);
     overlays = snap_guides(overlays, s, p, w, h, &overlay_viewport);
+    overlays = flow_overlay(overlays, s, theme, w, h, &overlay_viewport);
     overlays = laser(overlays, s, p, w, h, &overlay_viewport);
     drawing.child(overlays)
 }
@@ -1416,6 +1418,86 @@ fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport
             .key("snap-guides")
             .size(w, h)
             .absolute(0.0, 0.0),
+    );
+    root
+}
+
+/// Moving particles along flowing connectors, drawn as one uncached overlay above the static
+/// tiles. The tiles never see flow time, so animated flow never invalidates a tile.
+fn flow_overlay(
+    mut root: El,
+    s: &AppState,
+    theme: &Theme,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
+    if !s.tiled_view() || !std::ptr::eq(s.drawn_document(), &s.store.document) {
+        return root;
+    }
+    s.ensure_flow_cache();
+    let cache = s.flow.cache.borrow();
+    if cache.items.is_empty() {
+        return root;
+    }
+    let document = &s.store.document;
+    let zoom = if viewport.zoom.is_finite() && viewport.zoom > 0.0 {
+        viewport.zoom
+    } else {
+        1.0
+    };
+    let visible = [
+        -viewport.pan_x / zoom,
+        -viewport.pan_y / zoom,
+        (w - viewport.pan_x) / zoom,
+        (h - viewport.pan_y) / zoom,
+    ];
+    let mut active = s.active_move_excludes();
+    if let Some(edit) = s.active_edit() {
+        active.extend(edit.exclude_ids.iter().cloned());
+    }
+    let seconds = s.editor_flow_seconds(Instant::now());
+    let mut batch = render::FlowShapes::default();
+    let mut drawn = 0usize;
+    for item in &cache.items {
+        if drawn >= crate::app::FLOW_FRAME_CAP {
+            break;
+        }
+        if active.contains(&item.id) {
+            continue;
+        }
+        if item.bounds[2] < visible[0]
+            || item.bounds[0] > visible[2]
+            || item.bounds[3] < visible[1]
+            || item.bounds[1] > visible[3]
+        {
+            continue;
+        }
+        drawn += 1;
+        batch.add_particles(
+            document,
+            theme,
+            &item.flow,
+            &item.stroke,
+            item.opacity,
+            &item.path,
+            seconds,
+            item.stroke_width,
+            zoom,
+            |point| to_screen(viewport, point[0], point[1]),
+        );
+    }
+    if batch.is_empty() {
+        return root;
+    }
+    let shape = batch.shape(Shape::new());
+    root = root.child(
+        canvas(shape)
+            .key("flow-overlay")
+            .size(w, h)
+            .absolute(0.0, 0.0)
+            .pixel_snap(false)
+            .live_opacity(&s.flow.opacity),
     );
     root
 }

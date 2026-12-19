@@ -1039,6 +1039,33 @@ fn stroke_smoothing_row(s: &AppState, p: &Palette) -> El {
         )
 }
 
+/// The animate-connector-flow switch: particles stay drawn but frozen when off. On by default.
+fn animate_flow_row(s: &AppState, p: &Palette) -> El {
+    let on = s.settings.animate_flow;
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .gap(2.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .child(text("Animate connector flow").font(p.font_body()).color(p.ink))
+                .child(super::muted_wrap(
+                    p,
+                    "On by default. Particles move along connectors in the editor and presentations. Turn off to keep them still. Saves at once.",
+                )),
+        )
+        .child(
+            button(p, if on { "On" } else { "Off" }, on)
+                .key("settings-animate-flow")
+                .label("Animate connector flow")
+                .help("Toggle connector flow animation; saves immediately")
+                .on_press(|s: &mut AppState| s.toggle_animate_flow()),
+        )
+}
+
 /// Drawing & input: the smart-snap and hold-to-shape switches, whether a calibrated hand
 /// is loaded, the starting widths a new stroke, shape and connector begin with, and the
 /// calibration flow itself. The brush, colours, fill and hand of a new element are changed
@@ -1066,6 +1093,7 @@ fn drawing_section(s: &AppState, p: &Palette) -> El {
         .child(hold_to_shape_row(s, p))
         .child(pen_pressure_row(s, p))
         .child(stroke_smoothing_row(s, p))
+        .child(animate_flow_row(s, p))
         .child(small(p, hand).w_full().wrap())
         .child(small(p, starts).w_full().wrap())
         .child(
@@ -2725,5 +2753,54 @@ mod settings_tests {
             has(&rt, "stamp-palette-swatch-1"),
             "a colour still being typed keeps its (empty) swatch"
         );
+    }
+}
+
+#[cfg(test)]
+mod flow_setting_tests {
+    use super::*;
+    use crate::app::tests::state;
+    use rune::{Env, Runtime};
+
+    fn has(rt: &Runtime<AppState>, key: &str) -> bool {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn press(rt: &mut Runtime<AppState>, key: &str) {
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .rect;
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.02);
+    }
+
+    #[test]
+    fn animate_connector_flow_defaults_on_and_toggles_in_drawing_settings() {
+        let mut s = state();
+        assert!(s.settings.animate_flow, "flow animation defaults on");
+        s.modal = Modal::Settings;
+        s.settings_section = 1;
+        let mut rt = Runtime::new(
+            s,
+            crate::view::view,
+            (1200.0, 1600.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(crate::app::on_key);
+        rt.frame(0.0);
+        assert!(has(&rt, "settings-animate-flow"), "the switch is present");
+        press(&mut rt, "settings-animate-flow");
+        assert!(!rt.state.settings.animate_flow);
+        assert_eq!(rt.state.status, "Connector flow animation off");
+        press(&mut rt, "settings-animate-flow");
+        assert!(rt.state.settings.animate_flow);
+        assert_eq!(rt.state.status, "Connector flow animation on");
     }
 }
