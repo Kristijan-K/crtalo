@@ -6,9 +6,10 @@ use crate::geometry;
 use crate::ink::HandProfile;
 pub use crate::replay::ReplayPace;
 use crate::replay::ReplayPlan;
-use crate::scene::{Document, Transition};
+use crate::scene::{Document, NarrationSettings, Transition};
+use crate::scene_frame::NarrationCue;
 use crate::scenes::{self, LAST_HOLD, MAX_SPEED, MIN_SPEED, Scene};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Empty space kept around a scene's frame, as a fraction of its size.
 const MARGIN: f32 = 0.06;
@@ -16,6 +17,8 @@ const MARGIN: f32 = 0.06;
 const MAX_ZOOM: f32 = 2.0;
 /// The least time a scene with ink is given when the replay has a target length.
 const LEAST_DRAW: f32 = 1.5;
+/// The longest a narrated scene lasts, even when its speech runs longer.
+pub const MAX_NARRATED_SCENE: f32 = 300.0;
 /// Seconds a scene's caption takes to fade in when its camera move begins and out when the scene
 /// is left.
 pub const CAPTION_FADE: f32 = 0.25;
@@ -74,6 +77,9 @@ struct Beat {
     /// A slide's time on screen, which the `Duration` pace scales in Slides. Its `fixed` is the
     /// time it takes before scaling. False for moves, and for every beat in Draw.
     slide: bool,
+    /// Whether this beat shows a scene that has narration. Narrated slides keep their time when
+    /// a Slides replay is scaled to a target duration.
+    narrated: bool,
 }
 
 /// A scene replay: its scenes in order, its beats, and the ink plan they draw from.
@@ -85,6 +91,12 @@ pub struct ScenePlan {
     /// `(scene id, start, end)` video times for flow scene gating. The last scene's flow runs
     /// until its own hold ends; flows with no scenes run for the whole video.
     flow_starts: Vec<(String, f32, f32)>,
+    /// `(scene id, start)` video times where each narrated scene's speech clip starts.
+    narration_starts: Vec<(String, f32)>,
+    /// Caption cues for burned narration captions. Set by the headless child from its timing file.
+    narration_cues: Vec<NarrationCue>,
+    /// Whether the narration cues should be drawn into frames.
+    narration_burned: bool,
 }
 
 impl ScenePlan {
@@ -104,6 +116,7 @@ impl ScenePlan {
         out_width: f32,
         rest: Rest,
         style: Style,
+        narration: &BTreeMap<String, f32>,
     ) -> Option<ScenePlan> {
         let scenes = scenes::scenes(document);
         if scenes.is_empty() {
@@ -135,25 +148,70 @@ impl ScenePlan {
                 let mut beats =
                     build_beats(&scenes, &frames, &spans, rest, overview, hold_override);
                 allocate(&mut beats, pace);
+                stretch_narrated_holds(&mut beats, &scenes, narration);
                 beats
             }
             Style::Slides => {
                 let ink = replay.ink_duration();
                 let default = scenes::slide_default(document);
-                let mut beats =
-                    build_slides(&scenes, &frames, whole, rest, ink, hold_override, default);
+                let mut beats = build_slides(
+                    &scenes,
+                    &frames,
+                    whole,
+                    rest,
+                    ink,
+                    hold_override,
+                    default,
+                    narration,
+                );
                 allocate_slides(&mut beats, pace);
                 beats
             }
         };
         let flow_starts = scene_flow_starts(&scenes, &beats);
+        let lead_in = document
+            .meta
+            .narration
+            .as_ref()
+            .map_or(NarrationSettings::default().lead_in, |n| n.lead_in);
+        let narration_starts = narration_starts(&scenes, &beats, narration, lead_in);
         Some(ScenePlan {
             replay,
             scenes,
             beats,
             style,
             flow_starts,
+            narration_starts,
+            narration_cues: Vec::new(),
+            narration_burned: false,
         })
+    }
+
+    /// Sets the narration caption cues drawn into frames and whether they are burned in.
+    pub fn set_narration_captions(&mut self, cues: Vec<NarrationCue>, burned: bool) {
+        self.narration_cues = cues;
+        self.narration_burned = burned;
+    }
+
+    /// The caption cue on screen at `t` seconds, when narration captions are burned in.
+    pub fn narration_cue(&self, t: f32) -> Option<&NarrationCue> {
+        if !self.narration_burned {
+            return None;
+        }
+        self.narration_cues
+            .iter()
+            .find(|cue| t >= cue.start && t < cue.end)
+    }
+
+    /// Whether burned narration captions are configured, so scene captions can keep clear of them.
+    pub fn has_burned_narration(&self) -> bool {
+        self.narration_burned && !self.narration_cues.is_empty()
+    }
+
+    /// `(scene id, seconds)` where each narrated scene's speech clip begins: after the camera has
+    /// arrived and the drawing's lead-in has passed.
+    pub fn narration_starts(&self) -> Vec<(String, f32)> {
+        self.narration_starts.clone()
     }
 
     /// `(scene id, start, end)` video times for flow scene gating, one per scene in scene order.
@@ -384,6 +442,7 @@ fn build_beats(
                     start: 0.0,
                     duration: 0.0,
                     slide: false,
+                    narrated: false,
                 });
                 ink = b;
             }
@@ -408,6 +467,7 @@ impl Beat {
             start: 0.0,
             duration: 0.0,
             slide: false,
+            narrated: false,
         }
     }
 
@@ -424,6 +484,7 @@ impl Beat {
             start: 0.0,
             duration: 0.0,
             slide: false,
+            narrated: false,
         }
     }
 
@@ -440,6 +501,7 @@ impl Beat {
 /// each scene a glide (or cut) to it and its slide. Every beat shows the finished drawing, so the
 /// ink is `ink` throughout. A closing glide to the whole drawing and its slide follow the last
 /// scene when `rest` is `Overview`.
+#[allow(clippy::too_many_arguments)]
 fn build_slides(
     scenes: &[Scene],
     frames: &[[f32; 4]],
@@ -448,6 +510,7 @@ fn build_slides(
     ink: f32,
     hold_override: Option<f32>,
     drawing_default: Option<f32>,
+    narration: &BTreeMap<String, f32>,
 ) -> Vec<Beat> {
     let mut beats = Vec::new();
     let other = |own: Option<f32>| scenes::slide_seconds(own, hold_override, drawing_default);
@@ -467,7 +530,15 @@ fn build_slides(
             };
             beats.push(Beat::frozen(fixed, from, camera, Some(i), ink));
         }
-        beats.push(Beat::slide(camera, Some(i), ink, other(scene.show_for)));
+        let spoken = narration.get(&scene.id).copied().filter(|s| s.is_finite());
+        let mut seconds = other(scene.show_for);
+        let narrated = spoken.is_some();
+        if let Some(seconds_needed) = spoken {
+            seconds = seconds.max(seconds_needed.clamp(0.0, MAX_NARRATED_SCENE));
+        }
+        let mut slide = Beat::slide(camera, Some(i), ink, seconds);
+        slide.narrated = narrated;
+        beats.push(slide);
         at = Some(camera);
     }
     if let (Rest::Overview, Some(whole), Some(from)) = (rest, whole, at) {
@@ -485,14 +556,23 @@ fn build_slides(
 fn allocate_slides(beats: &mut [Beat], pace: ReplayPace) {
     if let ReplayPace::Duration(target) = pace {
         let moves: f32 = beats.iter().filter(|b| !b.slide).map(|b| b.fixed).sum();
-        let slides: Vec<usize> = (0..beats.len()).filter(|&i| beats[i].slide).collect();
+        let narrated: f32 = beats
+            .iter()
+            .filter(|b| b.slide && b.narrated)
+            .map(|b| b.fixed)
+            .sum();
+        let slides: Vec<usize> = (0..beats.len())
+            .filter(|&i| beats[i].slide && !beats[i].narrated)
+            .collect();
         let weights: Vec<f32> = slides.iter().map(|&i| beats[i].fixed).collect();
-        for (i, seconds) in
-            slides
-                .into_iter()
-                .zip(share(target - moves, &weights, scenes::MIN_SHOW_FOR))
-        {
-            beats[i].fixed = seconds;
+        if !slides.is_empty() {
+            for (i, seconds) in slides.into_iter().zip(share(
+                target - moves - narrated,
+                &weights,
+                scenes::MIN_SHOW_FOR,
+            )) {
+                beats[i].fixed = seconds;
+            }
         }
     }
     let mut start = 0.0;
@@ -566,6 +646,73 @@ fn allocate(beats: &mut [Beat], pace: ReplayPace) {
         beat.start = start;
         beat.duration = beat.fixed + if beat.drawn { draw } else { 0.0 };
         start += beat.duration;
+    }
+}
+
+/// Extends each narrated scene's hold in Draw so the scene lasts at least its speech, capped at
+/// `MAX_NARRATED_SCENE`. The drawing's own time is kept when it is already longer than the speech.
+fn stretch_narrated_holds(beats: &mut [Beat], scenes: &[Scene], narration: &BTreeMap<String, f32>) {
+    for (i, scene) in scenes.iter().enumerate() {
+        let Some(&spoken) = narration.get(&scene.id) else {
+            continue;
+        };
+        if !spoken.is_finite() || spoken <= 0.0 {
+            continue;
+        }
+        let Some(first) = beats.iter().position(|b| b.scene == Some(i)) else {
+            continue;
+        };
+        let Some(hold) = beats
+            .iter()
+            .rposition(|b| b.scene == Some(i) && !b.drawn && !b.slide)
+        else {
+            continue;
+        };
+        let span: f32 = beats[first..=hold].iter().map(|b| b.duration).sum();
+        let wanted = spoken.min(MAX_NARRATED_SCENE);
+        if span < wanted {
+            let extra = wanted - span;
+            beats[hold].fixed += extra;
+            beats[hold].duration += extra;
+            for beat in beats.iter_mut().skip(hold + 1) {
+                beat.start += extra;
+            }
+        }
+    }
+}
+
+/// Each narrated scene's clip start: when the camera has arrived (after its move) plus the
+/// drawing's lead-in. Scenes without narration are omitted.
+fn narration_starts(
+    scenes: &[Scene],
+    beats: &[Beat],
+    narration: &BTreeMap<String, f32>,
+    lead_in: f32,
+) -> Vec<(String, f32)> {
+    let lead_in = lead_in.clamp(0.0, 5.0);
+    scenes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, scene)| {
+            narration.get(&scene.id)?;
+            let first = beats.iter().find(|b| b.scene == Some(i))?;
+            let moving = !first.drawn && !first.slide && first.from != first.to;
+            let arrived = first.start + if moving { first.duration } else { 0.0 };
+            Some((scene.id.clone(), arrived + lead_in))
+        })
+        .collect()
+}
+
+/// The sentence shown instead of a requested length when narration makes the video longer.
+#[allow(dead_code)] // used by the export wiring when narration is requested
+pub fn narration_minimum_note(requested: f32, actual: f32) -> Option<String> {
+    let (requested, actual) = (requested.round(), actual.round());
+    if actual > requested {
+        Some(format!(
+            "Narration needs {actual:.0} s; the video is {actual:.0} s, not {requested:.0} s."
+        ))
+    } else {
+        None
     }
 }
 
@@ -669,6 +816,7 @@ mod tests {
             OUT,
             Rest::Overview,
             Style::Draw,
+            &BTreeMap::new(),
         )
         .expect("scenes")
     }
@@ -684,6 +832,7 @@ mod tests {
             OUT,
             Rest::Overview,
             Style::Draw,
+            &BTreeMap::new(),
         )
         .expect("scenes")
     }
@@ -718,6 +867,7 @@ mod tests {
                 OUT,
                 Rest::Overview,
                 Style::Draw,
+                &BTreeMap::new(),
             )
             .is_none()
         );
@@ -989,6 +1139,7 @@ mod tests {
             OUT,
             Rest::Skip,
             Style::Draw,
+            &BTreeMap::new(),
         )
         .expect("scenes");
         assert!((hold_beat(&no_overview, 1).duration - 4.0).abs() < 1e-6);
@@ -1007,6 +1158,7 @@ mod tests {
             OUT,
             Rest::Skip,
             Style::Draw,
+            &BTreeMap::new(),
         )
         .expect("scenes");
         assert!((hold_beat(&plan, 1).duration - LAST_HOLD).abs() < 1e-6);
@@ -1053,8 +1205,19 @@ mod tests {
     }
 
     fn slides_of(d: &Document, pace: ReplayPace, hold: Option<f32>, rest: Rest) -> ScenePlan {
-        ScenePlan::new(d, pace, hold, None, false, ASPECT, OUT, rest, Style::Slides)
-            .expect("scenes")
+        ScenePlan::new(
+            d,
+            pace,
+            hold,
+            None,
+            false,
+            ASPECT,
+            OUT,
+            rest,
+            Style::Slides,
+            &BTreeMap::new(),
+        )
+        .expect("scenes")
     }
 
     /// The beats that show a slide: each one is a hold on a frame, in order.
@@ -1297,5 +1460,215 @@ mod tests {
         let plan = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
         let (_, start) = plan.scene_starts()[1];
         assert_eq!(plan.caption(start + 0.5).map(|c| c.0), Some(1));
+    }
+
+    fn narration_map(entries: &[(&str, f32)]) -> BTreeMap<String, f32> {
+        entries
+            .iter()
+            .map(|(id, seconds)| ((*id).to_owned(), *seconds))
+            .collect()
+    }
+
+    fn narrated_plan(
+        d: &Document,
+        pace: ReplayPace,
+        rest: Rest,
+        style: Style,
+        narration: &BTreeMap<String, f32>,
+    ) -> ScenePlan {
+        ScenePlan::new(
+            d, pace, None, None, false, ASPECT, OUT, rest, style, narration,
+        )
+        .expect("scenes")
+    }
+
+    fn scene_span(plan: &ScenePlan, scene: usize) -> f32 {
+        plan.beats
+            .iter()
+            .filter(|b| b.scene == Some(scene))
+            .map(|b| b.duration)
+            .sum()
+    }
+
+    #[test]
+    fn a_narrated_hold_is_stretched_to_the_speech() {
+        let d = two_scenes();
+        let plain = plan_at(&d, 1.0, None);
+        let narration = narration_map(&[("s1", 6.0)]);
+        let plan = narrated_plan(
+            &d,
+            ReplayPace::Speed(1.0),
+            Rest::Overview,
+            Style::Draw,
+            &narration,
+        );
+        assert!(
+            scene_span(&plan, 0) >= 6.0 - 1e-4,
+            "scene one lasts {}",
+            scene_span(&plan, 0)
+        );
+        assert!(
+            hold_beat(&plan, 0).duration > hold_beat(&plain, 0).duration,
+            "the hold was extended"
+        );
+        assert!(
+            (draw_beat(&plan, 0).duration - draw_beat(&plain, 0).duration).abs() < 1e-5,
+            "the drawing keeps its own time"
+        );
+        // A speech shorter than the scene's own time does not shorten it.
+        let short = narration_map(&[("s1", 0.1)]);
+        let unchanged = narrated_plan(
+            &d,
+            ReplayPace::Speed(1.0),
+            Rest::Overview,
+            Style::Draw,
+            &short,
+        );
+        assert!((unchanged.duration() - plain.duration()).abs() < 1e-4);
+        // The longest narrated scene is capped at MAX_NARRATED_SCENE seconds.
+        let endless = narration_map(&[("s1", 500.0)]);
+        let capped = narrated_plan(
+            &d,
+            ReplayPace::Speed(1.0),
+            Rest::Overview,
+            Style::Draw,
+            &endless,
+        );
+        assert!(
+            (scene_span(&capped, 0) - MAX_NARRATED_SCENE).abs() < 1e-3,
+            "{}",
+            scene_span(&capped, 0)
+        );
+    }
+
+    #[test]
+    fn a_narrated_slide_lasts_at_least_its_speech() {
+        let mut d = two_scenes();
+        d.elements[0].scene.as_mut().unwrap().show_for = Some(12.0);
+        let narration = narration_map(&[("s1", 9.0), ("s2", 4.0)]);
+        let plan = narrated_plan(
+            &d,
+            ReplayPace::Speed(1.0),
+            Rest::Overview,
+            Style::Slides,
+            &narration,
+        );
+        let times = slide_times(&plan);
+        // Scene one already stays 12 s; scene two is stretched from 5 s to its 4 s speech? No:
+        // its default 5 s is longer than 4 s, so it keeps 5 s.
+        assert!((times[0] - 12.0).abs() < 1e-4, "{times:?}");
+        assert!((times[1] - 5.0).abs() < 1e-4, "{times:?}");
+        // Longer speech extends the slide, and a target duration leaves narrated slides fixed.
+        let long = narration_map(&[("s2", 9.0)]);
+        let natural = narrated_plan(
+            &d,
+            ReplayPace::Speed(1.0),
+            Rest::Overview,
+            Style::Slides,
+            &long,
+        );
+        assert!((slide_times(&natural)[1] - 9.0).abs() < 1e-4);
+        let both = narration_map(&[("s1", 6.5), ("s2", 9.0)]);
+        let scaled = narrated_plan(
+            &d,
+            ReplayPace::Duration(60.0),
+            Rest::Overview,
+            Style::Slides,
+            &both,
+        );
+        assert!((slide_times(&scaled)[0] - 12.0).abs() < 1e-4);
+        assert!((slide_times(&scaled)[1] - 9.0).abs() < 1e-4);
+        assert!(
+            (scaled.duration() - 60.0).abs() < 1e-3,
+            "{}",
+            scaled.duration()
+        );
+    }
+
+    #[test]
+    fn seconds_is_a_minimum_when_narration_is_longer() {
+        let d = two_scenes();
+        let narration = narration_map(&[("s1", 25.0)]);
+        let plan = narrated_plan(
+            &d,
+            ReplayPace::Duration(10.0),
+            Rest::Overview,
+            Style::Draw,
+            &narration,
+        );
+        assert!(
+            plan.duration() >= 25.0,
+            "the video is longer instead of cutting the speech: {}",
+            plan.duration()
+        );
+        let note = narration_minimum_note(10.0, plan.duration()).expect("a note");
+        assert!(note.contains("Narration needs"), "{note}");
+        assert!(note.contains("not 10 s"), "{note}");
+        assert_eq!(narration_minimum_note(30.0, plan.duration()), None);
+        // A duration that already gives the speech room is unchanged.
+        let roomy = narrated_plan(
+            &d,
+            ReplayPace::Duration(80.0),
+            Rest::Overview,
+            Style::Draw,
+            &narration,
+        );
+        assert!(
+            (roomy.duration() - 80.0).abs() < 1e-3,
+            "{}",
+            roomy.duration()
+        );
+    }
+
+    #[test]
+    fn narration_starts_after_the_camera_arrives() {
+        let mut d = two_scenes();
+        d.meta.narration = Some(crate::scene::NarrationSettings {
+            lead_in: 0.7,
+            ..Default::default()
+        });
+        let narration = narration_map(&[("s1", 3.0), ("s2", 3.0)]);
+        let plan = narrated_plan(
+            &d,
+            ReplayPace::Speed(1.0),
+            Rest::Overview,
+            Style::Draw,
+            &narration,
+        );
+        let starts = plan.narration_starts();
+        assert_eq!(starts.len(), 2);
+        assert_eq!(starts[0].0, "s1");
+        assert!((starts[0].1 - 0.7).abs() < 1e-4, "{:?}", starts[0]);
+        let move_into_two = plan
+            .beats
+            .iter()
+            .find(|b| b.scene == Some(1))
+            .expect("the move into scene two");
+        assert!(move_into_two.duration > 0.0);
+        let expected = move_into_two.start + move_into_two.duration + 0.7;
+        assert!(
+            (starts[1].1 - expected).abs() < 1e-4,
+            "{} vs {} (move start {} duration {})",
+            starts[1].1,
+            expected,
+            move_into_two.start,
+            move_into_two.duration
+        );
+        assert!(starts[1].1 > move_into_two.start);
+        // Slides also start speech after the glide arrives, not while it moves.
+        let slides = narrated_plan(
+            &d,
+            ReplayPace::Speed(1.0),
+            Rest::Overview,
+            Style::Slides,
+            &narration,
+        );
+        let slide_starts = slides.narration_starts();
+        let glide = slides
+            .beats
+            .iter()
+            .find(|b| b.scene == Some(1))
+            .expect("the glide into scene two");
+        assert!((slide_starts[1].1 - (glide.start + glide.duration + 0.7)).abs() < 1e-4);
     }
 }
