@@ -552,7 +552,7 @@ fn settings_gain_voice_defaults_and_round_trip() {
     assert_eq!(partial.command.preset, None);
 
     let mut full = Settings {
-        voice: partial,
+        voice: Box::new(partial),
         ..Settings::default()
     };
     full.voice.command.program = "piper".into();

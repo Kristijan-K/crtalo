@@ -133,9 +133,10 @@ pub struct Settings {
     pub shape_recents: Vec<String>,
     /// How inserted icon shapes are drawn: a faithful picture or hand-drawn ink.
     pub icon_look: IconLook,
-    /// Voice engine for narrated videos. Per machine, never saved in drawings.
+    /// Voice engine for narrated videos. Per machine, never saved in drawings. Boxed so `Settings`
+    /// stays small in every state and async future that carries it.
     #[serde(default)]
-    pub voice: VoiceSettings,
+    pub voice: Box<VoiceSettings>,
 }
 
 /// Voice settings for narrated videos, remembered per machine.
@@ -233,7 +234,7 @@ impl Default for Settings {
             shape_favourites: Vec::new(),
             shape_recents: Vec::new(),
             icon_look: IconLook::Picture,
-            voice: VoiceSettings::default(),
+            voice: Box::default(),
         }
     }
 }
