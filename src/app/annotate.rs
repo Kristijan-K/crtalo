@@ -4,7 +4,8 @@ use super::command::Tool;
 use super::{AppState, Modal};
 use crate::geometry;
 use crate::scene::{
-    Align, Anchor, Arrowhead, Author, Bindings, Document, Element, FillStyle, ImageData, Trace,
+    Align, Anchor, Arrowhead, Author, Bindings, Document, Element, FillStyle, ImageData,
+    MAX_OBSCURE, MIN_OBSCURE, OBSCURE_PRESETS, Obscure, ObscureKind, Trace,
 };
 use rune::{ClipboardContent, ClipboardImage, TextEdit, Tx};
 use std::collections::{HashMap, HashSet};
@@ -23,8 +24,13 @@ pub enum Mode {
     Off,
     Crop,
     Redact,
+    Blur,
+    Pixelate,
     Spotlight,
 }
+
+/// Default strength of a new blur or pixelate region: the medium preset.
+pub const DEFAULT_OBSCURE_STRENGTH: f32 = OBSCURE_PRESETS[1].1;
 
 #[derive(Clone, Debug, Default)]
 pub struct ImageTool {
@@ -252,6 +258,69 @@ pub fn redact_picture(e: &mut Element, corners: [f32; 4]) {
     }
 }
 
+/// Blur or pixelate the part of a picture that a world rectangle covers. The region is kept in the
+/// picture's own list, applied before redactions and crop in every output; the file is untouched.
+pub fn obscure_picture(e: &mut Element, corners: [f32; 4], kind: ObscureKind, strength: f32) {
+    let fraction = to_original(e, corners);
+    if let Some(data) = e.image.as_mut() {
+        const MAX_OBSCURE_REGIONS: usize = 200;
+        if data.obscure.len() >= MAX_OBSCURE_REGIONS
+            || data.redact.len() + data.obscure.len() >= MAX_REDACTIONS
+        {
+            return;
+        }
+        data.obscure.push(Obscure {
+            rect: fraction,
+            kind,
+            strength: strength.clamp(MIN_OBSCURE, MAX_OBSCURE),
+        });
+    }
+}
+
+/// Whether a fraction rectangle contains the point `(x, y)`.
+fn region_contains(rect: [f32; 4], x: f32, y: f32) -> bool {
+    x >= rect[0] && x <= rect[0] + rect[2] && y >= rect[1] && y <= rect[1] + rect[3]
+}
+
+/// Remove the topmost redaction, blur or pixelate region of `mode` under a world point, if there
+/// is one. Returns whether a region was removed.
+pub fn remove_region_at(e: &mut Element, world: [f32; 2], mode: Mode) -> bool {
+    let [x, y, _, _] = to_original(e, [world[0], world[1], world[0], world[1]]);
+    let Some(data) = e.image.as_mut() else {
+        return false;
+    };
+    match mode {
+        Mode::Redact => {
+            let Some(i) = data
+                .redact
+                .iter()
+                .rposition(|rect| region_contains(*rect, x, y))
+            else {
+                return false;
+            };
+            data.redact.remove(i);
+            true
+        }
+        Mode::Blur | Mode::Pixelate => {
+            let kind = if mode == Mode::Blur {
+                ObscureKind::Blur
+            } else {
+                ObscureKind::Pixelate
+            };
+            let Some(i) = data
+                .obscure
+                .iter()
+                .rposition(|o| o.kind == kind && region_contains(o.rect, x, y))
+            else {
+                return false;
+            };
+            data.obscure.remove(i);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Spotlight the part of a picture that a world rectangle covers, replacing any spotlight.
 pub fn spotlight_picture(e: &mut Element, corners: [f32; 4]) {
     let fraction = to_original(e, corners);
@@ -260,11 +329,13 @@ pub fn spotlight_picture(e: &mut Element, corners: [f32; 4]) {
     }
 }
 
-/// The whole picture again: no crop, no redactions, no spotlight. The trace is left as it is.
+/// The whole picture again: no crop, no redactions, no blur or pixelate regions, no spotlight.
+/// The trace is left as it is.
 pub fn reset_picture(e: &mut Element) {
     uncrop(e);
     if let Some(data) = e.image.as_mut() {
         data.redact.clear();
+        data.obscure.clear();
         data.spotlight = None;
     }
 }
@@ -776,6 +847,16 @@ impl AppState {
         self.image_tool.draft.as_ref().map(|(_, rect)| *rect)
     }
 
+    /// Strength of the next blur or pixelate region, as a fraction of the picture's longer side.
+    pub fn obscure_strength(&self) -> f32 {
+        self.obscure_strength
+    }
+
+    /// Choose the strength of new blur and pixelate regions, clamped to the valid range.
+    pub fn set_obscure_strength(&mut self, strength: f32) {
+        self.obscure_strength = strength.clamp(MIN_OBSCURE, MAX_OBSCURE);
+    }
+
     /// The world rectangle a crop, redaction or spotlight drag covers right now.
     pub fn image_drag_rect(&self) -> Option<[f32; 4]> {
         match &self.gesture {
@@ -820,7 +901,7 @@ impl AppState {
 
     /// Apply a crop waiting for Enter, a click elsewhere, or a press that does not hit the
     /// picture. Returns whether the press was used up by it.
-    pub(super) fn image_tool_down(&mut self, point: [f32; 2]) -> bool {
+    pub(super) fn image_tool_down(&mut self, point: [f32; 2], alt: bool) -> bool {
         if let Some((_, rect)) = self.image_tool.draft.clone() {
             if point[0] >= rect[0]
                 && point[0] <= rect[2]
@@ -841,6 +922,19 @@ impl AppState {
         if picture_at(&self.store.document, point).as_deref() != Some(picture.as_str()) {
             return false;
         }
+        let mode = self.image_tool.mode;
+        if alt && matches!(mode, Mode::Redact | Mode::Blur | Mode::Pixelate) {
+            let mut next = self.store.document.clone();
+            let removed = next
+                .elements
+                .iter_mut()
+                .find(|e| e.id == picture)
+                .is_some_and(|e| remove_region_at(e, point, mode));
+            if removed {
+                self.commit(next);
+            }
+            return true;
+        }
         self.gesture = Some(super::gesture::Gesture::Image {
             mode: self.image_tool.mode,
             image: picture,
@@ -850,7 +944,7 @@ impl AppState {
         true
     }
 
-    /// The release of an image-tool drag: crop, redact or spotlight.
+    /// The release of an image-tool drag: crop, redact, blur, pixelate or spotlight.
     pub(super) fn finish_image_gesture(
         &mut self,
         mode: Mode,
@@ -862,6 +956,7 @@ impl AppState {
         let moved = (rect[2] - rect[0]).max(rect[3] - rect[1]);
         let zoom = self.store.document.viewport.zoom.max(0.0001);
         let drag = moved * zoom >= MIN_DRAG;
+        let strength = self.obscure_strength;
         match mode {
             Mode::Off => {}
             Mode::Crop if drag => {
@@ -869,6 +964,16 @@ impl AppState {
             }
             Mode::Redact if drag => {
                 self.change_image(&image, |e| redact_picture(e, rect));
+            }
+            Mode::Blur if drag => {
+                self.change_image(&image, |e| {
+                    obscure_picture(e, rect, ObscureKind::Blur, strength)
+                });
+            }
+            Mode::Pixelate if drag => {
+                self.change_image(&image, |e| {
+                    obscure_picture(e, rect, ObscureKind::Pixelate, strength)
+                });
             }
             Mode::Spotlight if drag => {
                 self.change_image(&image, |e| spotlight_picture(e, rect));
@@ -1649,6 +1754,120 @@ mod tests {
         assert!(
             data(&rt.state, "img").spotlight.is_none(),
             "reset clears the spotlight"
+        );
+    }
+
+    #[test]
+    fn each_blur_is_a_fraction_rectangle_in_one_step() {
+        let s = picture_state();
+        let mut rt = rt_for(s);
+        rt.state.set_image_mode(Mode::Blur);
+        drag(&mut rt, [150.0, 150.0], [200.0, 200.0]);
+        rt.frame(1.0);
+        drag(&mut rt, [250.0, 250.0], [280.0, 270.0]);
+        let obsc = data(&rt.state, "img").obscure;
+        assert_eq!(obsc.len(), 2);
+        assert!(obsc.iter().all(|o| o.kind == ObscureKind::Blur));
+        assert_eq!(obsc[0].rect, [0.25, 0.25, 0.25, 0.25]);
+        assert_eq!(obsc[0].strength, DEFAULT_OBSCURE_STRENGTH);
+        assert!(
+            obsc[1]
+                .rect
+                .iter()
+                .zip([0.75, 0.75, 0.15, 0.1])
+                .all(|(a, b)| (a - b).abs() < 1e-4),
+            "{:?}",
+            obsc[1].rect
+        );
+        assert_eq!(rt.state.store.revision, 2, "one undo step each");
+    }
+
+    #[test]
+    fn pixelate_uses_the_chosen_strength() {
+        let s = picture_state();
+        let mut rt = rt_for(s);
+        rt.state.set_image_mode(Mode::Pixelate);
+        rt.state.set_obscure_strength(OBSCURE_PRESETS[2].1);
+        drag(&mut rt, [150.0, 150.0], [200.0, 200.0]);
+        let obsc = data(&rt.state, "img").obscure;
+        assert_eq!(obsc.len(), 1);
+        assert_eq!(obsc[0].kind, ObscureKind::Pixelate);
+        assert_eq!(obsc[0].strength, OBSCURE_PRESETS[2].1);
+        assert_eq!(rt.state.store.revision, 1, "one undo step");
+    }
+
+    #[test]
+    fn alt_click_removes_the_topmost_region_of_the_mode() {
+        let s = picture_state();
+        let mut rt = rt_for(s);
+        rt.state.set_image_mode(Mode::Blur);
+        drag(&mut rt, [120.0, 120.0], [220.0, 220.0]);
+        rt.frame(0.5);
+        drag(&mut rt, [140.0, 140.0], [180.0, 180.0]);
+        rt.frame(0.5);
+        rt.state.set_image_mode(Mode::Pixelate);
+        drag(&mut rt, [130.0, 130.0], [170.0, 170.0]);
+        rt.frame(0.5);
+        rt.state.set_image_mode(Mode::Redact);
+        drag(&mut rt, [130.0, 130.0], [170.0, 170.0]);
+        assert_eq!(data(&rt.state, "img").obscure.len(), 3);
+        assert_eq!(data(&rt.state, "img").redact.len(), 1);
+        let revision = rt.state.store.revision;
+
+        rt.state.set_image_mode(Mode::Blur);
+        rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+            alt: true,
+            ..Mods::default()
+        }));
+        click(&mut rt, [150.0, 150.0]);
+        rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+        let img = data(&rt.state, "img");
+        assert_eq!(img.obscure.len(), 2, "the topmost blur was removed");
+        let blurs: Vec<_> = img
+            .obscure
+            .iter()
+            .filter(|o| o.kind == ObscureKind::Blur)
+            .collect();
+        assert_eq!(blurs.len(), 1);
+        assert_eq!(blurs[0].rect, [0.1, 0.1, 0.5, 0.5]);
+        assert_eq!(
+            img.obscure
+                .iter()
+                .filter(|o| o.kind == ObscureKind::Pixelate)
+                .count(),
+            1,
+            "a pixelate region is not removed in Blur mode"
+        );
+        assert_eq!(
+            img.redact.len(),
+            1,
+            "a redaction is not removed in Blur mode"
+        );
+        assert_eq!(
+            rt.state.store.revision,
+            revision + 1,
+            "removing one region is one undo step"
+        );
+    }
+
+    #[test]
+    fn reset_clears_obscured_regions() {
+        let s = picture_state();
+        let mut rt = rt_for(s);
+        rt.state.set_image_mode(Mode::Blur);
+        drag(&mut rt, [150.0, 150.0], [200.0, 200.0]);
+        rt.frame(0.5);
+        rt.state.set_image_mode(Mode::Pixelate);
+        drag(&mut rt, [210.0, 210.0], [260.0, 260.0]);
+        rt.frame(0.5);
+        assert_eq!(data(&rt.state, "img").obscure.len(), 2);
+        let revision = rt.state.store.revision;
+        rt.state.reset_selected_picture();
+        assert!(data(&rt.state, "img").obscure.is_empty());
+        assert_eq!(
+            rt.state.store.revision,
+            revision + 1,
+            "reset is one undo step"
         );
     }
 

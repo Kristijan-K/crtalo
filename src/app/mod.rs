@@ -300,6 +300,8 @@ pub struct AppState {
     pub(crate) paste_as_menu: Option<Vec<paste_route::PasteAsOption>>,
     /// The image tool: what a drag over the selected picture does, and a crop waiting for Enter.
     pub image_tool: annotate::ImageTool,
+    /// Strength of new blur and pixelate regions (session only, default medium).
+    pub obscure_strength: f32,
     /// Search and selection within the window-local tutorial library.
     pub tutorials: tutorial_state::TutorialState,
     /// The optional setup guide's page, report and pending reviews.
@@ -752,6 +754,7 @@ impl AppState {
             hand_path: None,
             calibration: hand::Calibration::default(),
             image_tool: annotate::ImageTool::default(),
+            obscure_strength: annotate::DEFAULT_OBSCURE_STRENGTH,
             svg_colour: None,
             svg_hex: RefCell::new(TextEdit::new("")),
             svg_source: RefCell::default(),

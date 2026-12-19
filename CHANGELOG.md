@@ -17,6 +17,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Added
 
 - **Picture blur and pixelate foundation.** Pictures save blurred and pixelated regions (position, kind and strength), computed on the CPU once and applied to their own pixels before redactions and crop in SVG and PDF exports.
+- **Picture blur and pixelate editor tools.** The image toolbar offers Blur and Pixelate with Light, Medium and Strong strengths, Alt+click removes a region, dragging shows a hatched preview, and Reset clears blur and pixelate regions.
 - **Connector flow foundation.** Connectors can save and validate animated flow settings (dots, dashes, comet or pulse, speed, spacing, direction, colour, size, scenes and delay), backed by a pure particle engine for the editor and replays.
 - **Connector flow script API.** `canvas.shapes` arrows and `canvas.revise` styles accept `flow`, `canvas.query` and `get_state` filter `has_flow` and report `flow`, and `crtalo.export` takes `flow: false` for MP4/GIF while still exports never draw particles.
 - **Scene narration data and editing.** Each scene can carry narration text (separate from private speaker notes) and the drawing can set narration voice, rate, lead-in and tail; editable in Presentation settings and via `canvas.scenes` (`set[].narration`, aliases `voiceover`/`voice_over`; `slides.narration`).
