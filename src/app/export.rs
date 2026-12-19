@@ -829,6 +829,7 @@ impl ExportJob {
             frame.px[0] as f32,
             Rest::Overview,
             Style::Slides,
+            &Default::default(),
         )
     }
 
@@ -863,6 +864,7 @@ impl ExportJob {
             page_size: self.size,
             page_scale: None,
             flow: true,
+            narration: None,
         }
     }
 

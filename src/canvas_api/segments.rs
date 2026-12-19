@@ -312,11 +312,13 @@ mod tests {
     #[test]
     fn a_segment_drops_the_flags_that_name_the_whole_video_and_keeps_the_rest() {
         let args = words(
-            "--headless-document d.json --replay --video out.mp4 --frames 360 --start 1 --replay-from 1 --video-jobs 4 --fps 30 --replay-tip --replay-flow off",
+            "--headless-document d.json --replay --video out.mp4 --frames 360 --start 1 --replay-from 1 --video-jobs 4 --fps 30 --replay-tip --replay-flow off --replay-narration /tmp/narration-timing.json",
         );
         assert_eq!(
             shared_arguments(&args),
-            words("--headless-document d.json --replay --fps 30 --replay-tip --replay-flow off")
+            words(
+                "--headless-document d.json --replay --fps 30 --replay-tip --replay-flow off --replay-narration /tmp/narration-timing.json"
+            )
         );
     }
 

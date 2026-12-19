@@ -4,6 +4,8 @@
 use crate::camera::viewport_for;
 use crate::scene::{Document, Element};
 use crate::scene_plan::ScenePlan;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// A scene replay as a headless child or the app draws it: the plan, and how captions look.
 pub struct SceneReplay {
@@ -14,10 +16,39 @@ pub struct SceneReplay {
     pub dark: bool,
 }
 
+/// One narration caption cue in video time, written beside a narrated video for its child render
+/// and its subtitle files.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct NarrationCue {
+    pub start: f32,
+    pub end: f32,
+    pub text: String,
+}
+
+/// The narration timings a video's child render reads from `narration-timing.json`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct NarrationTiming {
+    /// Scene id to the scene's full spoken span: lead-in + clip + tail, in seconds.
+    #[serde(default)]
+    pub scenes: BTreeMap<String, f32>,
+    /// Caption cues in video time.
+    #[serde(default)]
+    pub cues: Vec<NarrationCue>,
+    /// Whether the cues are burned into the picture.
+    #[serde(default = "burned_default")]
+    pub burned: bool,
+}
+
+fn burned_default() -> bool {
+    true
+}
+
 /// The caption's text size on screen, in pixels.
 const CAPTION_PX: f32 = 22.0;
 /// The gap between the caption and the edge of the camera's frame, in pixels.
 const CAPTION_GAP_PX: f32 = 24.0;
+/// The narration caption's larger text size, as a multiple of the scene caption's.
+const NARRATION_CAPTION_SCALE: f32 = 1.1;
 
 /// The document to draw at `t` seconds of a scene replay, with its viewport set to the camera. The
 /// viewport fits the camera's rectangle in `canvas`, so the output's size and aspect decide the
@@ -33,15 +64,26 @@ pub fn frame(
     let shot = plan.at(t);
     let mut moment = plan.moment(document, t, show_tip);
     moment.viewport = viewport_for(shot.camera, canvas);
+    let zoom = moment.viewport.zoom;
+    let narration_cue = plan.narration_cue(t).cloned();
     if let Some(dark) = captions
         && let Some((scene, alpha)) = plan.caption(t)
         && alpha > 0.0
     {
-        let zoom = moment.viewport.zoom;
         let text = caption_text(&plan.scenes()[scene].label, plan.scenes()[scene].order);
+        moment.elements.push(caption(
+            shot.camera,
+            zoom,
+            &text,
+            alpha,
+            dark,
+            plan.has_burned_narration(),
+        ));
+    }
+    if let Some(cue) = narration_cue {
         moment
             .elements
-            .push(caption(shot.camera, zoom, &text, alpha, dark));
+            .push(narration_caption(shot.camera, zoom, canvas, &cue.text));
     }
     moment
 }
@@ -65,9 +107,10 @@ fn leads_with(label: &str, order: u32) -> bool {
     !digits.is_empty() && digits.parse::<u32>().ok() == Some(order)
 }
 
-/// A caption at the lower left of the camera's rectangle, sized to stay the same on screen at
-/// `zoom` pixels per unit. Its colours contrast with the paper of the theme.
-fn caption(camera: [f32; 4], zoom: f32, text: &str, alpha: f32, dark: bool) -> Element {
+/// A caption at the lower left of the camera's rectangle, or the top left when narration captions
+/// occupy the lower third, sized to stay the same on screen at `zoom` pixels per unit. Its colours
+/// contrast with the paper of the theme.
+fn caption(camera: [f32; 4], zoom: f32, text: &str, alpha: f32, dark: bool, top: bool) -> Element {
     let (fill, ink) = if dark {
         ("#1d1b26", "#f2f0ff")
     } else {
@@ -80,7 +123,11 @@ fn caption(camera: [f32; 4], zoom: f32, text: &str, alpha: f32, dark: bool) -> E
     let mut e = Element::new("rect", 0.0, 0.0);
     e.id = "scene-caption".into();
     e.x = camera[0] + px(CAPTION_GAP_PX);
-    e.y = camera[3] - px(CAPTION_GAP_PX) - height;
+    e.y = if top {
+        camera[1] + px(CAPTION_GAP_PX)
+    } else {
+        camera[3] - px(CAPTION_GAP_PX) - height
+    };
     e.w = width;
     e.h = height;
     e.label = Some(text.to_owned());
@@ -89,6 +136,37 @@ fn caption(camera: [f32; 4], zoom: f32, text: &str, alpha: f32, dark: bool) -> E
     e.style.opacity = alpha;
     e.style.font_size = Some(font);
     e.style.text_color = Some(ink.to_owned());
+    e
+}
+
+/// A burned narration caption centred in the lower third: a dark 70% rounded backdrop, larger
+/// text, and at most 80% of the frame's width.
+fn narration_caption(camera: [f32; 4], zoom: f32, canvas: [f32; 2], text: &str) -> Element {
+    let px = |n: f32| n / zoom.max(f32::EPSILON);
+    let font = px(CAPTION_PX * NARRATION_CAPTION_SCALE);
+    let pad = px(10.0);
+    let lines = text.lines().count().max(1) as f32;
+    let widest = text
+        .lines()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(1) as f32;
+    let max_width = px((canvas[0] * 0.8).max(1.0));
+    let width = px(CAPTION_PX * NARRATION_CAPTION_SCALE * 0.62 * widest + 2.0 * 10.0)
+        .clamp(px(40.0), max_width);
+    let height = font * 1.25 * lines + 2.0 * pad;
+    let mut e = Element::new("rect", 0.0, 0.0);
+    e.id = "narration-caption".into();
+    e.x = camera[0] + ((camera[2] - camera[0]) - width) / 2.0;
+    e.y = camera[3] - px(CAPTION_GAP_PX * 2.0) - height;
+    e.w = width;
+    e.h = height;
+    e.label = Some(text.to_owned());
+    e.style.fill = "#000000b3".to_owned();
+    e.style.stroke = "transparent".to_owned();
+    e.style.corner_radius = px(8.0);
+    e.style.font_size = Some(font);
+    e.style.text_color = Some("#ffffff".to_owned());
     e
 }
 
@@ -158,6 +236,7 @@ mod tests {
             640.0,
             Rest::Overview,
             crate::scene_plan::Style::Draw,
+            &Default::default(),
         )
         .expect("scenes")
     }
@@ -296,8 +375,8 @@ mod tests {
 
     #[test]
     fn a_caption_contrasts_with_the_paper_of_its_theme() {
-        let light = caption([0.0, 0.0, 100.0, 100.0], 2.0, "1", 1.0, false);
-        let dark = caption([0.0, 0.0, 100.0, 100.0], 2.0, "1", 1.0, true);
+        let light = caption([0.0, 0.0, 100.0, 100.0], 2.0, "1", 1.0, false, false);
+        let dark = caption([0.0, 0.0, 100.0, 100.0], 2.0, "1", 1.0, true, false);
         assert_ne!(light.style.fill, dark.style.fill);
         assert_ne!(light.style.text_color, dark.style.text_color);
     }
@@ -322,5 +401,78 @@ mod tests {
         assert_eq!(caption_text(&Some("10 Things".into()), 1), "1 · 10 Things");
         assert_eq!(caption_text(&Some("Step 1".into()), 1), "1 · Step 1");
         assert_eq!(caption_text(&Some("2. Next".into()), 1), "1 · 2. Next");
+    }
+
+    #[test]
+    fn burned_narration_captions_show_the_active_cue_and_move_scene_captions_up() {
+        let d = three_scenes();
+        let map: std::collections::BTreeMap<String, f32> =
+            [("s1".to_owned(), 4.0)].into_iter().collect();
+        let mut p = ScenePlan::new(
+            &d,
+            crate::replay::ReplayPace::Duration(30.0),
+            None,
+            None,
+            false,
+            1.6,
+            640.0,
+            Rest::Overview,
+            crate::scene_plan::Style::Draw,
+            &map,
+        )
+        .expect("scenes");
+        p.set_narration_captions(
+            vec![NarrationCue {
+                start: 0.5,
+                end: 1.5,
+                text: "Hello there\nGeneral Kenobi".into(),
+            }],
+            true,
+        );
+        let burned = frame(&p, &d, 1.0, CANVAS, false, Some(true));
+        let cue = burned
+            .elements
+            .iter()
+            .find(|e| e.id == "narration-caption")
+            .expect("a burned narration caption");
+        assert_eq!(cue.label.as_deref(), Some("Hello there\nGeneral Kenobi"));
+        assert_eq!(cue.style.fill, "#000000b3");
+        assert_eq!(cue.style.text_color.as_deref(), Some("#ffffff"));
+        let zoom = burned.viewport.zoom;
+        let expected_font = CAPTION_PX * NARRATION_CAPTION_SCALE / zoom;
+        assert!((cue.style.font_size.unwrap() - expected_font).abs() < 1e-4);
+        assert!(cue.w <= 0.8 * CANVAS[0] / zoom + 1e-3, "width {}", cue.w);
+        assert!(cue.x >= 0.0);
+        let scene_caption = burned
+            .elements
+            .iter()
+            .find(|e| e.id == "scene-caption")
+            .expect("the scene caption stays on");
+        // With burned narration the scene caption moves to the top left, clear of the lower third.
+        let camera = p.at(1.0).camera;
+        assert!(scene_caption.y < camera[3] - (camera[3] - camera[1]) / 2.0);
+        let plain = frame(&p, &d, 1.0, CANVAS, false, Some(true));
+        // The same plan without burned captions draws neither the cue nor moves the scene caption.
+        p.set_narration_captions(Vec::new(), false);
+        let cleared = frame(&p, &d, 1.0, CANVAS, false, Some(true));
+        assert!(cleared.elements.iter().all(|e| e.id != "narration-caption"));
+        let lower = cleared
+            .elements
+            .iter()
+            .find(|e| e.id == "scene-caption")
+            .expect("a scene caption");
+        assert!(lower.y > scene_caption.y);
+        assert!(plain.elements.iter().any(|e| e.id == "scene-caption"));
+        // Outside the cue's time no narration caption is drawn.
+        p.set_narration_captions(
+            vec![NarrationCue {
+                start: 0.5,
+                end: 1.5,
+                text: "Hello".into(),
+            }],
+            true,
+        );
+        let outside = frame(&p, &d, 2.0, CANVAS, false, Some(true));
+        assert!(outside.elements.iter().all(|e| e.id != "narration-caption"));
     }
 }

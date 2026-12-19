@@ -1,7 +1,8 @@
 //! Flags for rendering a document without a window.
 use crate::geometry;
 use crate::scene::{Document, Viewport, valid_color};
-use std::collections::HashSet;
+use crate::scene_frame::NarrationTiming;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 const PADDING: f32 = 24.0;
@@ -55,6 +56,9 @@ pub struct Headless {
     /// With `--replay`: animate connector flow particles. Default on; `--replay-flow off` turns
     /// them off for a video export.
     pub replay_flow: bool,
+    /// With `--replay-narration`: synthesized narration timing and caption cues, written by the
+    /// parent export beside the render's part file.
+    pub narration: Option<NarrationTiming>,
 }
 
 impl Default for Headless {
@@ -83,11 +87,40 @@ impl Default for Headless {
             pdf_pages: false,
             pdf_scale: None,
             replay_flow: true,
+            narration: None,
         }
     }
 }
 
 impl Headless {
+    /// The scene plan these flags describe, with any narration timing read from
+    /// `--replay-narration`. The app's window and the video child build their plan through here,
+    /// so both compute the same timing.
+    pub fn scene_plan(
+        &self,
+        document: &Document,
+        pace: crate::replay::ReplayPace,
+        hold: Option<f32>,
+        mine: Option<&crate::ink::HandProfile>,
+        canvas: [f32; 2],
+        dark: bool,
+    ) -> Option<crate::scene_plan::ScenePlan> {
+        let empty = BTreeMap::new();
+        let narration = self.narration.as_ref().map_or(&empty, |n| &n.scenes);
+        crate::scene_plan::ScenePlan::new(
+            document,
+            pace,
+            hold,
+            mine,
+            dark,
+            canvas[0] / canvas[1],
+            canvas[0],
+            self.replay_rest,
+            self.replay_style,
+            narration,
+        )
+    }
+
     pub fn parse(args: &[String]) -> Result<Self, String> {
         let mut out = Self::default();
         let mut i = 0;
@@ -245,6 +278,16 @@ impl Headless {
                     };
                     i += 1;
                 }
+                "--replay-narration" => {
+                    let text = needed()?;
+                    let body = std::fs::read_to_string(&text)
+                        .map_err(|e| format!("--replay-narration cannot read {text}: {e}"))?;
+                    let timing: NarrationTiming = serde_json::from_str(&body).map_err(|e| {
+                        format!("--replay-narration is not narration timing JSON: {e}")
+                    })?;
+                    out.narration = Some(timing);
+                    i += 1;
+                }
                 "--replay-from" => {
                     let text = needed()?;
                     let seconds = text
@@ -379,6 +422,7 @@ pub fn fitted(world: [f32; 4], size: [f32; 2], most: f32) -> Viewport {
 mod tests {
     use super::*;
     use crate::scene::Element;
+    use crate::scene_plan::{Rest, ScenePlan};
 
     fn parse(text: &str) -> Result<Headless, String> {
         Headless::parse(&text.split(' ').map(str::to_owned).collect::<Vec<_>>())
@@ -559,6 +603,127 @@ mod tests {
         assert!(parse("--replay-hold 60").is_err());
         assert!(parse("--replay-hold 60 --replay-style draw").is_err());
         assert!(parse("--replay-hold 30 --replay-style draw").is_ok());
+    }
+
+    #[test]
+    fn replay_narration_reads_the_parents_timing_file() {
+        let dir = crate::test_folders::visible_root("headless-narration")
+            .join(format!("flag-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("narration-timing.json");
+        std::fs::write(
+            &path,
+            r#"{"scenes":{"s1":4.5},"cues":[{"start":0.4,"end":2.0,"text":"Hello there."}],"burned":true}"#,
+        )
+        .unwrap();
+        let flag = format!("--replay-narration {}", path.display());
+        let parsed = parse(&flag).unwrap();
+        let timing = parsed.narration.as_ref().expect("narration timing");
+        assert_eq!(timing.scenes.get("s1"), Some(&4.5));
+        assert_eq!(timing.cues.len(), 1);
+        assert_eq!(timing.cues[0].text, "Hello there.");
+        assert!(timing.burned);
+        assert!(parse("--replay").unwrap().narration.is_none());
+        assert!(parse("--replay-narration").is_err());
+        let missing = format!("--replay-narration {}", dir.join("missing.json").display());
+        assert!(parse(&missing).is_err());
+        let bad = dir.join("bad.json");
+        std::fs::write(&bad, "not json").unwrap();
+        assert!(parse(&format!("--replay-narration {}", bad.display())).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn narrated_document() -> Document {
+        let mut document = Document::default();
+        for (index, id) in ["s1", "s2"].into_iter().enumerate() {
+            let mut scene = Element::new("scene", index as f32 * 1000.0, 0.0);
+            scene.id = id.into();
+            (scene.w, scene.h) = (400.0, 300.0);
+            scene.scene = Some(crate::scene::SceneSettings {
+                order: index as u32 + 1,
+                narration: Some(format!("Words for {id}.")),
+                ..Default::default()
+            });
+            let mut boxed = Element::new("rect", index as f32 * 1000.0 + 60.0, 60.0);
+            boxed.id = format!("b{index}");
+            (boxed.w, boxed.h) = (100.0, 80.0);
+            document.elements.push(scene);
+            document.elements.push(boxed);
+        }
+        document.meta.narration = Some(crate::scene::NarrationSettings {
+            lead_in: 0.4,
+            ..Default::default()
+        });
+        document
+    }
+
+    #[test]
+    fn the_child_plan_matches_the_parent_plan_with_narration() {
+        let dir = crate::test_folders::visible_root("headless-narration")
+            .join(format!("plan-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let document = narrated_document();
+        let map: BTreeMap<String, f32> = [("s1".to_owned(), 3.0), ("s2".to_owned(), 2.5)]
+            .into_iter()
+            .collect();
+        let path = dir.join("narration-timing.json");
+        let timing = NarrationTiming {
+            scenes: map.clone(),
+            cues: Vec::new(),
+            burned: false,
+        };
+        std::fs::write(&path, serde_json::to_vec(&timing).unwrap()).unwrap();
+        let canvas = [1280.0, 800.0];
+        for (flags, style) in [
+            (
+                "--replay --replay-camera scenes --replay-rest overview --replay-style draw",
+                crate::scene_plan::Style::Draw,
+            ),
+            (
+                "--replay --replay-camera scenes --replay-rest overview --replay-style slides",
+                crate::scene_plan::Style::Slides,
+            ),
+        ] {
+            let parsed = parse(&format!("{flags} --replay-narration {}", path.display())).unwrap();
+            // The parent computes the plan from its flags and the timing map directly, as the
+            // export worker does; the child parses the CLI flags and reads the timing file.
+            let parent = ScenePlan::new(
+                &document,
+                crate::replay::ReplayPace::Speed(1.0),
+                None,
+                None,
+                false,
+                canvas[0] / canvas[1],
+                canvas[0],
+                Rest::Overview,
+                style,
+                &map,
+            )
+            .expect("parent plan");
+            let child = parsed
+                .scene_plan(
+                    &document,
+                    crate::replay::ReplayPace::Speed(1.0),
+                    None,
+                    None,
+                    canvas,
+                    false,
+                )
+                .expect("child plan");
+            assert!(
+                (child.duration() - parent.duration()).abs() < 1e-4,
+                "{flags}: child {} vs parent {}",
+                child.duration(),
+                parent.duration()
+            );
+            assert_eq!(child.scene_starts(), parent.scene_starts(), "{flags}");
+            assert_eq!(
+                child.narration_starts(),
+                parent.narration_starts(),
+                "{flags}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
