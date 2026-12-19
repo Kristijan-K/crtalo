@@ -174,6 +174,13 @@ pub struct LinkRecord {
     /// provider (milestone C). Off by default; the native link is unaffected either way.
     #[serde(default, skip_serializing_if = "is_false")]
     pub web_tunnel: bool,
+    /// Bumped whenever browser edit privilege is revoked at the record level (ceiling
+    /// lowered, room made view-only, credential rotated/cleared). A browser session holds
+    /// the epoch it joined under; once it differs, that session can never edit again, even
+    /// if the ceiling and room are later raised — a fresh web link (new secret) is required
+    /// before editing is restored (milestone D).
+    #[serde(default, skip_serializing_if = "u64_is_zero")]
+    pub web_edit_epoch: u64,
 }
 
 fn default_max_guests() -> u32 {
@@ -196,6 +203,7 @@ impl fmt::Debug for LinkRecord {
             .field("web_access", &self.web_access)
             .field("web_generation", &self.web_generation)
             .field("web_tunnel", &self.web_tunnel)
+            .field("web_edit_epoch", &self.web_edit_epoch)
             .finish()
     }
 }
@@ -312,6 +320,7 @@ impl LinkStore {
             web_access: WebAccess::ViewOnly,
             web_generation: 0,
             web_tunnel: false,
+            web_edit_epoch: 0,
         };
         let path = links.join(format!("{}.json", record.id));
         let _lock = persistence::lock_document(&path)?;
@@ -378,7 +387,23 @@ impl LinkStore {
 
     pub fn set_access(&self, id: &str, access: AccessMode) -> Result<LinkRecord, String> {
         self.update(id, |record| {
+            let was = record.access;
             record.access = access;
+            match (was, access) {
+                // Downgrading the room revokes every outstanding browser edit grant.
+                (_, AccessMode::ReadOnly) => {
+                    record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
+                }
+                // Raising the room must not upgrade a previously distributed web link:
+                // with an edit ceiling already in place, the credential rotates so only a
+                // freshly issued web link can edit (milestone D).
+                (AccessMode::ReadOnly, AccessMode::ReadWrite)
+                    if record.web_enabled() && record.web_access == WebAccess::CanEdit =>
+                {
+                    rotate_web_credential(record);
+                }
+                _ => {}
+            }
             Ok(())
         })
     }
@@ -391,6 +416,7 @@ impl LinkStore {
             record.web_secret = Some(random_secret());
             record.web_access = access;
             record.web_generation = record.web_generation.saturating_add(1);
+            record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
             Ok(())
         })
     }
@@ -402,6 +428,7 @@ impl LinkStore {
             record.web_secret = None;
             record.web_access = WebAccess::ViewOnly;
             record.web_generation = record.web_generation.saturating_add(1);
+            record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
             Ok(())
         })
     }
@@ -413,16 +440,28 @@ impl LinkStore {
             if record.web_secret.is_none() {
                 return Err("Browser access is not enabled for this link".into());
             }
-            record.web_secret = Some(random_secret());
-            record.web_generation = record.web_generation.saturating_add(1);
+            rotate_web_credential(record);
             Ok(())
         })
     }
 
-    /// Changes the browser permission ceiling without touching the web secret.
+    /// Changes the browser permission ceiling. Lowering it revokes every outstanding
+    /// browser edit grant (epoch bump). Raising it to `can_edit` while browser access is
+    /// on rotates the web secret: a previously distributed viewer URL must never gain
+    /// edit rights, so editing after an escalation always needs the freshly issued URL.
     pub fn set_web_access(&self, id: &str, access: WebAccess) -> Result<LinkRecord, String> {
         self.update(id, |record| {
+            let was = record.web_access;
             record.web_access = access;
+            match (was, access) {
+                (WebAccess::CanEdit, WebAccess::ViewOnly) => {
+                    record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
+                }
+                (WebAccess::ViewOnly, WebAccess::CanEdit) if record.web_enabled() => {
+                    rotate_web_credential(record);
+                }
+                _ => {}
+            }
             Ok(())
         })
     }
@@ -685,6 +724,13 @@ fn check_max_guests(max_guests: u32) -> Result<(), String> {
 
 fn random_secret() -> [u8; 32] {
     SecretKey::generate().to_bytes()
+}
+
+/// Replaces the web credential and revokes every edit grant issued under the old one.
+fn rotate_web_credential(record: &mut LinkRecord) {
+    record.web_secret = Some(random_secret());
+    record.web_generation = record.web_generation.saturating_add(1);
+    record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
 }
 
 fn new_id() -> String {
@@ -1555,6 +1601,43 @@ mod tests {
             ceiling.web_generation, 4,
             "the ceiling alone is not a new credential"
         );
+    }
+
+    #[test]
+    fn escalation_rotates_the_web_credential_and_downgrades_bump_the_edit_epoch() {
+        let f = Fixture::new();
+        let rec = f.create();
+        let enabled = f.store.enable_web(&rec.id, WebAccess::ViewOnly).unwrap();
+        let epoch0 = enabled.web_edit_epoch;
+        let secret0 = enabled.web_secret;
+        let generation0 = enabled.web_generation;
+
+        // Raising the ceiling rotates the credential (fresh invitation required) …
+        let raised = f.store.set_web_access(&rec.id, WebAccess::CanEdit).unwrap();
+        assert_ne!(raised.web_secret, secret0);
+        assert_eq!(raised.web_generation, generation0 + 1);
+        assert!(raised.web_edit_epoch > epoch0);
+
+        // … lowering it only revokes grants (epoch), keeping the credential.
+        let lowered = f
+            .store
+            .set_web_access(&rec.id, WebAccess::ViewOnly)
+            .unwrap();
+        assert_eq!(lowered.web_secret, raised.web_secret);
+        assert_eq!(lowered.web_generation, raised.web_generation);
+        assert!(lowered.web_edit_epoch > raised.web_edit_epoch);
+
+        // Room downgrade revokes; room re-raise with an edit ceiling rotates again.
+        let room_ro = f.store.set_access(&rec.id, AccessMode::ReadOnly).unwrap();
+        assert!(room_ro.web_edit_epoch > lowered.web_edit_epoch);
+        let ceiling = f.store.set_web_access(&rec.id, WebAccess::CanEdit).unwrap();
+        assert_ne!(ceiling.web_secret, room_ro.web_secret, "re-raise rotated");
+        let room_rw = f.store.set_access(&rec.id, AccessMode::ReadWrite).unwrap();
+        assert_ne!(
+            room_rw.web_secret, ceiling.web_secret,
+            "room re-raise rotated"
+        );
+        assert!(room_rw.web_edit_epoch > ceiling.web_edit_epoch);
     }
 
     #[test]

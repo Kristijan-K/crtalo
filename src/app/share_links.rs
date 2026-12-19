@@ -784,7 +784,7 @@ fn done_text(op: &LinkOp) -> String {
         LinkOp::EnableWeb { .. } => "Browser access on: web link copied".into(),
         LinkOp::WebTicket(_) => "Web link copied".into(),
         LinkOp::SetWebAccess { can_edit: true, .. } => {
-            "Browser guests may edit when the room allows it".into()
+            "Browser guests may edit when the room allows it — a fresh web link was issued; copy it again".into()
         }
         LinkOp::SetWebAccess { .. } => "Browser guests are view only".into(),
         LinkOp::RotateWeb(_) => "Web link rotated: the old web link no longer works".into(),

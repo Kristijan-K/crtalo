@@ -831,11 +831,18 @@ impl ServiceHost {
         Ok(record)
     }
 
-    /// Changes who may edit. Connected guests hear it at once.
+    /// Changes who may edit. Connected guests hear it at once. When the change escalates
+    /// a browser guest's effective access the stored web credential rotates (see
+    /// `LinkStore::set_access`), and its sessions are ended: editing again needs the
+    /// freshly issued web link, never the previously distributed one.
     pub fn set_access(&self, id: &str, access: AccessMode) -> Result<LinkRecord, String> {
+        let generation_before = self.store.get(id).map(|r| r.web_generation).ok();
         let record = self.store.set_access(id, access)?;
         if let Some(live) = self.live_room(id) {
             serve::set_room_access(&live.io, access);
+            if generation_before.is_some_and(|g| g != record.web_generation) {
+                self.end_web_peers(&live, "Browser access was turned off or rotated");
+            }
         }
         Ok(record)
     }
@@ -878,12 +885,15 @@ impl ServiceHost {
     }
 
     /// Changes the browser permission ceiling. Connected browser guests hear their new
-    /// effective access at once (the translator recomputes it per guest).
+    /// effective access at once (the translator recomputes it per guest) — subject to the
+    /// milestone-D rule in `LinkStore::set_web_access`: raising the ceiling rotates the
+    /// credential and ends its sessions, so editing needs the fresh web link.
     pub fn set_web_access(
         &self,
         id: &str,
         access: super::links::WebAccess,
     ) -> Result<LinkRecord, String> {
+        let generation_before = self.store.get(id).map(|r| r.web_generation).ok();
         let record = self.store.set_web_access(id, access)?;
         if let Some(live) = self.live_room(id) {
             let room_access = serve::room_access(&live.io.room);
@@ -893,6 +903,9 @@ impl ServiceHost {
                     access: room_access,
                 },
             );
+            if generation_before.is_some_and(|g| g != record.web_generation) {
+                self.end_web_peers(&live, "Browser access was turned off or rotated");
+            }
         }
         Ok(record)
     }

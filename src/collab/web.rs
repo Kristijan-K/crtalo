@@ -19,13 +19,21 @@
 //!   base64; empty data means the asset could not be served), `Ended {reason}`,
 //!   `Rejected {reason}`.
 //!
+//! Edit grants (milestone D): a session's access is fixed at join. Raising the ceiling or
+//! the room policy never upgrades a socket that joined view-only, and a downgrade revokes
+//! that socket's grant permanently (re-raising does not restore it). Escalating effective
+//! access at the record level rotates the web secret, so editing after an escalation
+//! always needs the freshly issued web link. Downgrades take effect at the next submit:
+//! validation re-reads the record (credential generation + edit epoch) under the room
+//! lock, atomically with the room state the submit applies to.
+//!
 //! Deviations from a minimal reading of the contract, kept deliberately:
 //! - outbound `Presence` carries `peer_id` so a cursor can be attributed (the contract's
 //!   `Presence` fields describe what a guest sends).
-//! - `OpSubmit.base_seq` is honoured only as "not ahead of the room" plus the usual
-//!   author+op_id de-duplication on resend; a stale-but-appliable delta is applied to the
-//!   current document exactly as a native guest's is (element upserts/deletes are the
-//!   native room's semantics, in `room.rs`).
+//! - `OpSubmit.base_seq` must equal the room's current sequence (a resent op is answered
+//!   by its original commit instead): a stale web delta is refused rather than applied
+//!   over intervening edits. Native guests keep the room's legacy apply-and-reconcile
+//!   semantics; the browser client tracks `seq` from Welcome/Commit and retries fresh.
 //! - Peer join/leave and AI-job traffic are not forwarded: the contract has no such
 //!   messages, and AI jobs are not a browser capability.
 //!
@@ -58,7 +66,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
 use tokio::sync::mpsc as tokio_mpsc;
 
@@ -592,7 +600,14 @@ async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remo
         .store()
         .record_join(&record.id, &name, &remote, "web", now);
 
+    // The session's edit grant is fixed at join (milestone D): `cap` is the access this
+    // socket was admitted under, and raising the ceiling or room policy afterwards can
+    // never upgrade it. A downgrade latches `revoked` (see `session_effective`), after
+    // which re-raising policy does not restore editing on this socket either.
     let access = effective_access(&record, room_access, &snapshot_doc, &features, generation);
+    let grant_cap = access;
+    let join_epoch = record.web_edit_epoch;
+    let grant_revoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
     send(WebOut::Welcome {
         peer_id: peer_id.clone(),
         access,
@@ -606,9 +621,17 @@ async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remo
         tokio::select! {
             ctrl = ctrl_rx.recv() => {
                 let Some(msg) = ctrl else { break };
-                if let Some(web_msg) =
-                    translate(&host, &live, &record, &features, generation, &peer_id, msg)
-                {
+                if let Some(web_msg) = translate(
+                    &host,
+                    &live,
+                    &record,
+                    &features,
+                    generation,
+                    grant_cap,
+                    &grant_revoked,
+                    &peer_id,
+                    msg,
+                ) {
                     let closing = matches!(web_msg, WebOut::Ended { .. });
                     let _ = out_tx.send(web_msg);
                     if closing {
@@ -622,7 +645,7 @@ async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remo
                 use axum::extract::ws::Message;
                 match message {
                     Message::Text(text) => {
-                        if !handle_inbound(&host, &live, &io, &record, &peer_id, &features, generation, &text, &out_tx) {
+                        if !handle_inbound(&host, &live, &io, &record, &peer_id, &features, generation, grant_cap, join_epoch, &grant_revoked, &text, &out_tx) {
                             break;
                         }
                     }
@@ -648,12 +671,37 @@ async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remo
 
 /// Translates one native room message for this guest. Compute-heavy paths (only
 /// `AccessChanged`) re-read the link record, so a downgrade applies to the next frame.
+/// One session's effective access, given what it joined under (`cap`), whether its grant
+/// was revoked by an observed downgrade, and what policy allows right now. A view-only
+/// join never upgrades; an edit grant downgraded once never comes back on this socket.
+fn session_effective(
+    cap: WebAccessWire,
+    revoked: &AtomicBool,
+    current: WebAccessWire,
+) -> WebAccessWire {
+    use std::sync::atomic::Ordering;
+    match cap {
+        WebAccessWire::ViewOnly => WebAccessWire::ViewOnly,
+        WebAccessWire::CanEdit => {
+            if current == WebAccessWire::CanEdit && !revoked.load(Ordering::SeqCst) {
+                WebAccessWire::CanEdit
+            } else {
+                revoked.store(true, Ordering::SeqCst);
+                WebAccessWire::ViewOnly
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn translate(
     host: &Host,
     live: &LiveRoom,
     record_at_join: &LinkRecord,
     features: &[String],
     generation: u64,
+    grant_cap: WebAccessWire,
+    grant_revoked: &AtomicBool,
     _peer_id: &str,
     msg: ControlMsg,
 ) -> Option<WebOut> {
@@ -676,7 +724,11 @@ fn translate(
                 .map(|room| (room.access, room.doc.clone()))
                 .unwrap_or((AccessMode::ReadOnly, Document::default()));
             Some(WebOut::AccessChanged {
-                access: effective_access(&fresh, room_access, &doc, features, generation),
+                access: session_effective(
+                    grant_cap,
+                    grant_revoked,
+                    effective_access(&fresh, room_access, &doc, features, generation),
+                ),
             })
         }
         ControlMsg::Kicked { reason } | ControlMsg::SessionEnded { reason } => {
@@ -706,6 +758,9 @@ fn handle_inbound(
     peer_id: &str,
     features: &[String],
     generation: u64,
+    grant_cap: WebAccessWire,
+    join_epoch: u64,
+    grant_revoked: &AtomicBool,
     text: &str,
     out_tx: &tokio_mpsc::UnboundedSender<WebOut>,
 ) -> bool {
@@ -749,6 +804,9 @@ fn handle_inbound(
                 peer_id,
                 features,
                 generation,
+                grant_cap,
+                join_epoch,
+                grant_revoked,
                 op_id,
                 base_seq,
                 *delta,
@@ -791,11 +849,15 @@ fn handle_op_submit(
     peer_id: &str,
     features: &[String],
     generation: u64,
+    grant_cap: WebAccessWire,
+    join_epoch: u64,
+    grant_revoked: &AtomicBool,
     op_id: String,
     base_seq: u64,
     delta: SyncDelta,
     out_tx: &tokio_mpsc::UnboundedSender<WebOut>,
 ) {
+    use std::sync::atomic::Ordering;
     let reject = |reason: &str| {
         let _ = out_tx.send(WebOut::OpReject {
             op_id: op_id.clone(),
@@ -806,60 +868,77 @@ fn handle_op_submit(
         reject("Invalid op id");
         return;
     }
-    // A resent edit that already committed is answered with that commit, exactly as the
-    // native path does — even when the guest has since been made view-only.
-    let known = io
-        .room
-        .lock()
-        .ok()
-        .and_then(|room| room.committed_op(peer_id, &op_id));
-    if let Some(op) = known {
-        let _ = out_tx.send(WebOut::Commit {
-            seq: op.seq,
-            author_id: op.author_id,
-            op_id: op.op_id,
-            delta: Box::new(op.delta),
-        });
-        return;
+    // Validate under the room lock, so the decision and the room state it was based on
+    // are one atomic step: de-duplication, the fresh record (credential generation and
+    // edit epoch), the room's own access, and the sequence the submit was based on are
+    // all read while no commit or room-policy change can slip between check and apply.
+    // A policy change committing after this validation linearizes after the submit; one
+    // committing before it is seen here and refused. (The record read is a small
+    // owner-only file; holding the room lock across it is the price of that atomicity.)
+    enum Verdict {
+        Committed(Box<super::CommittedOp>),
+        Accept,
+        Reject(&'static str),
     }
-    // Every gate, re-read now: a downgrade, rotation or pause-since-join applies to the
-    // next submit, not at some later reconnect.
-    let fresh = match host.store().get(&record_at_join.id) {
-        Ok(record) => record,
-        Err(_) => {
-            reject("Link unavailable");
-            return;
-        }
-    };
-    let (room_access, doc, seq) = match io.room.lock() {
-        Ok(room) => (room.access, room.doc.clone(), room.seq),
-        Err(_) => {
+    let verdict = {
+        let Ok(room) = io.room.lock() else {
             reject("Room unavailable");
             return;
+        };
+        // A resent edit that already committed is answered with that commit, exactly as
+        // the native path does — even when the guest has since been made view-only.
+        if let Some(op) = room.committed_op(peer_id, &op_id) {
+            Verdict::Committed(Box::new(op))
+        } else {
+            match host.store().get(&record_at_join.id) {
+                Err(_) => Verdict::Reject("Link unavailable"),
+                Ok(fresh) => {
+                    let current =
+                        effective_access(&fresh, room.access, &room.doc, features, generation);
+                    let session_now = session_effective(grant_cap, grant_revoked, current);
+                    let revoked =
+                        fresh.web_generation != generation || fresh.web_edit_epoch != join_epoch;
+                    if revoked || grant_revoked.load(Ordering::SeqCst) {
+                        Verdict::Reject("Edit access was revoked; reconnect with a fresh web link")
+                    } else if session_now != WebAccessWire::CanEdit {
+                        // A session admitted view-only, or now failing a gate.
+                        Verdict::Reject(REASON_VIEW_ONLY)
+                    } else if base_seq != room.seq {
+                        // Web submits must be based on the room's current sequence: a
+                        // stale base could overwrite intervening edits to the same
+                        // elements. (Native guests keep their legacy apply-anyway path;
+                        // a resent web op is de-duplicated above, not re-applied.)
+                        Verdict::Reject("Stale base: refresh and retry")
+                    } else {
+                        Verdict::Accept
+                    }
+                }
+            }
         }
     };
-    if fresh.web_generation != generation || !fresh.web_enabled() {
-        reject("Browser access has changed; reconnect");
-        return;
+    match verdict {
+        Verdict::Committed(op) => {
+            let _ = out_tx.send(WebOut::Commit {
+                seq: op.seq,
+                author_id: op.author_id,
+                op_id: op.op_id,
+                delta: Box::new(op.delta),
+            });
+        }
+        Verdict::Reject(reason) => reject(reason),
+        Verdict::Accept => {
+            let _ = live;
+            serve::handle_peer_message(
+                peer_id,
+                ControlMsg::OpSubmit {
+                    op_id,
+                    base_seq,
+                    delta,
+                },
+                io,
+            );
+        }
     }
-    if effective_access(&fresh, room_access, &doc, features, generation) != WebAccessWire::CanEdit {
-        reject(REASON_VIEW_ONLY);
-        return;
-    }
-    if base_seq > seq {
-        reject("Stale base");
-        return;
-    }
-    let _ = live;
-    serve::handle_peer_message(
-        peer_id,
-        ControlMsg::OpSubmit {
-            op_id,
-            base_seq,
-            delta,
-        },
-        io,
-    );
 }
 
 // ---------------------------------------------------------------------------

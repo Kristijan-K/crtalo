@@ -1582,6 +1582,9 @@ async fn share_patch(
         Ok(req) => req,
         Err(e) => return share_failed(e.to_string()),
     };
+    // An escalation (room or ceiling raised into edit rights) rotates the web credential;
+    // the reply then carries the fresh `web_url`, like enable/rotate do.
+    let generation_before = s.share.store().get(&id).map(|r| r.web_generation).ok();
     let step: Result<(), String> = async {
         if let Some(label) = &req.label {
             s.share.set_label(&id, label)?;
@@ -1614,7 +1617,25 @@ async fn share_patch(
     }
     .await;
     match step {
-        Ok(()) => share_view_reply(&s, &id),
+        Ok(()) => {
+            let rotated = s
+                .share
+                .store()
+                .get(&id)
+                .map(|record| {
+                    generation_before.is_some_and(|before| before != record.web_generation)
+                        && record.web_enabled()
+                })
+                .unwrap_or(false);
+            if rotated {
+                match s.share.store().get(&id) {
+                    Ok(record) => share_web_reply(&s, &id, s.share.web_url(&record)),
+                    Err(e) => share_failed(e),
+                }
+            } else {
+                share_view_reply(&s, &id)
+            }
+        }
         Err(e) => share_failed(e),
     }
 }

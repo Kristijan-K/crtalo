@@ -618,13 +618,120 @@ async fn downgrading_the_room_tells_browser_guests_and_stops_their_edits() {
     let rejected = recv_json(&mut ws).await;
     assert_eq!(rejected["type"], "OpReject", "{rejected}");
 
-    // Raising it again re-enables (the ceiling never changed).
+    // Raising the room again does not restore this socket's editing: the escalation
+    // rotates the web credential (a fresh web link is required) and ends the session.
     host.set_access(&record.id, AccessMode::ReadWrite).unwrap();
     let changed = recv_json(&mut ws).await;
-    assert_eq!(changed["access"], "can_edit", "{changed}");
-    web_submit(&mut ws, "after-upgrade", 0, "web-edit").await;
+    assert_eq!(changed["type"], "AccessChanged", "{changed}");
+    assert_eq!(changed["access"], "view_only", "{changed}");
+    let ended = recv_json(&mut ws).await;
+    assert_eq!(ended["type"], "Ended", "{ended}");
+
+    // A fresh join under the new web link is an editor again.
+    let (mut ws, welcome) = web_join(&fixture, &host, &record, "Bea").await;
+    assert_eq!(welcome["access"], "can_edit", "{welcome}");
+    web_submit(
+        &mut ws,
+        "after-upgrade",
+        welcome["seq"].as_u64().unwrap(),
+        "web-edit",
+    )
+    .await;
     let commit = recv_json(&mut ws).await;
     assert_eq!(commit["type"], "Commit", "{commit}");
+    host.stop(STOP_WITHIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn raising_the_ceiling_never_upgrades_a_viewer_session_and_kills_the_old_url() {
+    let (fixture, record) = Fixture::new("escalate", AccessMode::ReadWrite, 8);
+    let host = fixture
+        .started_host(&record, WebAccess::ViewOnly, None)
+        .await;
+    let old_secret = web_secret(&fixture, &record);
+    let (mut ws, welcome) = web_join(&fixture, &host, &record, "Bea").await;
+    assert_eq!(welcome["access"], "view_only", "{welcome}");
+
+    host.set_web_access(&record.id, WebAccess::CanEdit).unwrap();
+    // The existing socket is told it is still (only) view-only, then ended: the
+    // escalation rotated the credential, so this previously distributed URL is dead.
+    let changed = recv_json(&mut ws).await;
+    assert_eq!(changed["type"], "AccessChanged", "{changed}");
+    assert_eq!(changed["access"], "view_only", "{changed}");
+    let ended = recv_json(&mut ws).await;
+    assert_eq!(ended["type"], "Ended", "{ended}");
+
+    let refused = web_join_expect(&host, &record.id, &old_secret).await;
+    assert_eq!(refused["reason"], "Invalid share link secret", "{refused}");
+
+    // Editing requires the freshly issued web link.
+    let (mut ws, welcome) = web_join(&fixture, &host, &record, "Bea").await;
+    assert_eq!(welcome["access"], "can_edit", "{welcome}");
+    web_submit(
+        &mut ws,
+        "fresh-editor-op",
+        welcome["seq"].as_u64().unwrap(),
+        "web-edit",
+    )
+    .await;
+    let commit = recv_json(&mut ws).await;
+    assert_eq!(commit["type"], "Commit", "{commit}");
+    host.stop(STOP_WITHIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_downgraded_editor_never_regains_edit_on_that_socket_even_after_reraising() {
+    let (fixture, record) = Fixture::new("latch", AccessMode::ReadWrite, 8);
+    let host = fixture
+        .started_host(&record, WebAccess::CanEdit, None)
+        .await;
+    let (mut ws, welcome) = web_join(&fixture, &host, &record, "Bea").await;
+    assert_eq!(welcome["access"], "can_edit");
+    web_submit(&mut ws, "op-before", 0, "web-edit").await;
+    assert_eq!(recv_json(&mut ws).await["type"], "Commit");
+
+    // Ceiling downgrade: edit stops at the next submit, on this socket.
+    host.set_web_access(&record.id, WebAccess::ViewOnly)
+        .unwrap();
+    let changed = recv_json(&mut ws).await;
+    assert_eq!(changed["access"], "view_only", "{changed}");
+    web_submit(&mut ws, "op-after-downgrade", 1, "web-edit").await;
+    let rejected = recv_json(&mut ws).await;
+    assert_eq!(rejected["type"], "OpReject", "{rejected}");
+
+    // Re-raising the ceiling rotates the credential and ends the socket; it never
+    // becomes an editor again in place.
+    host.set_web_access(&record.id, WebAccess::CanEdit).unwrap();
+    let changed = recv_json(&mut ws).await;
+    assert_eq!(changed["access"], "view_only", "{changed}");
+    let ended = recv_json(&mut ws).await;
+    assert_eq!(ended["type"], "Ended", "{ended}");
+    host.stop(STOP_WITHIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stale_base_seq_is_refused_instead_of_overwriting_intervening_edits() {
+    let (fixture, record) = Fixture::new("stale", AccessMode::ReadWrite, 8);
+    let host = fixture
+        .started_host(&record, WebAccess::CanEdit, None)
+        .await;
+    let (mut ws, welcome) = web_join(&fixture, &host, &record, "Bea").await;
+    assert_eq!(welcome["seq"], 0);
+
+    web_submit(&mut ws, "op-1", 0, "web-edit").await;
+    assert_eq!(recv_json(&mut ws).await["seq"], 1);
+
+    // The same element, based on the pre-op-1 sequence: refused, nothing applied.
+    web_submit(&mut ws, "op-stale", 0, "web-edit").await;
+    let rejected = recv_json(&mut ws).await;
+    assert_eq!(rejected["type"], "OpReject", "{rejected}");
+    assert_eq!(rejected["op_id"], "op-stale");
+
+    // Based on the current sequence it applies cleanly.
+    web_submit(&mut ws, "op-2", 1, "web-edit").await;
+    let commit = recv_json(&mut ws).await;
+    assert_eq!(commit["type"], "Commit", "{commit}");
+    assert_eq!(commit["seq"], 2);
     host.stop(STOP_WITHIN).await;
 }
 
