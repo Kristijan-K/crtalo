@@ -693,6 +693,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         ));
     } else if s.modal == Modal::Text && s.uml.inline_member.is_some() {
         root = uml_panel::inline_row(root, s, w, h, &p);
+    } else if s.modal == Modal::Text && s.uml.inline_message.is_some() {
+        root = uml_panel::inline_sequence_label(root, s, w, h, &p);
     } else if s.modal == Modal::Text {
         root = inline_text::inline_text(root, s, w, h, &p, &theme);
     } else if s.modal == Modal::Replay {

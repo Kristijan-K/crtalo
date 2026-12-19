@@ -60,6 +60,11 @@ fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.uml.submenu_open = false;
                 s.insert("uml_class");
             }
+            "s" => {
+                s.popover = None;
+                s.uml.submenu_open = false;
+                s.insert("uml_sequence");
+            }
             "y" | "b" => s.uml.submenu_open = false,
             _ => return false,
         }
@@ -189,6 +194,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if s.modal == Modal::None && s.popover.is_none() && s.clear_diagram_inner() {
+            return true;
+        }
+        if s.modal == Modal::None && s.popover.is_none() && s.cancel_sequence_add() {
             return true;
         }
         // Escape closes the inspector before the AI panel and the region, once

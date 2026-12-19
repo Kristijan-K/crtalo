@@ -234,6 +234,7 @@ mod tests {
         "uml_class.operations[].text",
         "uml_class.literals[].id",
         "uml_class.literals[].text",
+        "uml_sequence.text",
         "stencil.pack",
         "stencil.id",
         "stencil.version",

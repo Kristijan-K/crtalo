@@ -1223,6 +1223,13 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
                     s.insert("uml_class");
                 }),
             )
+            .child(
+                item("insert-uml-sequence", "Sequence", "S").on_press(|s: &mut AppState| {
+                    s.popover = None;
+                    s.uml.submenu_open = false;
+                    s.insert("uml_sequence");
+                }),
+            )
     } else {
         body
     };

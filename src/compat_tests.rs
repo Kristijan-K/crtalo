@@ -12,9 +12,9 @@ use crate::scene::{
     Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, ClassKind, CodeData,
     ConnectorExtras, Dash, DiagramData, DiagramLang, Document, Element, Flow, FlowDirection,
     FlowLook, Font, Hand, ImageData, LaneData, LaneOrientation, LineJump, MarkdownData, Member,
-    Meta, Obscure, ObscureKind, PictureSource, Port, Relation, Route, SceneSettings, ShapeData,
-    ShapePart, SourceData, Stage, StencilRef, Style, TableData, TimelineData, Trace, Transition,
-    UmlClassData, Viewport,
+    Meta, Obscure, ObscureKind, PictureSource, Port, Relation, Route, SceneSettings, SequenceData,
+    ShapeData, ShapePart, SourceData, Stage, StencilRef, Style, TableData, TimelineData, Trace,
+    Transition, UmlClassData, Viewport,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -207,6 +207,10 @@ fn kitchen_sink() -> Document {
                 is_abstract: false,
             }],
             hide_empty: false,
+        }),
+        uml_sequence: Some(SequenceData {
+            text: "sequenceDiagram\nA->>B: Hello\n".into(),
+            reveal: Some(0.5),
         }),
         stencil: Some(StencilRef {
             pack: "bpmn".into(),

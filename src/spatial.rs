@@ -174,6 +174,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         diagram,
         shape,
         uml_class,
+        uml_sequence,
         stencil,
         ports,
     } = e;
@@ -520,6 +521,12 @@ fn hash_element(f: &mut Fp, e: &Element) {
         hash_members(&class.attributes);
         hash_members(&class.operations);
         hash_members(&class.literals);
+    } else {
+        f.word(0);
+    }
+    if let Some(sequence) = uml_sequence {
+        f.word(1);
+        f.string(&sequence.text);
     } else {
         f.word(0);
     }

@@ -152,6 +152,7 @@ pub const KINDS: &[&str] = &[
     "scene",
     "shape",
     "uml_class",
+    "uml_sequence",
 ];
 
 /// Declares a snake_case document enum with the list of names used in tool schemas and errors.
@@ -666,6 +667,9 @@ pub struct Element {
     /// A UML class box: name, stereotypes and member compartments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uml_class: Option<UmlClassData>,
+    /// A UML sequence diagram: Mermaid `sequenceDiagram` source text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uml_sequence: Option<SequenceData>,
     /// Where a shape or icon came from; informational only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stencil: Option<StencilRef>,
@@ -946,6 +950,15 @@ impl UmlClassData {
     pub fn member_count(&self) -> usize {
         self.members().count()
     }
+}
+
+/// The saved data of a `uml_sequence` element: Mermaid `sequenceDiagram` source text, expanded
+/// into ordinary elements by the native UML sequence renderer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SequenceData {
+    pub text: String,
+    #[serde(skip)]
+    pub reveal: Option<f32>,
 }
 
 /// A diagram block's source and what the person has changed about its layout.
@@ -1318,6 +1331,7 @@ impl Element {
             "chart" => (640.0, 420.0),
             "diagram" => (640.0, 420.0),
             "uml_class" => (220.0, 120.0),
+            "uml_sequence" => (640.0, 420.0),
             "markdown" => (420.0, 320.0),
             _ => (160.0, 100.0),
         };
@@ -1366,7 +1380,7 @@ impl Element {
                 style.stroke = "transparent".into();
                 style.corner_radius = 0.0;
             }
-            "timeline" | "chart" | "diagram" | "shape" => {
+            "timeline" | "chart" | "diagram" | "shape" | "uml_sequence" => {
                 style.stroke = "auto".into();
                 style.fill = "transparent".into();
                 style.corner_radius = 0.0;
@@ -1421,10 +1435,16 @@ impl Element {
                 reveal: None,
             }),
             uml_class: (kind == "uml_class").then(crate::uml::class::sample_data),
+            uml_sequence: (kind == "uml_sequence").then(crate::uml::sequence::sample_data),
             ..Self::default()
         };
         if kind == "uml_class" {
             crate::uml::class::sync_height(&mut e);
+            e.x = x - e.w / 2.0;
+            e.y = y - e.h / 2.0;
+        }
+        if kind == "uml_sequence" {
+            crate::uml::sequence::sync_size(&mut e);
             e.x = x - e.w / 2.0;
             e.y = y - e.h / 2.0;
         }
@@ -1723,6 +1743,7 @@ fn valid_content(e: &Element) -> bool {
         "diagram" => e.diagram.is_some(),
         "shape" => e.shape.is_some(),
         "uml_class" => e.uml_class.is_some(),
+        "uml_sequence" => e.uml_sequence.is_some(),
         _ => true,
     };
     content
@@ -1785,6 +1806,9 @@ fn valid_content(e: &Element) -> bool {
         })
         && e.shape.as_ref().is_none_or(valid_shape)
         && e.uml_class.as_ref().is_none_or(valid_uml_class)
+        && e.uml_sequence
+            .as_ref()
+            .is_none_or(|s| s.text.chars().count() <= crate::uml::sequence::MAX_CHARS)
         && e.stencil.as_ref().is_none_or(valid_stencil)
         && valid_ports(e)
 }

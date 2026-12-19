@@ -1819,6 +1819,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_after(wait);
     }
     let diagram_tick = s.tick_diagram_preview(now, tx);
+    let uml_tick = s.tick_uml_preview(now, tx);
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
     // so the view reruns and the tiles rasterize at the new zoom. See
     // `InteractiveCamera::zoom_settle_remaining`: wake at the remaining delay in force (the
@@ -1856,7 +1857,8 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || laser
         || flow_tick
         || motion_tick.changed
-        || diagram_tick;
+        || diagram_tick
+        || uml_tick;
     if s.tiled_view()
         && !any_changed
         && s.gesture.is_none()
