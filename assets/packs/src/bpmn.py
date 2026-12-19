@@ -420,7 +420,6 @@ def build() -> dict:
             category="data",
             keywords=["data", "document", "artifact", "page", "bpmn"],
             size=(70, 90),
-            keep_aspect=True,
             parts=[
                 outline(page),
                 stroke(polyline([(0.66, 0.08), (0.66, 0.28), (0.86, 0.28)]), width=0.8),
@@ -440,7 +439,6 @@ def build() -> dict:
             category="data",
             keywords=["data input", "input", "parameter", "arrow", "bpmn"],
             size=(80, 90),
-            keep_aspect=True,
             parts=[
                 outline(in_page),
                 stroke(fold, width=0.8),
@@ -459,7 +457,6 @@ def build() -> dict:
             category="data",
             keywords=["data output", "output", "result", "arrow", "bpmn"],
             size=(80, 90),
-            keep_aspect=True,
             parts=[
                 outline(in_page),
                 stroke(fold, width=0.8),
