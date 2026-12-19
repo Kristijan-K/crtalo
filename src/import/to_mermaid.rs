@@ -56,39 +56,93 @@ pub(crate) fn extract(elements: &[Element]) -> Extracted {
     let mut element_ids = Vec::new();
     let mut ids: HashMap<String, usize> = HashMap::new();
     let mut warnings = Vec::new();
+    let mut used: HashSet<String> = HashSet::new();
     for element in elements {
         let kind = element.kind.as_str();
-        if !matches!(kind, "rect" | "ellipse" | "diamond" | "sticky" | "table") {
-            continue;
-        }
-        let name = element.label.clone().filter(|l| !l.is_empty()).or_else(|| {
-            element
-                .table
-                .as_ref()
-                .and_then(|t| t.rows.first()?.first().cloned())
-                .filter(|l| !l.is_empty())
-        });
-        let Some(label_text) = name else {
-            continue;
-        };
-        let (shape, rows, erd) = match kind {
-            "ellipse" => (Shape::Ellipse, Vec::new(), false),
-            "diamond" => (Shape::Diamond, Vec::new(), false),
-            "sticky" => (Shape::Note, Vec::new(), false),
-            "table" => {
-                let rows = element
-                    .table
-                    .as_ref()
-                    .map(|t| t.rows.clone())
-                    .unwrap_or_else(|| vec![vec![label_text.clone()]]);
-                (Shape::Table, rows, true)
+        let (label_text, shape, rows, erd) = match kind {
+            "rect" | "ellipse" | "diamond" | "sticky" | "table" => {
+                let name = element.label.clone().filter(|l| !l.is_empty()).or_else(|| {
+                    element
+                        .table
+                        .as_ref()
+                        .and_then(|t| t.rows.first()?.first().cloned())
+                        .filter(|l| !l.is_empty())
+                });
+                let Some(label_text) = name else {
+                    continue;
+                };
+                match kind {
+                    "ellipse" => (label_text, Shape::Ellipse, Vec::new(), false),
+                    "diamond" => (label_text, Shape::Diamond, Vec::new(), false),
+                    "sticky" => (label_text, Shape::Note, Vec::new(), false),
+                    "table" => {
+                        let rows = element
+                            .table
+                            .as_ref()
+                            .map(|t| t.rows.clone())
+                            .unwrap_or_else(|| vec![vec![label_text.clone()]]);
+                        (label_text, Shape::Table, rows, true)
+                    }
+                    _ => (label_text, Shape::Rect, Vec::new(), false),
+                }
             }
-            _ => (Shape::Rect, Vec::new(), false),
+            "uml_class" => {
+                let Some(data) = element.uml_class.as_ref() else {
+                    continue;
+                };
+                let name = data.name.trim();
+                let name = if name.is_empty() {
+                    element.id.clone()
+                } else {
+                    name.to_owned()
+                };
+                let mut stereo: Option<String> = None;
+                if data.kind != crate::scene::ClassKind::Class {
+                    stereo = Some(data.kind.name().to_owned());
+                } else if let Some(first) = data.stereotypes.first() {
+                    let word = first.trim().trim_start_matches('«').trim_end_matches('»');
+                    if !word.is_empty() {
+                        stereo = Some(word.to_owned());
+                    }
+                }
+                let header = match stereo {
+                    Some(word) => format!("«{word}» {name}"),
+                    None => name.clone(),
+                };
+                let mut rows = vec![vec![header]];
+                let mut push_member = |m: &crate::scene::Member| {
+                    let mut suffix = String::new();
+                    if m.is_static {
+                        suffix.push('$');
+                    }
+                    if m.is_abstract {
+                        suffix.push('*');
+                    }
+                    rows.push(vec![format!("{}{suffix}", m.text)]);
+                };
+                for member in data.members() {
+                    push_member(member);
+                }
+                let _ = &mut push_member;
+                let label = data.name.trim();
+                let label = if label.is_empty() {
+                    name.clone()
+                } else {
+                    label.to_owned()
+                };
+                (label, Shape::Table, rows, false)
+            }
+            _ => continue,
         };
         let index = graph.nodes.len();
         ids.insert(element.id.clone(), index);
+        let id = if kind == "uml_class" {
+            unique_id(&label_text, &mut used)
+        } else {
+            format!("n{index}")
+        };
         graph.nodes.push(Node {
-            id: format!("n{index}"),
+            id,
             label: label_text,
             shape,
             role: None,
@@ -96,18 +150,21 @@ pub(crate) fn extract(elements: &[Element]) -> Extracted {
             paint: style_paint(&element.style),
             rows,
             erd,
+            ..Node::default()
         });
         element_ids.push(element.id.clone());
     }
     for element in elements {
-        if element.kind != "arrow" {
+        if !matches!(element.kind.as_str(), "arrow" | "line") {
             continue;
         }
         let Some(bindings) = &element.bindings else {
-            warnings.push(format!(
-                "arrow {} has no bound ends; it was not printed",
-                element.id
-            ));
+            if element.kind == "arrow" {
+                warnings.push(format!(
+                    "arrow {} has no bound ends; it was not printed",
+                    element.id
+                ));
+            }
             continue;
         };
         let from = bindings
@@ -116,26 +173,37 @@ pub(crate) fn extract(elements: &[Element]) -> Extracted {
             .and_then(|id| ids.get(id).copied());
         let to = bindings.end_id.as_ref().and_then(|id| ids.get(id).copied());
         let (Some(from), Some(to)) = (from, to) else {
-            warnings.push(format!(
-                "arrow {} binds an element outside the selection; it was not printed",
-                element.id
-            ));
+            if element.kind == "arrow" {
+                warnings.push(format!(
+                    "arrow {} binds an element outside the selection; it was not printed",
+                    element.id
+                ));
+            }
             continue;
         };
         let style = &element.style;
+        let extras = element.connector.as_ref();
+        let relation = extras.and_then(|c| c.relation);
         let start = style.arrow_start.filter(|h| *h != Arrowhead::None);
         let end = match style.arrow_end {
             None => Some(Arrowhead::Arrow),
             Some(Arrowhead::None) => None,
             Some(head) => Some(head),
         };
+        let (edge_start, edge_end, edge_dash) = match relation {
+            Some(relation) => {
+                let (dash, tail, head, _) = crate::uml::relation::preset(relation);
+                (tail, head, dash)
+            }
+            None => (start, end, style.dash),
+        };
         graph.edges.push(Edge {
             from,
             to,
             label: element.label.clone().filter(|l| !l.is_empty()),
-            start,
-            end,
-            dash: style.dash,
+            start: edge_start,
+            end: edge_end,
+            dash: edge_dash,
             thick: false,
             paint: Paint {
                 stroke: (style.stroke != "auto").then(|| style.stroke.clone()),
@@ -146,6 +214,10 @@ pub(crate) fn extract(elements: &[Element]) -> Extracted {
                 dash: None,
             },
             span: 1,
+            relation,
+            reversed: false,
+            from_text: extras.and_then(|c| c.start_label.clone()),
+            to_text: extras.and_then(|c| c.end_label.clone()),
             ..Edge::default()
         });
     }
@@ -157,6 +229,11 @@ pub(crate) fn extract(elements: &[Element]) -> Extracted {
 }
 
 pub fn convert(elements: &[Element]) -> String {
+    if elements.len() == 1
+        && let Some(data) = elements[0].uml_sequence.as_ref()
+    {
+        return data.text.clone();
+    }
     print_graph(&extract(elements).graph)
 }
 
@@ -644,7 +721,8 @@ fn print_er(graph: &Graph) -> String {
 fn class_start_head(head: Option<Arrowhead>) -> &'static str {
     match head {
         Some(Arrowhead::Triangle | Arrowhead::TriangleOpen) => "<|",
-        Some(Arrowhead::Diamond | Arrowhead::DiamondOpen) => "*",
+        Some(Arrowhead::Diamond) => "*",
+        Some(Arrowhead::DiamondOpen) => "o",
         Some(Arrowhead::Arrow) => "<",
         Some(Arrowhead::Dot) => "()",
         _ => "",
@@ -654,7 +732,8 @@ fn class_start_head(head: Option<Arrowhead>) -> &'static str {
 fn class_end_head(head: Option<Arrowhead>) -> &'static str {
     match head {
         Some(Arrowhead::Triangle | Arrowhead::TriangleOpen) => "|>",
-        Some(Arrowhead::Diamond | Arrowhead::DiamondOpen) => "*",
+        Some(Arrowhead::Diamond) => "*",
+        Some(Arrowhead::DiamondOpen) => "o",
         Some(Arrowhead::Arrow) => ">",
         Some(Arrowhead::Dot) => "()",
         _ => "",
@@ -855,19 +934,33 @@ fn print_class(graph: &Graph) -> String {
             Some(count) => format!("{} {}", label_quote(count), ids[edge.to]),
             None => ids[edge.to].clone(),
         };
-        let line = if edge.dash == Dash::Solid { "--" } else { ".." };
+        let (line, start_head, end_head) = match edge.relation {
+            Some(relation) => {
+                let (dash, tail, head, _) = crate::uml::relation::preset(relation);
+                let (tail, head) = if edge.reversed {
+                    (head, tail)
+                } else {
+                    (tail, head)
+                };
+                (
+                    if dash == Dash::Solid { "--" } else { ".." },
+                    class_start_head(tail),
+                    class_end_head(head),
+                )
+            }
+            None => (
+                if edge.dash == Dash::Solid { "--" } else { ".." },
+                class_start_head(edge.start),
+                class_end_head(edge.end),
+            ),
+        };
         let label_part = match &edge.label {
             Some(text) if !text.is_empty() => format!(" : {}", label(text)),
             _ => String::new(),
         };
         out.push_str(&format!(
             "  {} {}{}{} {}{}\n",
-            left_text,
-            class_start_head(edge.start),
-            line,
-            class_end_head(edge.end),
-            right_text,
-            label_part
+            left_text, start_head, line, end_head, right_text, label_part
         ));
     }
     for (i, node) in graph.nodes.iter().enumerate() {
@@ -1163,6 +1256,83 @@ mod tests {
                 "{converted}"
             );
         }
+    }
+
+    #[test]
+    fn uml_classes_and_relations_round_trip_through_class_diagram() {
+        let source = "classDiagram\n  class Shape {\n    <<interface>>\n    +String name\n    +area() double\n  }\n  class Box {\n    -List~int~ items\n    +draw()$\n  }\n  Shape <|-- Box\n  Whole *-- Part\n  Group o-- Member\n  Customer \"1\" --> \"*\" Ticket : buys\n";
+        let first = import::import(Format::UmlClasses, source, &Options::default()).unwrap();
+        let printed = convert(&first.elements);
+        assert!(printed.starts_with("classDiagram"), "{printed}");
+        assert!(printed.contains("<<interface>>"), "{printed}");
+        assert!(printed.contains("*--"), "{printed}");
+        assert!(printed.contains("o--"), "{printed}");
+        assert!(
+            printed.contains("\"1\"") && printed.contains("\"*\""),
+            "{printed}"
+        );
+        let second = import::import(Format::UmlClasses, &printed, &Options::default())
+            .unwrap_or_else(|e| panic!("{e}\n{printed}"));
+        let classes = |els: &[Element]| {
+            let mut v: Vec<String> = els
+                .iter()
+                .filter_map(|e| e.uml_class.as_ref())
+                .map(|d| {
+                    let mut members: Vec<String> = d
+                        .members()
+                        .map(|m| format!("{}{}{}", m.text, m.is_static, m.is_abstract))
+                        .collect();
+                    members.sort();
+                    format!("{}|{:?}|{}", d.name, d.kind, members.join(","))
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            classes(&second.elements),
+            classes(&first.elements),
+            "{printed}"
+        );
+        let relations = |els: &[Element]| {
+            let mut v: Vec<String> = els
+                .iter()
+                .filter_map(|e| e.connector.as_ref()?.relation.map(|r| (e, r)))
+                .map(|(e, r)| {
+                    format!(
+                        "{:?}|{}|{}|{}",
+                        r,
+                        e.connector
+                            .as_ref()
+                            .unwrap()
+                            .start_label
+                            .clone()
+                            .unwrap_or_default(),
+                        e.connector
+                            .as_ref()
+                            .unwrap()
+                            .end_label
+                            .clone()
+                            .unwrap_or_default(),
+                        e.label.clone().unwrap_or_default()
+                    )
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            relations(&second.elements),
+            relations(&first.elements),
+            "{printed}"
+        );
+    }
+
+    #[test]
+    fn uml_sequence_prints_its_own_source() {
+        let source = "sequenceDiagram\n  participant U as User\n  participant A as API\n  U->>A: GET /x\n  A-->>U: 200\n";
+        let imported = import::import(Format::UmlSequence, source, &Options::default()).unwrap();
+        assert_eq!(convert(&imported.elements), source.trim());
     }
 
     #[test]

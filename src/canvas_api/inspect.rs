@@ -1688,17 +1688,43 @@ fn virtual_label_rect(e: &Element) -> Option<Rect> {
     ])
 }
 
-/// The visible text labels inside a source element, with their glyph rectangles.
-pub(crate) fn source_labels(doc: &Document, dark: bool, i: usize) -> Vec<(String, Rect)> {
-    let e = &doc.elements[i];
+/// Expands a source element into ordinary parts, recursing through nested source elements
+/// (a diagram block's UML class or state pack shape children).
+fn source_ordinary_parts(
+    e: &Element,
+    ctx: &crate::source_element::Ctx,
+    out: &mut Vec<Element>,
+    depth: u32,
+) {
     let Some(kind) = crate::source_element::of(e) else {
-        return Vec::new();
+        out.push(e.clone());
+        return;
     };
-    let source = crate::source_element::Ctx::new(Some(doc), dark);
-    let parts = match kind.expand(e, &source, kind.reveal(e)) {
+    if depth >= 4 {
+        return;
+    }
+    let parts = match kind.expand(e, ctx, kind.reveal(e)) {
         Ok(parts) => parts,
         Err(err) => kind.error_parts(e, &err),
     };
+    for part in parts {
+        if crate::source_element::of(&part).is_some() {
+            source_ordinary_parts(&part, ctx, out, depth + 1);
+        } else {
+            out.push(part);
+        }
+    }
+}
+
+/// The visible text labels inside a source element, with their glyph rectangles.
+pub(crate) fn source_labels(doc: &Document, dark: bool, i: usize) -> Vec<(String, Rect)> {
+    let e = &doc.elements[i];
+    if crate::source_element::of(e).is_none() {
+        return Vec::new();
+    }
+    let source = crate::source_element::Ctx::new(Some(doc), dark);
+    let mut parts = Vec::new();
+    source_ordinary_parts(e, &source, &mut parts, 0);
     parts
         .iter()
         .filter(|part| part.kind == "text")
