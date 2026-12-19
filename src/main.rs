@@ -57,6 +57,7 @@ mod service;
 mod service_manager;
 mod setup_assistant;
 mod shortcut_text;
+mod source_element;
 mod spatial;
 mod stamps;
 // The styles store and its compile (docs/next/styles.md): the service functions use it now; the palette and

@@ -477,8 +477,7 @@ fn component_element(
     e.markdown = None;
     e.lane = None;
     e.source = None;
-    e.timeline = None;
-    e.chart = None;
+    crate::source_element::clear(&mut e);
     e.scene = None;
     e.style.corner_radius = 0.0;
     e.style.route = Route::Straight;

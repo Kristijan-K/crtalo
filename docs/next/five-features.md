@@ -11,8 +11,9 @@ This page is the index and the **handoff contract** every work package follows.
    exports never draw it, and there is no animated SVG.
 3. Vendor icons: **we draw our own** Kubernetes, AWS, Azure and GCP packs (SP7) instead of bundling
    vendor artwork.
-4. Still open: whether pasted Mermaid defaults to a diagram block (recommended) or to loose shapes
-   ([diagram-source.md](diagram-source.md) §4).
+4. Pasted Mermaid defaults to an editable **diagram source block** (saved as text, re-laid out on
+   edit); loose shapes remain an explicit option in the paste chooser and through **Convert to
+   shapes** ([diagram-source.md](diagram-source.md) §4).
 
 | # | Feature | Design | Packages | Can start |
 |---|---|---|---|---|

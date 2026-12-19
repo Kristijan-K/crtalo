@@ -199,10 +199,11 @@ the repo if the licence (MPL-2.0 docs) is unclear: author fresh examples coverin
   `diagram_menu_key`, `keys.rs:42-87`), inserting `Element::new("diagram")`.
 - **Paste**: in `src/app/paste.rs` `alternatives()` (`:77`), for Mermaid or D2 text add the row
   **Diagram block** (new `Format::DiagramBlock(lang)`, `format_name` `import/mod.rs:308`,
-  `row_of` `:110`, `is_diagram` `:164`). **Default**: Diagram block for D2 (new behaviour), and for
-  Mermaid kinds the block supports. *Open decision for the owner:* making the block the Mermaid
-  default changes today's paste result; the recommendation is yes (it is a superset: **Convert to
-  shapes** gives the old result), with the chooser offering **Shapes** right after it.
+  `row_of` `:110`, `is_diagram` `:164`). **Default**: the editable **Diagram block** (source text)
+  for D2 and for every Mermaid kind the block supports. Loose shapes remain an explicit option:
+  the paste chooser offers **Shapes** right beside the default block row, and **Convert to
+  shapes** on the diagram bar replaces a block with the old loose result in one undo step (a
+  superset, with no hidden path back to loose shapes).
   D2 detection goes into `import/detect.rs` `detect` (`:386`): `->`/`<->` edges between bare
   identifiers plus D2-only keys (`shape:`, `direction:`, `style.`) with confidence 0.9; a ```` ```d2 ````
   fence 0.97.

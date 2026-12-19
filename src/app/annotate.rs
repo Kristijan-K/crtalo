@@ -501,20 +501,17 @@ pub fn callout_anchor(document: &Document, host: &Element, world: [f32; 2]) -> O
         let [x, y, _, _] = to_original(host, [local[0], local[1], local[0], local[1]]);
         return Some(Anchor::Spot([x, y]));
     }
+    if let Some(kind) = crate::source_element::of(host) {
+        let find = |id: &str| document.elements.iter().find(|e| e.id == id);
+        let ctx = crate::source_element::Ctx::with_find(&find);
+        return Some(
+            kind.nearest_mark(host, &ctx, world, MARK_SNAP)
+                .map_or_else(|| fraction_of(host, local), Anchor::Mark),
+        );
+    }
     match host.kind.as_str() {
         "code" => code_line_at(host, local).map(Anchor::Line),
         "table" => table_row_at(host, local).map(Anchor::Row),
-        "timeline" => Some(
-            crate::timeline::nearest_mark(host, world, MARK_SNAP)
-                .map_or_else(|| fraction_of(host, local), Anchor::Mark),
-        ),
-        "chart" => {
-            let find = |id: &str| document.elements.iter().find(|e| e.id == id);
-            Some(
-                crate::chart::nearest_mark(host, &find, world, MARK_SNAP)
-                    .map_or_else(|| fraction_of(host, local), Anchor::Mark),
-            )
-        }
         _ => Some(fraction_of(host, local)),
     }
 }
@@ -528,20 +525,12 @@ pub fn pin_anchor(
     host: &Element,
     world: [f32; 2],
 ) -> Option<(String, [f32; 2])> {
-    match host.kind.as_str() {
-        "timeline" => {
-            let id = crate::timeline::nearest_mark(host, world, MARK_SNAP)?;
-            let point = crate::timeline::mark_point(host, &id)?;
-            Some((id, point))
-        }
-        "chart" => {
-            let find = |id: &str| document.elements.iter().find(|e| e.id == id);
-            let id = crate::chart::nearest_mark(host, &find, world, MARK_SNAP)?;
-            let point = crate::chart::shown_mark_point(host, &find, &id)?;
-            Some((id, point))
-        }
-        _ => None,
-    }
+    let kind = crate::source_element::of(host)?;
+    let find = |id: &str| document.elements.iter().find(|e| e.id == id);
+    let ctx = crate::source_element::Ctx::with_find(&find);
+    let id = kind.nearest_mark(host, &ctx, world, MARK_SNAP)?;
+    let point = kind.mark_point(host, &ctx, &id)?;
+    Some((id, point))
 }
 
 /// The code line under a point in the element's own (unturned) frame, counted from 1 and kept

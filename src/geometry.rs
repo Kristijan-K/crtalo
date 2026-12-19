@@ -386,8 +386,9 @@ fn lost_mark(index: &Index, e: &Element) -> bool {
                 .and_then(|id| index.get(id))
                 .is_some_and(|target| {
                     let target = shown(index, target);
-                    crate::timeline::mark_point(&target, mark)
-                        .or_else(|| crate::chart::mark_point(&target, mark))
+                    let ctx = crate::source_element::Ctx::new(None, false);
+                    crate::source_element::of(&target)
+                        .and_then(|kind| kind.mark_point(&target, &ctx, mark))
                         .is_some()
                 })
         }
@@ -398,10 +399,12 @@ fn lost_mark(index: &Index, e: &Element) -> bool {
 /// The element as it is drawn. A chart linked to a table is read with the table's rows in its source,
 /// so its data points (marks) resolve; every other element is borrowed as it is.
 fn shown<'a>(index: &Index<'a>, e: &'a Element) -> Cow<'a, Element> {
-    if e.kind != "chart" {
+    let Some(kind) = crate::source_element::of(e) else {
         return Cow::Borrowed(e);
-    }
-    match crate::chart::linked(e, &|id| index.get(id)) {
+    };
+    let find = |id: &str| index.get(id);
+    let ctx = crate::source_element::Ctx::with_find(&find);
+    match kind.resolved(e, &ctx) {
         Ok(Some(resolved)) => Cow::Owned(resolved),
         _ => Cow::Borrowed(e),
     }
@@ -546,7 +549,8 @@ pub fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>)
             Some(side((layout.rows[row] + layout.rows[row + 1]) / 2.0))
         }
         Anchor::Mark(id) => {
-            crate::timeline::mark_point(e, &id).or_else(|| crate::chart::mark_point(e, &id))
+            let ctx = crate::source_element::Ctx::new(None, false);
+            crate::source_element::of(e).and_then(|kind| kind.mark_point(e, &ctx, &id))
         }
         Anchor::Spot(spot) => Some(spot_point(e, spot)),
     }
@@ -1379,7 +1383,7 @@ fn painted(e: &Element, strokes: &[Vec<Point>], memo: bool) -> [f32; 4] {
         // How far their shadows reach (see `CARD_SHADOW` and the sticky's).
         "sticky" | "code" | "markdown" | "table" | "ui_card" | "ui_modal" => 14.0,
         // A timeline paints exactly its box: its lines and labels are kept inside it.
-        "timeline" | "chart" => 0.0,
+        kind if crate::source_element::is_source(kind) => 0.0,
         "diamond" => width,
         "text" => e.style.font_size.unwrap_or(14.0),
         _ => 1.0,

@@ -4,6 +4,7 @@
 //! export and replay share their drawing code with every other kind. Timelines ignore rotation.
 use crate::geometry::Point;
 use crate::scene::{Align, Anchor, Dash, Document, Element, Style};
+use crate::source_element::{Ctx, Mark as SourceMark, SourceError, SourceKind};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 mod colour;
@@ -2036,7 +2037,7 @@ fn draw(parts: &mut Parts, lay: &Layout, until: Option<f32>) {
 }
 
 /// Shows why the source did not parse, in a red box the size of the element.
-fn error_parts(parts: &mut Parts, w: f32, h: f32, message: &str) {
+fn error_box(parts: &mut Parts, w: f32, h: f32, message: &str) {
     parts.boxed("rect", [0.0, 0.0, w, h], None, line_style(NOW, 1.0));
     let text = format!("Timeline error: {message}");
     let rect = [12.0, 12.0, (w - 12.0).max(24.0), (h - 12.0).max(24.0)];
@@ -2459,21 +2460,35 @@ fn clashes(a: [f32; 4], b: [f32; 4]) -> bool {
 /// With a cut time, the timeline is shown as it stands at that time. Its layout is still the full
 /// one, so nothing moves while it replays, and the tracks stop at a now line.
 pub fn expand(e: &Element, until: Option<f32>) -> Vec<Element> {
+    match expanded(e, until) {
+        Ok(out) => out,
+        Err(message) => error_elements(e, &message),
+    }
+}
+
+/// The ordinary elements of a timeline, or why its source does not parse.
+fn expanded(e: &Element, until: Option<f32>) -> Result<Vec<Element>, String> {
     let text = e.timeline.as_ref().map_or("", |t| t.text.as_str());
+    let tl = parse(text)?;
     let mut parts = Parts {
         owner: e,
         out: Vec::new(),
     };
-    match parse(text) {
-        Ok(tl) => {
-            let lay = layout(&tl, e.w, e.h);
-            match tl.look {
-                Look::Chart => draw(&mut parts, &lay, until),
-                Look::Threads => draw_threads(&mut parts, &tl, &lay, until),
-            }
-        }
-        Err(message) => error_parts(&mut parts, e.w, e.h, &message),
+    let lay = layout(&tl, e.w, e.h);
+    match tl.look {
+        Look::Chart => draw(&mut parts, &lay, until),
+        Look::Threads => draw_threads(&mut parts, &tl, &lay, until),
     }
+    Ok(parts.out)
+}
+
+/// The error card a timeline draws for a source message.
+fn error_elements(e: &Element, message: &str) -> Vec<Element> {
+    let mut parts = Parts {
+        owner: e,
+        out: Vec::new(),
+    };
+    error_box(&mut parts, e.w, e.h, message);
     parts.out
 }
 
@@ -2732,3 +2747,109 @@ track ana #e03131 Ana
 
 #[cfg(test)]
 mod milestone_tests;
+
+/// The timeline as a registered source kind.
+pub const KIND: TimelineKind = TimelineKind;
+pub struct TimelineKind;
+
+impl SourceKind for TimelineKind {
+    fn kind(&self) -> &'static str {
+        "timeline"
+    }
+
+    fn title(&self) -> &'static str {
+        "Timeline"
+    }
+
+    fn source<'e>(&self, e: &'e Element) -> Option<&'e str> {
+        e.timeline.as_ref().map(|t| t.text.as_str())
+    }
+
+    fn source_mut<'e>(&self, e: &'e mut Element) -> Option<&'e mut String> {
+        e.timeline.as_mut().map(|t| &mut t.text)
+    }
+
+    fn set_source(&self, e: &mut Element, text: String) -> Result<Vec<String>, SourceError> {
+        // The inline editor has always stored the trimmed timeline source.
+        let text = text.trim().to_owned();
+        parse(&text).map_err(SourceError::new)?;
+        e.timeline.get_or_insert_with(Default::default).text = text;
+        Ok(Vec::new())
+    }
+
+    fn clear(&self, e: &mut Element) {
+        e.timeline = None;
+    }
+
+    fn reveal(&self, e: &Element) -> Option<f32> {
+        e.timeline.as_ref().and_then(|t| t.until)
+    }
+
+    fn with_progress(&self, e: &Element, progress: f32) -> Element {
+        let mut e = e.clone();
+        if let Some(timeline) = e.timeline.as_mut() {
+            timeline.until = Some(progress);
+        }
+        e
+    }
+
+    fn expand(
+        &self,
+        e: &Element,
+        _ctx: &Ctx,
+        reveal: Option<f32>,
+    ) -> Result<Vec<Element>, SourceError> {
+        expanded(e, reveal).map_err(SourceError::new)
+    }
+
+    fn error_parts(&self, e: &Element, err: &SourceError) -> Vec<Element> {
+        error_elements(e, &err.full())
+    }
+
+    fn mark_ids(&self, e: &Element, _ctx: &Ctx) -> Vec<String> {
+        mark_ids(self.source(e).unwrap_or("")).into_iter().collect()
+    }
+
+    fn mark_point(&self, e: &Element, _ctx: &Ctx, id: &str) -> Option<Point> {
+        mark_point(e, id)
+    }
+
+    fn final_mark_point(&self, e: &Element, _ctx: &Ctx, id: &str) -> Option<Point> {
+        final_mark_point(e, id)
+    }
+
+    fn marks(&self, e: &Element, _ctx: &Ctx) -> Result<Vec<SourceMark>, SourceError> {
+        Ok(final_marks(e)
+            .into_iter()
+            .map(|m| SourceMark {
+                id: m.id,
+                point: m.point,
+                shown: m.shown,
+            })
+            .collect())
+    }
+
+    fn nearest_mark(&self, e: &Element, _ctx: &Ctx, at: Point, within: f32) -> Option<String> {
+        nearest_mark(e, at, within)
+    }
+
+    fn mark_noun(&self) -> &'static str {
+        "milestone"
+    }
+
+    fn searchable(&self, e: &Element) -> Vec<String> {
+        self.source(e)
+            .map(|s| vec![s.to_owned()])
+            .unwrap_or_default()
+    }
+
+    fn replay_parts(&self, e: &Element, _ctx: &Ctx) -> Vec<(Element, f32)> {
+        let children = expand(e, e.timeline.as_ref().and_then(|t| t.until));
+        let n = children.len().max(1) as f32;
+        children.into_iter().map(|c| (c, 1.0 / n)).collect()
+    }
+
+    fn max_chars(&self) -> usize {
+        MAX_CHARS
+    }
+}

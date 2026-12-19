@@ -18,32 +18,35 @@ fn row_label(kind: &str, label: Option<&str>, number: usize) -> String {
     match label {
         Some(l) if !l.trim().is_empty() => l.trim().to_owned(),
         _ => {
-            let title = match kind {
-                "freehand" => "Stroke".to_owned(),
-                "rect" => "Box".to_owned(),
-                "ellipse" => "Ellipse".to_owned(),
-                "diamond" => "Diamond".to_owned(),
-                "line" => "Line".to_owned(),
-                "arrow" => "Arrow".to_owned(),
-                "text" => "Text".to_owned(),
-                "sticky" => "Sticky".to_owned(),
-                "frame" => "Frame".to_owned(),
-                "image" => "Image".to_owned(),
-                "code" => "Code".to_owned(),
-                "markdown" => "Markdown".to_owned(),
-                "table" => "Table".to_owned(),
-                "ui_button" => "Button".to_owned(),
-                "ui_input" => "Input".to_owned(),
-                "ui_card" => "Card".to_owned(),
-                "ui_modal" => "Modal".to_owned(),
-                "ui_navbar" => "Navbar".to_owned(),
-                "timeline" => "Timeline".to_owned(),
-                other => {
-                    let spaced = other.replace('_', " ");
-                    let mut c = spaced.chars();
-                    c.next().map_or_else(String::new, |f| {
-                        f.to_uppercase().collect::<String>() + c.as_str()
-                    })
+            let title = if let Some(source) = crate::source_element::named(kind) {
+                source.title().to_owned()
+            } else {
+                match kind {
+                    "freehand" => "Stroke".to_owned(),
+                    "rect" => "Box".to_owned(),
+                    "ellipse" => "Ellipse".to_owned(),
+                    "diamond" => "Diamond".to_owned(),
+                    "line" => "Line".to_owned(),
+                    "arrow" => "Arrow".to_owned(),
+                    "text" => "Text".to_owned(),
+                    "sticky" => "Sticky".to_owned(),
+                    "frame" => "Frame".to_owned(),
+                    "image" => "Image".to_owned(),
+                    "code" => "Code".to_owned(),
+                    "markdown" => "Markdown".to_owned(),
+                    "table" => "Table".to_owned(),
+                    "ui_button" => "Button".to_owned(),
+                    "ui_input" => "Input".to_owned(),
+                    "ui_card" => "Card".to_owned(),
+                    "ui_modal" => "Modal".to_owned(),
+                    "ui_navbar" => "Navbar".to_owned(),
+                    other => {
+                        let spaced = other.replace('_', " ");
+                        let mut c = spaced.chars();
+                        c.next().map_or_else(String::new, |f| {
+                            f.to_uppercase().collect::<String>() + c.as_str()
+                        })
+                    }
                 }
             };
             format!("{title} {number}")

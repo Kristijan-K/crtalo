@@ -1475,7 +1475,9 @@ pub fn active_layer(
 /// Whether resolving an element or its path requires looking up other elements by id.
 #[cfg_attr(not(test), allow(dead_code))]
 fn needs_index(element: &Element) -> bool {
-    element.kind == "chart" || element.pin || geometry::is_connector(element)
+    crate::source_element::of(element).is_some_and(|kind| kind.needs_index())
+        || element.pin
+        || geometry::is_connector(element)
 }
 
 /// One resolved element for an active drag layer, borrowing from `document` whenever no chart

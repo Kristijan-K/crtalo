@@ -638,7 +638,7 @@ fn element_changes_on_flip(e: &Element, horizontal: bool, axis: f32) -> bool {
     if (center - axis).abs() > 1e-3 {
         return true;
     }
-    if !matches!(e.kind.as_str(), "timeline" | "chart" | "scene") {
+    if !crate::source_element::is_source(&e.kind) && e.kind != "scene" {
         let rem = e.rotation.rem_euclid(180.0);
         if rem > 1e-3 && (180.0 - rem) > 1e-3 {
             return true;

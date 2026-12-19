@@ -1688,26 +1688,25 @@ fn route_in_area(start: Point, end: Point, obs: &[[f32; 4]], area: [f32; 4]) -> 
 
 /// Whether a kind is a layable box (not a container, connector, scene or stroke).
 pub fn is_layout_box(kind: &str) -> bool {
-    matches!(
-        kind,
-        "rect"
-            | "ellipse"
-            | "diamond"
-            | "sticky"
-            | "text"
-            | "database"
-            | "code"
-            | "table"
-            | "markdown"
-            | "timeline"
-            | "chart"
-            | "image"
-            | "ui_button"
-            | "ui_input"
-            | "ui_card"
-            | "ui_modal"
-            | "ui_navbar"
-    )
+    crate::source_element::is_source(kind)
+        || matches!(
+            kind,
+            "rect"
+                | "ellipse"
+                | "diamond"
+                | "sticky"
+                | "text"
+                | "database"
+                | "code"
+                | "table"
+                | "markdown"
+                | "image"
+                | "ui_button"
+                | "ui_input"
+                | "ui_card"
+                | "ui_modal"
+                | "ui_navbar"
+        )
 }
 
 /// The result of laying out a document: the new document plus what changed.

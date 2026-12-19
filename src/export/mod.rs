@@ -869,6 +869,7 @@ fn label_text(out: &mut String, e: &Element, theme: &Theme) {
     out.push_str("</g>\n");
 }
 
+#[allow(clippy::too_many_arguments)]
 fn element_svg(
     out: &mut String,
     index: &Index,
@@ -876,6 +877,7 @@ fn element_svg(
     theme: &Theme,
     assets: &[PathBuf],
     mine: Option<&ink::HandProfile>,
+    source: &crate::source_element::Ctx,
 ) {
     match e.kind.as_str() {
         "freehand" => {
@@ -910,17 +912,17 @@ fn element_svg(
             label_text(out, e, theme);
         }
         "code" => cards::code(out, e, theme),
-        // Each line, box and label the timeline expands to is drawn as that element would be.
-        "timeline" => {
-            for child in crate::timeline::expand(e, None) {
-                element_svg(out, index, &child, theme, assets, mine);
-            }
-        }
-        // A chart's data is read from its linked table first, so the export matches the screen.
-        "chart" => {
-            let reveal = e.chart.as_ref().and_then(|c| c.reveal);
-            for child in crate::chart::expand_linked(e, &|id| index.get(id), reveal) {
-                element_svg(out, index, &child, theme, assets, mine);
+        // Source elements (timeline, chart now, diagram/UML later) draw as their children.
+        kind if crate::source_element::is_source(kind) => {
+            let Some(kind) = crate::source_element::of(e) else {
+                return;
+            };
+            let children = match kind.expand(e, source, kind.reveal(e)) {
+                Ok(children) => children,
+                Err(err) => kind.error_parts(e, &err),
+            };
+            for child in children {
+                element_svg(out, index, &child, theme, assets, mine, source);
             }
         }
         "markdown" => cards::markdown(out, e, theme),
@@ -958,11 +960,9 @@ pub fn page_svg(document: &Document, options: &Options) -> String {
 /// are the renderer's own, and the reach grows them by the same small fringe the renderer uses.
 /// Bounds that are not finite keep the element, as it was always drawn.
 fn reaches(index: &Index, e: &Element, view: [f32; 4]) -> bool {
-    let b = if e.kind == "chart" {
-        // A chart draws from its linked table, so its box is not enough: the renderer's reach too.
-        let c = geometry::centre(e);
-        let r = e.w.abs().hypot(e.h.abs()) / 2.0 + 24.0;
-        [c[0] - r, c[1] - r, c[0] + r, c[1] + r]
+    let b = if let Some(kind) = crate::source_element::of(e) {
+        // A source element reaches beyond its box for labels and its linked table's errors.
+        kind.reach(e)
     } else {
         let strokes = if geometry::is_path(e) {
             geometry::paths(index, e)
@@ -1007,6 +1007,7 @@ fn svg_with(document: &Document, options: &Options, cull: bool) -> String {
         );
     }
     let index = Index::new(document);
+    let source = crate::source_element::Ctx::new(Some(document), options.dark);
     for i in crate::render::paint_order(document) {
         let stored = &document.elements[i];
         if stored.hidden
@@ -1021,7 +1022,15 @@ fn svg_with(document: &Document, options: &Options, cull: bool) -> String {
             continue;
         }
         let _ = writeln!(out, "<g opacity='{:.3}'>", e.style.opacity);
-        element_svg(&mut out, &index, e, &theme, options.assets, options.mine);
+        element_svg(
+            &mut out,
+            &index,
+            e,
+            &theme,
+            options.assets,
+            options.mine,
+            &source,
+        );
         out.push_str("</g>\n");
     }
     out.push_str("</svg>\n");

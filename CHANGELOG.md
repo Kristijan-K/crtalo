@@ -14,6 +14,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - Development in progress after `0.16.2`.
 
+### Changed
+
+- **Source elements share one registry.** Timeline and chart rendering, export, replay, inspection, query, search and marking now route through a single source-element dispatcher, so forthcoming diagram blocks and UML kinds plug into the same paths without adding branches; existing drawings look unchanged.
+
 ## [0.16.2] - 2026-12-18
 
 ### Highlights

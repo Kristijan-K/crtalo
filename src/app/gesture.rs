@@ -3511,12 +3511,11 @@ fn markdown_under(document: &Document, point: Point, scenes_on: bool) -> bool {
 /// the timeline milestone nearest the point when it is within 14 units.
 fn anchor_at(document: &Document, id: &str, point: Point) -> Option<crate::scene::Anchor> {
     let e = document.elements.iter().find(|e| e.id == id)?;
-    if e.timeline.is_some() {
-        return crate::timeline::nearest_mark(e, point, MARK_SNAP).map(crate::scene::Anchor::Mark);
-    }
-    if e.chart.is_some() {
+    if let Some(kind) = crate::source_element::of(e) {
         let find = |name: &str| document.elements.iter().find(|d| d.id == name);
-        return crate::chart::nearest_mark(e, &find, point, MARK_SNAP)
+        let ctx = crate::source_element::Ctx::with_find(&find);
+        return kind
+            .nearest_mark(e, &ctx, point, MARK_SNAP)
             .map(crate::scene::Anchor::Mark);
     }
     table_row_at(document, id, point)

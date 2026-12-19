@@ -8,8 +8,11 @@ use rune::TextEdit;
 /// but the Edit command leaves plain labels to that gesture.
 pub fn source_of(e: &Element) -> Option<String> {
     crate::architecture::editor_text(e)
-        .or_else(|| e.timeline.as_ref().map(|t| t.text.clone()))
-        .or_else(|| e.chart.as_ref().map(|c| c.text.clone()))
+        .or_else(|| {
+            crate::source_element::of(e)
+                .and_then(|kind| kind.source(e))
+                .map(str::to_owned)
+        })
         .or_else(|| e.markdown.as_ref().map(|m| m.text.clone()))
         .or_else(|| e.code.as_ref().map(|c| c.text.clone()))
         .or_else(|| {
@@ -26,8 +29,7 @@ pub fn has_source(e: &Element) -> bool {
     e.table
         .as_ref()
         .is_some_and(|t| !t.row_ids.is_empty() && t.rows.first().is_some_and(|r| !r.is_empty()))
-        || e.timeline.is_some()
-        || e.chart.is_some()
+        || crate::source_element::of(e).is_some_and(|kind| kind.source(e).is_some())
         || e.markdown.is_some()
         || e.code.is_some()
         || e.table.as_ref().is_some_and(|t| t.row_ids.is_empty())
@@ -387,50 +389,29 @@ impl AppState {
                 super::annotate::adopt(&mut next, std::slice::from_ref(&id));
                 crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
             } else if let Some(id) = id {
-                let timeline = next
+                let source_kind = next
                     .elements
                     .iter()
                     .find(|e| e.id == id)
-                    .is_some_and(|e| e.kind == "timeline");
+                    .and_then(crate::source_element::of);
                 let erd = next
                     .elements
                     .iter()
                     .find(|e| e.id == id)
                     .and_then(crate::architecture::editor_text)
                     .is_some();
-                let chart = next
-                    .elements
-                    .iter()
-                    .find(|e| e.id == id)
-                    .is_some_and(|e| e.kind == "chart");
-                if chart {
-                    // A chart that does not parse keeps its editor open, showing why.
-                    if let Err(error) = crate::chart::parse(&source) {
-                        self.error = Some(error);
+                if let Some(kind) = source_kind {
+                    // A source that does not parse keeps its editor open, showing why.
+                    let Some(target) = next.elements.iter_mut().find(|e| e.id == id) else {
+                        self.error = Some(
+                            "The edited element no longer exists; copy the text before cancelling."
+                                .into(),
+                        );
                         return;
-                    }
-                    if let Some(data) = next
-                        .elements
-                        .iter_mut()
-                        .find(|e| e.id == id)
-                        .and_then(|e| e.chart.as_mut())
-                    {
-                        data.text = source.clone();
-                    }
-                    self.error = None;
-                } else if timeline {
-                    // A timeline that does not parse keeps its editor open, showing why.
-                    if let Err(error) = crate::timeline::parse(&value) {
-                        self.error = Some(error);
+                    };
+                    if let Err(error) = kind.set_source(target, source.clone()) {
+                        self.error = Some(error.full());
                         return;
-                    }
-                    if let Some(timeline) = next
-                        .elements
-                        .iter_mut()
-                        .find(|e| e.id == id)
-                        .and_then(|e| e.timeline.as_mut())
-                    {
-                        timeline.text = value.clone();
                     }
                     self.error = None;
                 } else if erd {
