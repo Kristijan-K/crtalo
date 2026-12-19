@@ -8,7 +8,6 @@ use crate::scene::{Anchor, Document, Element, Hand, Viewport};
 use crate::spatial::DocCache;
 use rune::{Color, El, LineCap, Shape, canvas, el, text};
 use std::collections::HashSet;
-use std::time::Instant;
 
 pub(super) fn grid(s: &AppState, context: &RenderContext, p: &Palette) -> El {
     let [w, h] = context.size;
@@ -283,7 +282,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = remote_presence(overlays, s, doc, p, w, h, &overlay_viewport);
     overlays = image_drag(overlays, s, p, w, h, &overlay_viewport);
     overlays = snap_guides(overlays, s, p, w, h, &overlay_viewport);
-    overlays = flow_overlay(overlays, s, theme, w, h, &overlay_viewport);
+    overlays = flow_overlay(overlays, s, context, theme, w, h, &overlay_viewport);
     overlays = laser(overlays, s, p, w, h, &overlay_viewport);
     drawing.child(overlays)
 }
@@ -1503,6 +1502,7 @@ fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport
 fn flow_overlay(
     mut root: El,
     s: &AppState,
+    context: &RenderContext,
     theme: &Theme,
     w: f32,
     h: f32,
@@ -1511,6 +1511,9 @@ fn flow_overlay(
     if !s.tiled_view() || !std::ptr::eq(s.drawn_document(), &s.store.document) {
         return root;
     }
+    let Some(frame) = context.flow else {
+        return root;
+    };
     s.ensure_flow_cache();
     let cache = s.flow.cache.borrow();
     if cache.items.is_empty() {
@@ -1532,7 +1535,6 @@ fn flow_overlay(
     if let Some(edit) = s.active_edit() {
         active.extend(edit.exclude_ids.iter().cloned());
     }
-    let seconds = s.editor_flow_seconds(Instant::now());
     let mut batch = render::FlowShapes::default();
     let mut drawn = 0usize;
     for item in &cache.items {
@@ -1549,6 +1551,11 @@ fn flow_overlay(
         {
             continue;
         }
+        let Some(seconds) =
+            crate::flow::flow_time_for(&item.id, &item.flow, &frame.clock, frame.seconds)
+        else {
+            continue;
+        };
         drawn += 1;
         batch.add_particles(
             document,
