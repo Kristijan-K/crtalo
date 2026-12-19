@@ -1165,3 +1165,53 @@ fn kubernetes_pack_is_bundled_and_searchable() {
         "search namespace -> {frames:?}"
     );
 }
+
+#[test]
+fn aws_pack_is_bundled_and_searchable() {
+    let root = temp_root("aws-search");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (pack, shape) = registry.shape("aws", "s3").expect("bundled AWS s3");
+    assert_eq!(pack.meta.name, "AWS");
+    assert_eq!(pack.source, PackSource::Bundled);
+    assert_eq!(
+        pack.meta.tokens.get("aws").map(String::as_str),
+        Some("#fbe4cc")
+    );
+    assert_eq!(shape.ports.list().len(), 4);
+    assert_eq!(shape.style.as_ref().map(|s| s.fill.as_str()), Some("$aws"));
+    let only = Filter::pack("aws");
+    let queue = registry.search("queue", &only, 10);
+    assert!(
+        queue
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "aws" && s.id == "sqs"),
+        "search queue -> {queue:?}"
+    );
+    let buckets = registry.search("bucket", &only, 10);
+    assert!(
+        buckets
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "aws" && s.id == "s3"),
+        "search bucket -> {buckets:?}"
+    );
+    let functions = registry.search("serverless", &only, 10);
+    assert!(
+        functions
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "aws" && (s.id == "lambda" || s.id == "fargate")),
+        "search serverless -> {functions:?}"
+    );
+    let frames = registry.search("vpc", &only, 10);
+    assert!(
+        frames
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "aws" && s.id == "vpc"),
+        "search vpc -> {frames:?}"
+    );
+    let (_, vpc) = registry.shape("aws", "vpc").expect("bundled AWS VPC frame");
+    assert_eq!(vpc.label.at, LabelAt::Inside);
+    assert!(
+        vpc.label.label_box.is_some(),
+        "VPC frame has an inside label box"
+    );
+}
