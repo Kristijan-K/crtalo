@@ -137,7 +137,7 @@ fn fill_missing_titles(recents: &mut Recents) -> bool {
 }
 
 /// The title a drawing file records. Only its `meta` object is read; the rest is skipped.
-fn file_title(path: &Path) -> Option<String> {
+pub(super) fn file_title(path: &Path) -> Option<String> {
     #[derive(Deserialize)]
     struct Head {
         #[serde(default)]
@@ -185,6 +185,10 @@ pub struct Entry {
     pub bytes: u64,
     /// How many images its name.assets folder holds.
     pub images: usize,
+    /// For a folder holding a Crtalo project: "Crtalo project · N drawings". None otherwise.
+    pub badge: Option<String>,
+    /// For a project folder (or `.crtalo` itself): its drawings folder, for a direct jump.
+    pub jump: Option<PathBuf>,
 }
 
 /// A recent or folder drawing preview card in the Open dialog.
@@ -207,6 +211,40 @@ pub const THUMB_NONE: u8 = 2;
 impl Preview {
     pub fn state(&self) -> u8 {
         self.state.load(Ordering::Acquire)
+    }
+}
+
+/// Where Save As writes, beyond the folder being browsed: a project's own drawings folder,
+/// the browsed folder itself, or the legacy Drawings subfolder inside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SavePlace {
+    /// `<project>/.crtalo/drawings` (a new one in the browsed folder when it is no project yet).
+    ProjectDrawings,
+    /// The folder being browsed, as it is.
+    CurrentFolder,
+    #[default]
+    /// The Drawings subfolder inside the browsed folder (the old default).
+    DrawingsFolder,
+    // "Other folder" stays the desktop chooser in the sidebar.
+}
+
+/// Save As's starting offer in a folder: the project's drawings inside a project, else the
+/// legacy Drawings subfolder.
+fn default_save_place(folder: &Path) -> SavePlace {
+    if super::projects::project_root_for_folder(folder).is_some() {
+        SavePlace::ProjectDrawings
+    } else {
+        SavePlace::DrawingsFolder
+    }
+}
+
+impl SavePlace {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ProjectDrawings => "Project drawings",
+            Self::CurrentFolder => "This folder",
+            Self::DrawingsFolder => "Drawings folder",
+        }
     }
 }
 
@@ -238,6 +276,11 @@ pub struct FilesDialog {
     pub filter: TextEdit,
     /// Save As: the new file's name.
     pub name: TextEdit,
+    /// Save As: the offered destination kind. See `SavePlace`.
+    pub save_place: SavePlace,
+    /// Save As: whether the person picked the destination themselves; until then the default
+    /// follows the folder being browsed (navigating re-offers the new folder's default).
+    pub save_place_explicit: bool,
     /// The typed path while Ctrl+L is in use.
     pub path_edit: Option<TextEdit>,
     /// The new folder's name while one is being made.
@@ -321,10 +364,15 @@ impl FilesDialog {
         }
     }
 
-    /// Save As: the full path the name stands for, or why it cannot be used. Drawings keep to a
-    /// Drawings folder inside the one being browsed.
+    /// Save As: the full path the name stands for, or why it cannot be used, at the offered
+    /// destination: the project's drawings folder, this folder, or its Drawings subfolder.
     pub fn target(&self) -> Result<PathBuf, String> {
-        Ok(drawings_folder(&self.folder).join(file_name(&self.name.text)?))
+        let folder = match self.save_place {
+            SavePlace::ProjectDrawings => super::projects::project_drawings_folder(&self.folder),
+            SavePlace::CurrentFolder => self.folder.clone(),
+            SavePlace::DrawingsFolder => drawings_folder(&self.folder),
+        };
+        Ok(folder.join(file_name(&self.name.text)?))
     }
 
     /// The size the saved file will take, images included, in words. Images are embedded in the file.
@@ -381,13 +429,15 @@ pub fn is_drawing(name: &str) -> bool {
 }
 
 /// The folders and drawings in a folder: folders first by name, then drawings newest first.
-/// Hidden files and the name.assets folders that belong to drawings are left out.
+/// Hidden files and folders are left out, except `.crtalo`, which is shown (badged) when it
+/// holds project drawings. The name.assets folders that belong to drawings are left out.
 pub fn list(folder: &Path) -> Result<Vec<Entry>, String> {
     let read = std::fs::read_dir(folder).map_err(|e| format!("Cannot read this folder: {e}"))?;
     let mut entries = Vec::new();
     for item in read.flatten() {
         let name = item.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        let crtalo = name == ".crtalo";
+        if name.starts_with('.') && !crtalo {
             continue;
         }
         let path = item.path();
@@ -400,6 +450,9 @@ pub fn list(folder: &Path) -> Result<Vec<Entry>, String> {
             if name.ends_with(".assets") {
                 continue;
             }
+            // A project folder (or `.crtalo` itself) wears its drawing count and jumps
+            // straight to the drawings folder.
+            let (badge, jump) = project_badge(&path, crtalo);
             entries.push(Entry {
                 label: name,
                 path,
@@ -407,6 +460,8 @@ pub fn list(folder: &Path) -> Result<Vec<Entry>, String> {
                 modified,
                 bytes: 0,
                 images: 0,
+                badge,
+                jump,
             });
         } else if meta.is_file() && is_drawing(&name) {
             let (image_bytes, images) = folder_bytes(&assets::folder_for(&path));
@@ -417,6 +472,8 @@ pub fn list(folder: &Path) -> Result<Vec<Entry>, String> {
                 modified,
                 bytes: meta.len() + image_bytes,
                 images,
+                badge: None,
+                jump: None,
             });
         }
         if entries.len() >= MAX_ENTRIES {
@@ -430,6 +487,31 @@ pub fn list(folder: &Path) -> Result<Vec<Entry>, String> {
         (false, false) => b.modified.cmp(&a.modified).then(a.label.cmp(&b.label)),
     });
     Ok(entries)
+}
+
+/// A folder's project badge and drawings-folder jump: for `.crtalo` itself its `drawings`
+/// folder, for any other folder its `.crtalo/drawings` when that holds drawings.
+fn project_badge(path: &Path, crtalo: bool) -> (Option<String>, Option<PathBuf>) {
+    let drawings = if crtalo {
+        path.join("drawings")
+    } else {
+        let own = path.join(".crtalo");
+        if !own.is_dir() {
+            return (None, None);
+        }
+        own.join("drawings")
+    };
+    let count = super::projects::drawing_count(&drawings);
+    if count == 0 {
+        return (None, None);
+    }
+    (
+        Some(format!(
+            "Crtalo project · {count} drawing{}",
+            if count == 1 { "" } else { "s" }
+        )),
+        Some(drawings),
+    )
 }
 
 /// The bytes and number of files directly inside a folder, or nothing when it does not exist.
@@ -652,6 +734,8 @@ impl AppState {
             thumb_cancel: None,
             selected: None,
             filter: TextEdit::new(""),
+            save_place: default_save_place(&folder),
+            save_place_explicit: false,
             name: TextEdit::new(free_name(&drawings_folder(&folder), &stem)),
             path_edit: None,
             new_folder: None,
@@ -716,7 +800,7 @@ impl AppState {
     }
 
     /// Where preview pictures are kept: beside the recent list. None in tests and snapshots.
-    fn thumbs_dir(&self) -> Option<PathBuf> {
+    pub(super) fn thumbs_dir(&self) -> Option<PathBuf> {
         self.recents_path
             .as_deref()
             .and_then(Path::parent)
@@ -740,7 +824,7 @@ impl AppState {
 
     /// As `preview_list`, with the caller's cancellation flag handed to the background
     /// worker, so superseded work stops instead of finishing into previews nobody shows.
-    fn preview_list_with_cancel<'a>(
+    pub(super) fn preview_list_with_cancel<'a>(
         &self,
         items: impl Iterator<Item = &'a RecentItem>,
         cancel: Arc<AtomicBool>,
@@ -846,6 +930,46 @@ impl AppState {
             );
             dialog.folder_previews.push(preview);
         }
+        // A project folder surfaces its `.crtalo/drawings` thumbnails right here, beside the
+        // drawings in the folder itself, instead of hiding them behind the `.crtalo` folder.
+        let folder_now = dialog.folder.clone();
+        let mut extra_paths: Vec<PathBuf> = Vec::new();
+        if let Some(root) = super::projects::project_root_for_folder(&folder_now) {
+            for path in super::projects::drawing_files(&super::projects::drawings_folder(&root)) {
+                let listed = dialog.folder_previews.iter().any(|p| p.path == path)
+                    || dialog.entries.iter().any(|e| !e.folder && e.path == path);
+                if !listed {
+                    extra_paths.push(path);
+                }
+            }
+        }
+        for path in extra_paths {
+            let recent_title = self
+                .recents
+                .files
+                .iter()
+                .find(|r| r.path == path)
+                .map(recent_name);
+            let label = match recent_title {
+                Some(name) => name,
+                None if title_reads < MAX_FOLDER_PREVIEW_JOBS => {
+                    title_reads += 1;
+                    match file_title(&path).as_deref().map(str::trim) {
+                        Some(title) if !title.is_empty() && title != UNTITLED => title.to_string(),
+                        _ => label(&path),
+                    }
+                }
+                None => label(&path),
+            };
+            let allow_job = builder.jobs.len() < MAX_FOLDER_PREVIEW_JOBS;
+            let at = std::fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .map(secs)
+                .unwrap_or(0);
+            let preview = builder.build(path.clone(), label, at, allow_job);
+            dialog.folder_previews.push(preview);
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         dialog.thumb_cancel = Some(cancel.clone());
         builder.spawn(&self.waker, cancel, false);
@@ -901,7 +1025,7 @@ impl AppState {
 
     /// How far a set of previews has got: one for each preview drawn or given up on, and one more
     /// for each whose picture has loaded.
-    fn preview_progress(previews: &[Preview], thumbs: Option<&Assets>) -> u64 {
+    pub(super) fn preview_progress(previews: &[Preview], thumbs: Option<&Assets>) -> u64 {
         let mut progress = 0u64;
         for preview in previews {
             let state = preview.state();
@@ -951,8 +1075,10 @@ impl AppState {
         self.popover = Some(Popover::FileMenu);
     }
 
-    /// Puts a drawing that was just opened or saved at the top of the recent lists.
+    /// Puts a drawing that was just opened or saved at the top of the recent lists, and
+    /// registers its project (when it lives in `.crtalo/drawings`) in the project index.
     pub(super) fn remember_recent(&mut self, file: &Path) {
+        self.register_drawing_project(file);
         self.reload_recents();
         let title = self.store.document.meta.title.clone();
         self.recents.remember(file, &title, now_secs());
@@ -1009,13 +1135,21 @@ impl AppState {
     }
 
     pub fn files_go(&mut self, folder: PathBuf) {
+        // Navigation discovers projects: a folder in (or holding) a project joins the index.
+        if let Some(root) = super::projects::project_root_for_folder(&folder) {
+            self.register_project_root(&root);
+        }
         let Some(dialog) = &mut self.files else {
             return;
         };
         dialog.external_mode = false;
         if dialog.folder != folder {
-            let previous = std::mem::replace(&mut dialog.folder, folder);
+            let previous = std::mem::replace(&mut dialog.folder, folder.clone());
             dialog.back.push(previous);
+        }
+        // Save As's unoffered default follows the folder being browsed into.
+        if dialog.mode == FilesMode::Save && !dialog.save_place_explicit {
+            dialog.save_place = default_save_place(&folder);
         }
         dialog.path_edit = None;
         dialog.new_folder = None;
@@ -1169,6 +1303,15 @@ impl AppState {
         }
     }
 
+    /// Save As: the destination offered in the dialog (`SavePlace`).
+    pub fn files_set_save_place(&mut self, place: SavePlace) {
+        if let Some(dialog) = &mut self.files {
+            dialog.save_place = place;
+            dialog.save_place_explicit = true;
+            dialog.error = None;
+        }
+    }
+
     pub fn files_save(&mut self) {
         let Some(dialog) = &self.files else {
             return;
@@ -1185,6 +1328,14 @@ impl AppState {
         }
         if !folder.is_dir()
             && let Err(e) = std::fs::create_dir_all(&folder)
+        {
+            return self.files_error(format!("Cannot make this folder: {e}"));
+        }
+        // The offered destination may be a drawings folder inside this one (a project's
+        // `.crtalo/drawings`, created on first save, or the legacy Drawings subfolder).
+        if let Some(parent) = path.parent()
+            && !parent.is_dir()
+            && let Err(e) = std::fs::create_dir_all(parent)
         {
             return self.files_error(format!("Cannot make this folder: {e}"));
         }
@@ -1946,6 +2097,110 @@ mod tests {
         assert!(
             s.quick_start_previews.is_empty(),
             "a snapshot run prepares no thumbnails (its headless subprocesses must not recurse)"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_list_shows_crtalo_badged_while_other_hidden_folders_stay_hidden() {
+        let dir = temp("crtalo-list");
+        let drawings = dir.join(".crtalo/drawings");
+        std::fs::create_dir_all(&drawings).unwrap();
+        std::fs::write(drawings.join("plan.rune-canvas.json"), b"{}").unwrap();
+        std::fs::write(drawings.join("tour.rune-canvas.json"), b"{}").unwrap();
+        std::fs::create_dir(dir.join(".git")).unwrap();
+        std::fs::create_dir(dir.join("plain")).unwrap();
+        let entries = list(&dir).unwrap();
+        let labels: Vec<_> = entries.iter().map(|e| e.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [".crtalo", "plain"],
+            "only .crtalo of the hidden folders shows"
+        );
+        let crtalo = &entries[0];
+        assert_eq!(crtalo.badge.as_deref(), Some("Crtalo project · 2 drawings"));
+        assert_eq!(crtalo.jump, Some(drawings.clone()));
+        assert_eq!(entries[1].badge, None);
+        assert_eq!(entries[1].jump, None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_plain_folder_is_badged_when_it_holds_project_drawings() {
+        let dir = temp("crtalo-badge");
+        let root = dir.join("alpha");
+        let drawings = root.join(".crtalo/drawings");
+        std::fs::create_dir_all(&drawings).unwrap();
+        std::fs::write(drawings.join("only.rune-canvas.json"), b"{}").unwrap();
+        let entries = list(&dir).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].label, "alpha");
+        assert_eq!(
+            entries[0].badge.as_deref(),
+            Some("Crtalo project · 1 drawing")
+        );
+        assert_eq!(entries[0].jump, Some(drawings));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_as_targets_the_project_current_or_drawings_folder() {
+        let dir = temp("save-place");
+        let root = dir.join("alpha");
+        std::fs::create_dir_all(root.join(".crtalo/drawings")).unwrap();
+        let dialog = |folder: PathBuf, place: SavePlace| FilesDialog {
+            mode: FilesMode::Save,
+            merge_compare: None,
+            merge_picks: Vec::new(),
+            folder,
+            back: Vec::new(),
+            entries: Vec::new(),
+            listing_error: None,
+            previews: Vec::new(),
+            folder_previews: Vec::new(),
+            folder_seq: 0,
+            thumbs: None,
+            thumbs_seen: 0,
+            thumb_cancel: None,
+            selected: None,
+            filter: TextEdit::new(""),
+            name: TextEdit::new("plan"),
+            save_place: place,
+            save_place_explicit: true,
+            path_edit: None,
+            new_folder: None,
+            drawing_bytes: 0,
+            image_bytes: 0,
+            image_count: 0,
+            external_mode: false,
+            external_link: TextEdit::new(""),
+            external_name: TextEdit::new(""),
+            error: None,
+        };
+        assert_eq!(
+            dialog(root.clone(), SavePlace::ProjectDrawings)
+                .target()
+                .unwrap(),
+            root.join(".crtalo/drawings/plan.rune-canvas.json")
+        );
+        assert_eq!(
+            dialog(root.clone(), SavePlace::CurrentFolder)
+                .target()
+                .unwrap(),
+            root.join("plan.rune-canvas.json")
+        );
+        assert_eq!(
+            dialog(root.clone(), SavePlace::DrawingsFolder)
+                .target()
+                .unwrap(),
+            root.join("Drawings/plan.rune-canvas.json")
+        );
+        // A plain folder gains a project folder of its own when asked for project drawings.
+        assert_eq!(
+            dialog(dir.clone(), SavePlace::ProjectDrawings)
+                .target()
+                .unwrap(),
+            dir.join(".crtalo/drawings/plan.rune-canvas.json")
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

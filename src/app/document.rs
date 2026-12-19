@@ -21,6 +21,13 @@ pub(crate) fn use_test_data(dir: PathBuf) {
     TEST_DATA.with(|d| *d.borrow_mut() = Some(dir));
 }
 
+/// The test data folder, when this thread has one; the project index uses it to stay out of
+/// the real index during tests that never set it up.
+#[cfg(test)]
+pub(crate) fn test_data_dir() -> Option<PathBuf> {
+    TEST_DATA.with(|d| d.borrow().clone())
+}
+
 pub(crate) fn app_data() -> PathBuf {
     #[cfg(test)]
     if let Some(dir) = TEST_DATA.with(|d| d.borrow().clone()) {

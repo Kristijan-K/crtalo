@@ -4176,8 +4176,14 @@ fn merge_panel_shows_empty_states_on_demand_compare_and_post_merge_notice() {
         );
     }
     // Compare does not auto-open on entry; clicking Compare opens it with a close button.
-    assert!(!has(&rt, "merge-compare-1"), "compare stays closed until toggled");
-    assert!(!has(&rt, "merge-all-theirs"), "bulk take-all hidden for a single conflict");
+    assert!(
+        !has(&rt, "merge-compare-1"),
+        "compare stays closed until toggled"
+    );
+    assert!(
+        !has(&rt, "merge-all-theirs"),
+        "bulk take-all hidden for a single conflict"
+    );
     click(&mut rt, "merge-1-compare");
     assert!(has(&rt, "merge-compare-1"));
     assert!(has(&rt, "merge-compare-close"));
@@ -4277,8 +4283,14 @@ fn compare_shows_the_review_without_an_apply_path() {
     let rt = rt_sized(s, 1400.0, 900.0);
     assert!(has(&rt, "merge-panel"));
     assert!(!has(&rt, "merge-apply"), "compare mode hides Apply");
-    assert!(!has(&rt, "merge-1-ours"), "compare mode hides mutating choices");
-    assert!(has(&rt, "merge-bottom-cancel"), "compare mode keeps Close compare");
+    assert!(
+        !has(&rt, "merge-1-ours"),
+        "compare mode hides mutating choices"
+    );
+    assert!(
+        has(&rt, "merge-bottom-cancel"),
+        "compare mode keeps Close compare"
+    );
     assert!(rt.state.merge.as_ref().unwrap().compare);
 }
 
@@ -4673,7 +4685,10 @@ fn files_external_join_link_paste_stays_inside_dialog_and_keeps_paste_button() {
             let label = format!("files external join at {w}x{h} scale {scale}");
             let dialog = rect_of(&rt, "files-dialog");
             assert!(contained(dialog, [0.0, 0.0, w, h]), "{label}: {dialog:?}");
-            assert!(has(&rt, "files-external-paste"), "{label}: Paste button missing");
+            assert!(
+                has(&rt, "files-external-paste"),
+                "{label}: Paste button missing"
+            );
             assert_descendants_within_x(&rt, "files-dialog", &label);
             assert_descendants_within_x(&rt, "files-external-pane", &label);
         }
@@ -4717,7 +4732,9 @@ fn modals_banners_and_popovers_keep_text_inside_cards() {
                 Box::new(|s: &mut AppState| {
                     s.modal = Modal::StampPalette;
                     s.stamp_palette_edit = vec![(
-                        rune::TextEdit::new("Very long stamp colour label that must scroll instead of pushing the swatch"),
+                        rune::TextEdit::new(
+                            "Very long stamp colour label that must scroll instead of pushing the swatch",
+                        ),
                         rune::TextEdit::new("#5541bf"),
                     )];
                 }),
@@ -4731,7 +4748,9 @@ fn modals_banners_and_popovers_keep_text_inside_cards() {
 
         // Lease banner
         let mut s = state();
-        s.file = Some(std::path::PathBuf::from("/tmp/example-drawing.rune-canvas.json"));
+        s.file = Some(std::path::PathBuf::from(
+            "/tmp/example-drawing.rune-canvas.json",
+        ));
         s.lease_notice = Some(Held {
             holder: Holder::Headless,
             label: "AI chat".into(),
@@ -4789,4 +4808,115 @@ fn the_error_banner_has_a_close_button_that_dismisses_it() {
         assert!(rt.state.error.is_none(), "{w}x{h}: the error is dismissed");
         assert!(!has(&rt, "error-banner"), "{w}x{h}: the banner is gone");
     }
+}
+
+#[test]
+fn the_projects_explorer_lists_projects_favorites_grids_and_removes_without_deleting() {
+    use std::path::PathBuf;
+    let base = std::env::temp_dir().join(format!(
+        "crtalo-panel-projects-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let make = |name: &str, drawings: &[(&str, &str)]| {
+        let root = base.join(name);
+        let dir = root.join(".crtalo/drawings");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, title) in drawings {
+            std::fs::write(
+                dir.join(format!("{file}.rune-canvas.json")),
+                format!(r#"{{"meta":{{"title":"{title}"}},"elements":[]}}"#),
+            )
+            .unwrap();
+        }
+        root
+    };
+    let alpha = make("alpha", &[("plan", "Harbour plan"), ("tour", "Tour")]);
+    let beta = make("beta", &[("sketch", "Sketch")]);
+
+    let mut s = state();
+    s.projects.register(&alpha, 10);
+    s.projects.register(&beta, 20);
+    s.open_projects_panel();
+    let mut rt = rt_sized(s, 1400.0, 900.0);
+    assert!(has(&rt, "projects-panel"), "the explorer shows");
+    assert!(has(&rt, "projects-toggle"), "the chrome button shows");
+    assert_eq!(rt.state.projects_panel.rows.len(), 2);
+
+    // Favorite the first row: it stays listed and is marked.
+    let first_root = rt.state.projects_panel.rows[0].root.clone();
+    click(&mut rt, "projects-fav-0");
+    assert!(
+        rt.state
+            .projects
+            .projects
+            .iter()
+            .find(|p| p.root == first_root)
+            .is_some_and(|p| p.favorite),
+        "the star toggles the favorite"
+    );
+
+    // Open it: the drawings grid appears.
+    click(&mut rt, "projects-open-0");
+    assert!(has(&rt, "projects-grid"), "the thumbnail grid shows");
+    assert!(has(&rt, "projects-drawing-0"));
+    assert!(has(&rt, "projects-back"));
+    click(&mut rt, "projects-back");
+    assert!(has(&rt, "projects-list"), "back to the project list");
+
+    // Remove drops the row but never the files.
+    let before_files: Vec<PathBuf> = [alpha.clone(), beta.clone()]
+        .iter()
+        .map(|r| r.join(".crtalo/drawings/plan.rune-canvas.json"))
+        .chain([beta.join(".crtalo/drawings/sketch.rune-canvas.json")])
+        .collect();
+    click(&mut rt, "projects-remove-0");
+    assert_eq!(
+        rt.state.projects_panel.rows.len(),
+        1,
+        "one project remains listed"
+    );
+    for file in &before_files {
+        if file.exists() {
+            assert!(file.is_file(), "{} stays on disk", file.display());
+        }
+    }
+    assert!(
+        alpha
+            .join(".crtalo/drawings/tour.rune-canvas.json")
+            .is_file()
+            && beta
+                .join(".crtalo/drawings/sketch.rune-canvas.json")
+                .is_file(),
+        "removing from the index deletes nothing"
+    );
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn settings_files_section_controls_the_project_scan() {
+    let mut s = state();
+    s.modal = Modal::Settings;
+    s.settings_section = 4; // Files & recovery
+    let mut rt = rt_sized(s, 1000.0, 800.0);
+    assert!(has(&rt, "settings-project-scan"));
+    assert!(has(&rt, "settings-project-roots"));
+    assert!(has(&rt, "settings-project-scan-now"));
+    assert!(rt.state.settings.project_scan_enabled);
+    click(&mut rt, "settings-project-scan");
+    assert!(
+        !rt.state.settings.project_scan_enabled,
+        "the switch toggles"
+    );
+    click(&mut rt, "settings-project-root-dev");
+    assert!(
+        !rt.state
+            .settings
+            .project_scan_roots
+            .iter()
+            .any(|r| r == "~/dev")
+            || !crate::app::projects::effective_scan_roots(&rt.state.settings.project_scan_roots)
+                .iter()
+                .any(|r| r == "~/dev"),
+        "dropping ~/dev takes it out of the effective roots"
+    );
 }

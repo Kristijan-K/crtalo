@@ -182,6 +182,8 @@ pub(super) fn adopt_location(s: &Service, wanted: &project::Location) -> Result<
         progress: None,
     };
     write_job(s, &job)?;
+    // Adopting a project file also indexes its project for the editor's explorer.
+    crate::app::projects::register_drawing_file(&document);
     Ok(id)
 }
 

@@ -219,6 +219,13 @@ pub(super) fn chrome(
                                 .on_press(|s: &mut AppState| s.layers_panel = !s.layers_panel),
                         )
                         .child(
+                            chrome_button(p, "Projects", s.projects_panel.open)
+                                .key("projects-toggle")
+                                .label("Crtalo projects explorer")
+                                .help("Projects — folders holding .crtalo/drawings, with their drawings")
+                                .on_press(|s: &mut AppState| s.toggle_projects_panel()),
+                        )
+                        .child(
                             chrome_button(p, "Map", minimap_shown)
                                 .key("minimap-toggle")
                                 .help(shortcut_label("Minimap (Alt+M)"))

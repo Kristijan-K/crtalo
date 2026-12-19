@@ -44,6 +44,7 @@ pub mod paste;
 pub(crate) mod paste_route;
 mod present;
 pub(crate) mod presentation_motion;
+pub mod projects;
 pub use present::HudClock;
 #[cfg(test)]
 pub(crate) mod merge_tests;
@@ -457,6 +458,14 @@ pub struct AppState {
     pub recents: files::Recents,
     /// Where the recent lists are kept; None keeps them in memory only (tests, snapshots).
     pub recents_path: Option<PathBuf>,
+    /// The Crtalo project index: folders holding `.crtalo/drawings`. See projects.rs.
+    pub projects: projects::ProjectIndex,
+    /// Where the project index is kept (beside the recent list); None is in-memory only.
+    pub projects_path: Option<PathBuf>,
+    /// The Projects explorer panel's state. See projects.rs and view/projects_panel.rs.
+    pub projects_panel: projects::ProjectsPanel,
+    /// Whether this launch's background project scan has been started.
+    pub(super) projects_scan_started: bool,
     /// The File menu's recent drawings and their thumbnails, made when the menu opens. See files.rs.
     pub menu_previews: Vec<files::Preview>,
     pub menu_thumbs: Option<crate::assets::Assets>,
@@ -686,6 +695,16 @@ impl AppState {
         let recents_path = std::env::var_os("CRTALO_RECENT_FILE")
             .map(PathBuf::from)
             .or_else(|| (!snapshot_only && !canvas_only).then(|| app_data().join("recent.json")));
+        // The project index lives beside the recent list, under the same conditions, unless
+        // CRTALO_PROJECT_INDEX names another file (demos and scripted checks).
+        let projects_path = std::env::var_os("CRTALO_PROJECT_INDEX")
+            .map(PathBuf::from)
+            .or_else(|| {
+                recents_path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .map(|d| d.join("projects.json"))
+            });
         // First-run detection is decided here but the welcome is opened by setup(), after
         // recovery detection. Every scripted, headless, replay or test invocation is quiet, and
         // so is any run asked to open a document, even one that could not be loaded.
@@ -888,6 +907,13 @@ impl AppState {
                 .map(files::Recents::load)
                 .unwrap_or_default(),
             recents_path,
+            projects: projects_path
+                .as_deref()
+                .map(projects::ProjectIndex::load)
+                .unwrap_or_default(),
+            projects_panel: projects::ProjectsPanel::default(),
+            projects_scan_started: false,
+            projects_path,
             menu_previews: Vec::new(),
             menu_thumbs: None,
             menu_thumbs_seen: 0,
@@ -1784,7 +1810,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let collab = s.collab_poll(tx);
     let shares = s.share_links_poll(tx);
     let imported = s.poll_doc_import();
-    let previews = s.files_poll() | s.tick_image_thumbs();
+    let previews = s.files_poll() | s.projects_poll() | s.tick_image_thumbs();
     // A presentation's auto-advance clock: wakes at its deadline rather than polling. See present.rs.
     let clock = s.tick_presentation(now);
     if let Some(wait) = clock.wake {

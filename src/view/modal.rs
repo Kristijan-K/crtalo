@@ -1326,6 +1326,79 @@ fn files_section(s: &AppState, p: &Palette) -> El {
             "A recovery copy of this untitled drawing is kept automatically while you edit.",
         ));
     }
+    section = section.child(super::muted_wrap(
+        p,
+        format!(
+            "{} project{} indexed. Folders holding .crtalo/drawings join the list when you open or save in them (in the editor or through an agent), and are found again by scanning the roots below.",
+            s.projects.projects.len(),
+            if s.projects.projects.len() == 1 { "" } else { "s" }
+        ),
+    ));
+    let scan_on = s.settings.project_scan_enabled;
+    section = section.child(
+        row()
+            .w_full()
+            .gap(10.0)
+            .items_center()
+            .child(
+                col()
+                    .gap(2.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(text("Scan for projects in the background").font(p.font_body()).color(p.ink))
+                    .child(super::muted_wrap(
+                        p,
+                        "On launch, look under the folders below for .crtalo/drawings (hidden, dependency, build and linked folders are skipped). Saves at once.",
+                    )),
+            )
+            .child(
+                button(p, if scan_on { "On" } else { "Off" }, scan_on)
+                    .key("settings-project-scan")
+                    .label("Scan home folders for Crtalo projects in the background")
+                    .help("Toggle the background project scan; saves immediately")
+                    .on_press(|s: &mut AppState| s.toggle_project_scan()),
+            ),
+    );
+    let effective = crate::app::projects::effective_scan_roots(&s.settings.project_scan_roots);
+    let mut roots_row = row()
+        .key("settings-project-roots")
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .child(small(p, "Scan roots"));
+    for (root, label, key) in [
+        ("~/dev", "~/dev", "settings-project-root-dev"),
+        (
+            "~/Documents",
+            "~/Documents",
+            "settings-project-root-documents",
+        ),
+        ("~/Desktop", "~/Desktop", "settings-project-root-desktop"),
+    ] {
+        let included = effective.iter().any(|r| r == root);
+        roots_row = roots_row.child(
+            button(p, label, included)
+                .key(key)
+                .label(format!("Scan {root} for projects"))
+                .on_press(move |s: &mut AppState| s.toggle_project_scan_root(root)),
+        );
+    }
+    section = section
+        .child(roots_row)
+        .child(
+            row().w_full().gap(8.0).child(
+                button(p, "Scan now", false)
+                    .key("settings-project-scan-now")
+                    .help("Scan the folders above for projects now; the Projects panel (bottom left) lists what is found")
+                    .grow(1.0)
+                    .h(34.0)
+                    .on_press(|s: &mut AppState| {
+                        s.scan_projects_now();
+                        s.status = "Scanning home folders for projects…".into();
+                    }),
+            ),
+        );
     section
 }
 
@@ -2013,7 +2086,10 @@ fn theme_section(s: &AppState, p: &Palette) -> El {
                         .key("settings-theme-current")
                         .truncate(),
                     )
-                    .child(super::muted_wrap(p, "Auto follows Omarchy, else system light or dark")),
+                    .child(super::muted_wrap(
+                        p,
+                        "Auto follows Omarchy, else system light or dark",
+                    )),
             )
             .child(
                 button(
@@ -2110,15 +2186,20 @@ fn theme_chooser(s: &AppState, p: &Palette) -> El {
         .gap(6.0)
         .w_full()
         .child(
-            super::single_line_input(p, &s.settings_theme_search, "settings-theme-search", "Search themes")
-                .placeholder("Search themes…", p.muted)
-                .on_edit(settings_theme_search_edit)
-                .on_input_key(close_theme_chooser_on_escape)
-                .w_full()
-                .h(34.0)
-                .padding(7.0)
-                .radius(6.0)
-                .fill(p.wash),
+            super::single_line_input(
+                p,
+                &s.settings_theme_search,
+                "settings-theme-search",
+                "Search themes",
+            )
+            .placeholder("Search themes…", p.muted)
+            .on_edit(settings_theme_search_edit)
+            .on_input_key(close_theme_chooser_on_escape)
+            .w_full()
+            .h(34.0)
+            .padding(7.0)
+            .radius(6.0)
+            .fill(p.wash),
         )
         .child(list)
 }

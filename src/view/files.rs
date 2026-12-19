@@ -6,7 +6,7 @@ use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::AppState;
 use crate::app::files::{
     self, EXTERNAL_LINK_KEY, EXTERNAL_NAME_KEY, Entry, FILTER_KEY, FilesDialog, FilesMode,
-    NAME_KEY, NEW_FOLDER_KEY, PATH_KEY, Preview,
+    NAME_KEY, NEW_FOLDER_KEY, PATH_KEY, Preview, SavePlace,
 };
 use crate::assets::{Assets, Picture};
 use crate::shortcut_text::shortcut_label;
@@ -80,7 +80,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         })
         .child(header);
     if !open {
-        card = card.child(name_row(d, p));
+        card = card.child(name_row(d, p)).child(save_place_row(d, p));
     }
     if !d.external_mode {
         card = card.child(nav_row(d, p));
@@ -170,6 +170,30 @@ fn name_row(d: &FilesDialog, p: &Palette) -> El {
                 .on_submit(|s: &mut AppState, _| s.files_confirm()),
         )
         .child(small(p, files::EXTENSION))
+}
+
+/// Save As: where the drawing goes — the project's drawings folder, this folder, or the
+/// Drawings subfolder — plus the sidebar's "Other folder" for anywhere else.
+fn save_place_row(d: &FilesDialog, p: &Palette) -> El {
+    let mut row = row()
+        .key("files-save-place")
+        .w_full()
+        .center_y()
+        .gap(6.0)
+        .child(small(p, "Save in"));
+    for (place, key) in [
+        (SavePlace::ProjectDrawings, "files-save-place-project"),
+        (SavePlace::CurrentFolder, "files-save-place-current"),
+        (SavePlace::DrawingsFolder, "files-save-place-drawings"),
+    ] {
+        row = row.child(
+            button(p, place.label(), d.save_place == place)
+                .key(key)
+                .label(format!("Save in {}", place.label()))
+                .on_press(move |s: &mut AppState| s.files_set_save_place(place)),
+        );
+    }
+    row
 }
 
 fn nav_row(d: &FilesDialog, p: &Palette) -> El {
@@ -358,16 +382,13 @@ fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                     .label(label.clone())
                     .help("Merge or diff with this open drawing tab")
                     .focusable(true)
-                    .on_press(move |s: &mut AppState| match s.merge_open_image(i, compare) {
-                        Ok(()) => s.close_files(),
-                        Err(e) => s.files_error(e),
-                    })
-                    .child(
-                        text(label)
-                            .font(type_::BODY)
-                            .color(p.ink)
-                            .truncate(),
-                    ),
+                    .on_press(
+                        move |s: &mut AppState| match s.merge_open_image(i, compare) {
+                            Ok(()) => s.close_files(),
+                            Err(e) => s.files_error(e),
+                        },
+                    )
+                    .child(text(label).font(type_::BODY).color(p.ink).truncate()),
             );
         }
         list = list.child(el().h(8.0));
@@ -485,6 +506,19 @@ fn main(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
         .w_full()
         .center_y()
         .child(small(p, format!("IN {}", folder_name.to_uppercase())).grow(1.0));
+    // A project folder surfaces its `.crtalo/drawings` thumbnails below; say so.
+    if open
+        && let Some(root) = crate::app::projects::project_root_for_folder(&d.folder)
+        && d.folder != crate::app::projects::drawings_folder(&root)
+        && crate::app::projects::drawing_count(&crate::app::projects::drawings_folder(&root)) > 0
+    {
+        heading = heading.child(
+            text("Project drawings · shown below")
+                .key("files-project-note")
+                .font(p.font_label())
+                .color(p.accent),
+        );
+    }
     if !open && d.new_folder.is_none() {
         heading = heading.child(
             button(p, "New folder", false)
@@ -812,7 +846,7 @@ fn entry_row(
     } else {
         files::human_bytes(entry.bytes)
     };
-    row()
+    let mut row_el = row()
         .key(format!("files-row-{i}"))
         .w_full()
         .px(10.0)
@@ -848,7 +882,27 @@ fn entry_row(
                 })
                 .truncate()
                 .grow(1.0),
-        )
+        );
+    if let Some(badge) = &entry.badge {
+        row_el = row_el.child(
+            text(badge.clone())
+                .key(format!("files-badge-{i}"))
+                .font(p.font_label())
+                .color(p.accent)
+                .nowrap(),
+        );
+        if let Some(jump) = &entry.jump {
+            let target = jump.clone();
+            row_el = row_el.child(
+                button(p, "Open drawings", false)
+                    .key(format!("files-jump-{i}"))
+                    .label(format!("Open the project drawings in {}", entry.label))
+                    .help("Jump straight to this project's drawings folder")
+                    .on_press(move |s: &mut AppState| s.files_go(target.clone())),
+            );
+        }
+    }
+    row_el
         .child(small(p, when).w(110.0))
         .child(small(p, size).w(140.0))
 }
