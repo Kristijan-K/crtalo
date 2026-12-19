@@ -26,6 +26,7 @@ const PACKS: &[&str] = &[
     "cloud",
     "kubernetes",
     "aws",
+    "azure",
 ];
 const HANDS: &[&str] = &["clean", "careful", "sketch", "loose"];
 
@@ -90,6 +91,13 @@ fn config(id: &str) -> SheetConfig {
             max_h: 90.0,
         },
         "aws" => SheetConfig {
+            columns: 5,
+            tile_w: 240,
+            tile_h: 190,
+            max_w: 90.0,
+            max_h: 90.0,
+        },
+        "azure" => SheetConfig {
             columns: 5,
             tile_w: 240,
             tile_h: 190,
@@ -414,8 +422,8 @@ fn build_sheet(pack: &Value, hand: &str) -> BuiltSheet {
         let size = shape["size"].as_array().unwrap();
         let natural_w = size[0].as_f64().unwrap() as f32;
         let natural_h = size[1].as_f64().unwrap() as f32;
-        // Cloud boundary frames, the Kubernetes namespace and the AWS boundary frames are
-        // large containers: show them big enough that their titles and emblems fit.
+        // Cloud boundary frames, the Kubernetes namespace and the AWS/Azure boundary
+        // frames are large containers: show them big enough that their titles and emblems fit.
         let (fit_w, fit_h) = if id == "cloud" && shape_id.ends_with("-boundary") {
             (240.0_f32, 152.0_f32)
         } else if (id == "kubernetes" && shape_id == "namespace")
@@ -423,6 +431,11 @@ fn build_sheet(pack: &Value, hand: &str) -> BuiltSheet {
                 && matches!(
                     shape_id,
                     "account" | "region" | "availability-zone" | "vpc" | "subnet"
+                ))
+            || (id == "azure"
+                && matches!(
+                    shape_id,
+                    "subscription" | "resource-group" | "region" | "vnet" | "subnet"
                 ))
         {
             (220.0_f32, 130.0_f32)
@@ -739,6 +752,11 @@ fn kubernetes_shapes_render_in_every_hand() {
 #[test]
 fn aws_shapes_render_in_every_hand() {
     render_every_shape_in_every_hand("aws");
+}
+
+#[test]
+fn azure_shapes_render_in_every_hand() {
+    render_every_shape_in_every_hand("azure");
 }
 
 #[test]

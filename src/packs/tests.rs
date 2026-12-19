@@ -1,6 +1,6 @@
 //! Shape-pack format, registry, search, install/remove, build tool and CLI tests.
 
-use super::format::{LabelAt, MAX_SVG_BYTES, PortsPreset, ShapeType};
+use super::format::{LabelAt, MAX_SVG_BYTES, Paint, PortsPreset, ShapeType};
 use super::*;
 use crate::ai::{IconLook, Settings};
 use serde_json::{Value, json};
@@ -1214,4 +1214,106 @@ fn aws_pack_is_bundled_and_searchable() {
         vpc.label.label_box.is_some(),
         "VPC frame has an inside label box"
     );
+}
+
+#[test]
+fn azure_pack_is_bundled_and_searchable() {
+    let root = temp_root("azure-search");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (pack, shape) = registry
+        .shape("azure", "blob-storage")
+        .expect("bundled Azure blob storage");
+    assert_eq!(pack.meta.name, "Azure");
+    assert_eq!(pack.source, PackSource::Bundled);
+    assert_eq!(
+        pack.meta.tokens.get("azure").map(String::as_str),
+        Some("#d5eff4")
+    );
+    assert_eq!(shape.ports.list().len(), 4);
+    assert_eq!(
+        shape.style.as_ref().map(|s| s.fill.as_str()),
+        Some("$azure")
+    );
+    let only = Filter::pack("azure");
+    let queue = registry.search("queue", &only, 10);
+    assert!(
+        queue
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "azure" && s.id == "service-bus"),
+        "search queue -> {queue:?}"
+    );
+    let buckets = registry.search("bucket", &only, 10);
+    assert!(
+        buckets
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "azure" && s.id == "blob-storage"),
+        "search bucket -> {buckets:?}"
+    );
+    let functions = registry.search("serverless", &only, 10);
+    assert!(
+        functions.iter().any(|(p, s, _)| {
+            p.meta.id == "azure" && (s.id == "functions" || s.id == "container-apps")
+        }),
+        "search serverless -> {functions:?}"
+    );
+    let frames = registry.search("virtual network", &only, 10);
+    assert!(
+        frames
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "azure" && s.id == "vnet"),
+        "search virtual network -> {frames:?}"
+    );
+}
+
+#[test]
+fn azure_services_have_distinct_glyphs() {
+    let root = temp_root("azure-glyphs");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (_, pack) = registry
+        .packs
+        .iter()
+        .find(|loaded| loaded.meta.id == "azure")
+        .map(|loaded| (&loaded.meta, loaded))
+        .expect("bundled Azure pack");
+    let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    let frames = ["subscription", "resource-group", "region", "vnet", "subnet"];
+    for shape in &pack.shapes {
+        let outline = shape.parts.first().expect("first part");
+        // Every glyph after the badge/frame outline must be unique to its service.
+        let glyph: String = shape
+            .parts
+            .iter()
+            .skip(1)
+            .map(|part| part.d.as_str())
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(!glyph.is_empty(), "azure/{} has no glyph parts", shape.id);
+        assert!(
+            seen.insert(glyph.clone(), shape.id.as_str()).is_none(),
+            "azure/{} reuses the glyph of {}",
+            shape.id,
+            seen[&glyph]
+        );
+        if frames.contains(&shape.id.as_str()) {
+            assert_eq!(
+                outline.paint,
+                Paint::Fill,
+                "azure/{} frame starts with its tinted fill",
+                shape.id
+            );
+        } else {
+            assert_eq!(
+                outline.paint,
+                Paint::Outline,
+                "azure/{} starts with its badge outline",
+                shape.id
+            );
+        }
+    }
+    assert_eq!(pack.shapes.len(), 40, "Azure pack shape count");
+    let (_, frame) = registry
+        .shape("azure", "subscription")
+        .expect("Azure subscription frame");
+    assert_eq!(frame.label.at, LabelAt::Inside);
+    assert!(frame.label.label_box.is_some());
 }
