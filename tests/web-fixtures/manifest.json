@@ -1,0 +1,57 @@
+{
+ "asset": "sha256-fbd700f2445193740e3b93a78644216aa05fd8b9f2784a62bf7bcb7e75d2efb1.png",
+ "asset_bytes": 326,
+ "asset_sha256": "fbd700f2445193740e3b93a78644216aa05fd8b9f2784a62bf7bcb7e75d2efb1",
+ "files": {
+  "web-dense.crtalo.json": {
+   "bytes": 183711,
+   "components": 0,
+   "elements": 1000,
+   "ids": [
+    "arr0",
+    "arr1",
+    "arr2",
+    "arr3",
+    "arr4",
+    "arr5",
+    "arr6",
+    "arr7",
+    "arr8",
+    "arr9",
+    "arr10",
+    "arr11"
+   ],
+   "kinds": {
+    "arrow": 199,
+    "diamond": 266,
+    "ellipse": 267,
+    "image": 1,
+    "rect": 267
+   },
+   "sha256": "8fc2b78b01ee9e6d75a35b1ce1e7382b2f19ef30c4e633eec53a2ccfcddf6dfc"
+  },
+  "web-small.crtalo.json": {
+   "bytes": 4544,
+   "components": 1,
+   "elements": 14,
+   "ids": [
+    "bound-arrow",
+    "stroke",
+    "inst-a-root",
+    "inst-a-dot",
+    "inst-b-root",
+    "inst-b-dot",
+    "transparent-img"
+   ],
+   "kinds": {
+    "arrow": 1,
+    "ellipse": 3,
+    "freehand": 1,
+    "image": 1,
+    "rect": 7,
+    "text": 1
+   },
+   "sha256": "81510ce4258035550df0cb22c70710a44cf7a5995b73fcddbee9a0538e3db898"
+  }
+ }
+}

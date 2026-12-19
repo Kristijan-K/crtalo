@@ -1,0 +1,3 @@
+# Generated drawings and native reference captures: regenerate, do not commit.
+generated/
+__pycache__/
