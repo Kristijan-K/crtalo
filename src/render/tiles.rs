@@ -22,9 +22,10 @@
 //!   slices on either side of it keep their textures.
 
 use super::{
-    RenderContext, Theme, append_batched_vector_clipped, can_batch_vector, element_fingerprint,
-    is_pixels_element, is_wash, paint_order, picture_pixels, picture_slot,
-    render_element_into_tile, render_element_into_tile_clipped, replay_cursor,
+    Pictures, RenderContext, Theme, append_batched_vector_clipped, can_batch_vector,
+    element_fingerprint_pictures, image_pictures, is_pixels_element, is_wash, paint_order,
+    picture_pixels, picture_slot, render_element_into_tile_clipped_pictures,
+    render_element_into_tile_pictures, replay_cursor,
 };
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
@@ -104,22 +105,26 @@ struct Prepared {
     /// The element's own paths in world units.
     strokes: Vec<Vec<Point>>,
     /// The image to draw, for the one kind that paints pixels.
-    picture: Option<Picture>,
+    picture: Option<Pictures>,
     /// The Markdown card's scroll, when the live window asked for one.
     scroll: Option<f32>,
     /// Why a linked chart cannot resolve, so it draws its error card.
     link_error: Option<String>,
     /// The same value the full renderer memoizes this element's drawing under.
     fingerprint: u64,
+    /// Element boxes at a connector's ends, so end labels avoid their target like exports.
+    end_boxes: [Option<[f32; 4]>; 2],
 }
 
-/// One distinct picture a snapshot draws: its asset, colour swaps and raster size, and the
-/// slot key it is held under in Snapshot::pictures.
+/// One distinct picture a snapshot draws: its asset, colour swaps, raster size and obscure
+/// regions, and the slot key it is held under in Snapshot::pictures.
 #[derive(Clone)]
 struct ImageSlot {
     asset: String,
     colors: Vec<crate::scene::ColorSwap>,
     px: u32,
+    natural: [f32; 2],
+    obscure: Vec<crate::scene::Obscure>,
     slot: String,
 }
 
@@ -137,7 +142,7 @@ struct Snapshot {
     only: Option<HashSet<String>>,
     exclude: HashSet<String>,
     /// Every image the document refers to, looked up once per snapshot.
-    pictures: HashMap<String, Picture>,
+    pictures: HashMap<String, Pictures>,
     /// The distinct picture slots above, with what to ask Assets for each: the fast gate
     /// re-asks only these (never a scan of every element) to learn whether a picture that
     /// was still decoding has landed since this snapshot was taken.
@@ -566,7 +571,7 @@ impl TileSource {
         // still rebuilds), and cloning the document or recomputing paint ranks (the
         // snapshot's Rc and ranks are reused below). A range-only change shifts the mounted
         // window incrementally, building just the entering tiles.
-        let mut refreshed: Option<(HashMap<String, Picture>, Vec<ImageSlot>)> = None;
+        let mut refreshed: Option<(HashMap<String, Pictures>, Vec<ImageSlot>)> = None;
         {
             let mut state = self.state.borrow_mut();
             let matches = !state.overview
@@ -602,9 +607,14 @@ impl TileSource {
                     let mut pictures = HashMap::with_capacity(slots.len());
                     let mut changed = false;
                     for (slot, old) in slots.iter().zip(&old_words) {
-                        let fresh = context
-                            .assets
-                            .picture_as(&slot.asset, &slot.colors, slot.px);
+                        let fresh = image_pictures(
+                            context.assets,
+                            &slot.asset,
+                            &slot.colors,
+                            slot.px,
+                            slot.natural,
+                            &slot.obscure,
+                        );
                         let picture = preserve_ready(
                             state
                                 .snapshot
@@ -1441,7 +1451,7 @@ pub fn active_layer(
             .scroll
             .and_then(|scrolls| scrolls.get(&element.id).copied());
         let picture = drawable_picture(&element, zoom, context.assets);
-        let fingerprint = element_fingerprint(
+        let fingerprint = element_fingerprint_pictures(
             &element,
             &theme,
             zoom,
@@ -1451,7 +1461,12 @@ pub fn active_layer(
             document.version,
             context.mine,
         );
-        children.push(render_element_into_tile(
+        let end_boxes = if geometry::is_connector(&element) {
+            geometry::connector_end_boxes(&index, &element)
+        } else {
+            [None, None]
+        };
+        children.push(render_element_into_tile_pictures(
             &element,
             &strokes,
             [0.0, 0.0],
@@ -1464,6 +1479,7 @@ pub fn active_layer(
             link_error,
             fingerprint,
             "active",
+            end_boxes,
         ));
     }
     el().key("active-layer")
@@ -1486,10 +1502,11 @@ fn needs_index(element: &Element) -> bool {
 struct ActiveItem<'a> {
     element: Cow<'a, Element>,
     strokes: Vec<Vec<Point>>,
-    picture: Option<Picture>,
+    picture: Option<Pictures>,
     scroll: Option<f32>,
     link_error: Option<String>,
     fingerprint: u64,
+    end_boxes: [Option<[f32; 4]>; 2],
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1502,7 +1519,7 @@ fn prepare_active_item<'a>(
     theme: &Theme,
     zoom: f32,
 ) -> ActiveItem<'a> {
-    let (element, link_error, strokes) = if needs_index(stored) {
+    let (element, link_error, strokes, end_boxes) = if needs_index(stored) {
         let idx = index.get_or_insert_with(|| Index::new(document));
         let (element, link_error) = resolve(idx, stored);
         let strokes = if geometry::is_path(&element) {
@@ -1510,20 +1527,25 @@ fn prepare_active_item<'a>(
         } else {
             Vec::new()
         };
-        (Cow::Owned(element), link_error, strokes)
+        let end_boxes = if geometry::is_connector(&element) {
+            geometry::connector_end_boxes(idx, &element)
+        } else {
+            [None, None]
+        };
+        (Cow::Owned(element), link_error, strokes, end_boxes)
     } else {
         let strokes = if geometry::is_path(stored) {
             geometry::draw_paths(empty_index, stored)
         } else {
             Vec::new()
         };
-        (Cow::Borrowed(stored), None, strokes)
+        (Cow::Borrowed(stored), None, strokes, [None, None])
     };
     let scroll = context
         .scroll
         .and_then(|scrolls| scrolls.get(&element.id).copied());
     let picture = drawable_picture(element.as_ref(), zoom, context.assets);
-    let fingerprint = element_fingerprint(
+    let fingerprint = element_fingerprint_pictures(
         element.as_ref(),
         theme,
         zoom,
@@ -1540,6 +1562,7 @@ fn prepare_active_item<'a>(
         scroll,
         link_error,
         fingerprint,
+        end_boxes,
     }
 }
 
@@ -1647,7 +1670,7 @@ pub fn active_rigid_layer(
             item.element.x.to_bits().hash(&mut rigid_hash);
             item.element.y.to_bits().hash(&mut rigid_hash);
             item.element.style.opacity.to_bits().hash(&mut rigid_hash);
-            children.push(render_element_into_tile(
+            children.push(render_element_into_tile_pictures(
                 item.element.as_ref(),
                 &item.strokes,
                 tile_origin,
@@ -1660,6 +1683,7 @@ pub fn active_rigid_layer(
                 item.link_error,
                 item.fingerprint,
                 "active-rigid",
+                item.end_boxes,
             ));
         }
         let cached = el()
@@ -1678,7 +1702,7 @@ pub fn active_rigid_layer(
 
     let mut children = Vec::with_capacity(items.len());
     for item in items {
-        children.push(render_element_into_tile(
+        children.push(render_element_into_tile_pictures(
             item.element.as_ref(),
             &item.strokes,
             [0.0, 0.0],
@@ -1691,6 +1715,7 @@ pub fn active_rigid_layer(
             item.link_error,
             item.fingerprint,
             "active-rigid",
+            item.end_boxes,
         ));
     }
     el().key("active-rigid-layer")
@@ -1736,7 +1761,7 @@ pub fn active_dependents_layer(
             &theme,
             zoom,
         );
-        children.push(render_element_into_tile(
+        children.push(render_element_into_tile_pictures(
             item.element.as_ref(),
             &item.strokes,
             [0.0, 0.0],
@@ -1749,6 +1774,7 @@ pub fn active_dependents_layer(
             item.link_error,
             item.fingerprint,
             "active-dep",
+            item.end_boxes,
         ));
     }
     el().key("active-dependents-layer")
@@ -1757,12 +1783,21 @@ pub fn active_dependents_layer(
 }
 
 /// The picture an element draws, for the one kind that paints one.
-fn drawable_picture(element: &Element, zoom: f32, assets: &Assets) -> Option<Picture> {
+fn drawable_picture(element: &Element, zoom: f32, assets: &Assets) -> Option<Pictures> {
     element
         .image
         .as_ref()
         .filter(|_| element.kind == "image")
-        .map(|image| assets.picture_as(&image.asset, &image.colors, picture_pixels(element, zoom)))
+        .map(|image| {
+            image_pictures(
+                assets,
+                &image.asset,
+                &image.colors,
+                picture_pixels(element, zoom),
+                image.natural,
+                &image.obscure,
+            )
+        })
 }
 
 /// An element with its linked chart (or its error) and its pin resolved.
@@ -1988,7 +2023,7 @@ fn content_key(
     theme: &Theme,
     tile_zoom: f32,
     tile_px: f32,
-    pictures: &HashMap<String, Picture>,
+    pictures: &HashMap<String, Pictures>,
 ) -> u64 {
     let mut key = DefaultHasher::new();
     doc_fingerprint.hash(&mut key);
@@ -2082,12 +2117,25 @@ fn range_world_rect(range: [i32; 4], world_tile: f32, tile_zoom: f32) -> [f32; 4
     ]
 }
 
-/// Never downgrade an already-`Ready` picture back to `Loading` while it stays in the visible set.
-fn preserve_ready(prev: Option<&Picture>, fresh: Picture) -> Picture {
-    match (prev, &fresh) {
-        (Some(ready @ Picture::Ready(_)), Picture::Loading) => ready.clone(),
-        _ => fresh,
-    }
+/// Never downgrade an already-`Ready` picture to `Loading` while it stays in the visible set.
+fn preserve_ready(prev: Option<&Pictures>, fresh: Pictures) -> Pictures {
+    let Some(prev) = prev else {
+        return fresh;
+    };
+    let processed = match (&prev.processed, &fresh.processed) {
+        (Picture::Ready(_), Picture::Loading) => prev.processed.clone(),
+        _ => fresh.processed,
+    };
+    let plain = match (&prev.plain, &fresh.plain) {
+        (Some(Picture::Ready(_)), Some(Picture::Loading)) => prev.plain.clone(),
+        _ => fresh.plain,
+    };
+    let plain = if matches!(processed, Picture::Ready(_)) {
+        None
+    } else {
+        plain
+    };
+    Pictures { processed, plain }
 }
 
 /// Look up every distinct image slot intersecting `range`, preserving any `Ready` picture from
@@ -2099,8 +2147,8 @@ fn lookup_pictures_in_range(
     range: [i32; 4],
     world_tile: f32,
     tile_zoom: f32,
-    prev_pictures: Option<&HashMap<String, Picture>>,
-) -> (HashMap<String, Picture>, Vec<ImageSlot>) {
+    prev_pictures: Option<&HashMap<String, Pictures>>,
+) -> (HashMap<String, Pictures>, Vec<ImageSlot>) {
     let mut candidates = Vec::new();
     doc_cache.query_rect(
         range_world_rect(range, world_tile, tile_zoom),
@@ -2117,15 +2165,22 @@ fn lookup_pictures_in_range(
             let px = picture_pixels(element, tile_zoom);
             let slot = picture_slot(image, px);
             if let std::collections::hash_map::Entry::Vacant(vacant) = pictures.entry(slot) {
-                let fresh = assets.picture_as(&image.asset, &image.colors, px);
-                let picture = preserve_ready(
-                    prev_pictures.and_then(|prev| prev.get(vacant.key())),
-                    fresh,
+                let fresh = image_pictures(
+                    assets,
+                    &image.asset,
+                    &image.colors,
+                    px,
+                    image.natural,
+                    &image.obscure,
                 );
+                let picture =
+                    preserve_ready(prev_pictures.and_then(|prev| prev.get(vacant.key())), fresh);
                 image_slots.push(ImageSlot {
                     asset: image.asset.clone(),
                     colors: image.colors.clone(),
                     px,
+                    natural: image.natural,
+                    obscure: image.obscure.clone(),
                     slot: vacant.key().clone(),
                 });
                 vacant.insert(picture);
@@ -2135,19 +2190,29 @@ fn lookup_pictures_in_range(
     (pictures, image_slots)
 }
 
-/// One image's load state as a word.
-fn picture_word(picture: &Picture) -> u64 {
+/// One image's load state as a word, counting the fail-closed fallback picture too.
+fn picture_word(pictures: &Pictures) -> u64 {
     let mut word = DefaultHasher::new();
-    match picture {
-        Picture::Loading => 1u8.hash(&mut word),
-        Picture::Ready(image) => {
-            2u8.hash(&mut word);
-            image.id().hash(&mut word);
+    fn state(picture: &Picture, word: &mut DefaultHasher) {
+        match picture {
+            Picture::Loading => 1u8.hash(word),
+            Picture::Ready(image) => {
+                2u8.hash(word);
+                image.id().hash(word);
+            }
+            Picture::Broken(why) => {
+                3u8.hash(word);
+                why.hash(word);
+            }
         }
-        Picture::Broken(why) => {
-            3u8.hash(&mut word);
-            why.hash(&mut word);
+    }
+    state(&pictures.processed, &mut word);
+    match &pictures.plain {
+        Some(plain) => {
+            1u8.hash(&mut word);
+            state(plain, &mut word);
         }
+        None => 0u8.hash(&mut word),
     }
     word.finish()
 }
@@ -2280,7 +2345,7 @@ fn prepare_element(snapshot: &Snapshot, index: &Index, i: usize) -> Prepared {
             let px = picture_pixels(&element, snapshot.tile_zoom);
             snapshot.pictures.get(&picture_slot(image, px)).cloned()
         });
-    let fingerprint = element_fingerprint(
+    let fingerprint = element_fingerprint_pictures(
         &element,
         &snapshot.theme,
         snapshot.tile_zoom,
@@ -2290,6 +2355,11 @@ fn prepare_element(snapshot: &Snapshot, index: &Index, i: usize) -> Prepared {
         snapshot.document.version,
         snapshot.mine.as_ref(),
     );
+    let end_boxes = if geometry::is_connector(&element) {
+        geometry::connector_end_boxes(index, &element)
+    } else {
+        [None, None]
+    };
     Prepared {
         element,
         strokes,
@@ -2297,6 +2367,7 @@ fn prepare_element(snapshot: &Snapshot, index: &Index, i: usize) -> Prepared {
         scroll,
         link_error,
         fingerprint,
+        end_boxes,
     }
 }
 
@@ -2363,7 +2434,7 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
             );
         }
         let scope_prefix = if state.overview { "overview" } else { "tile" };
-        children.push(render_element_into_tile_clipped(
+        children.push(render_element_into_tile_clipped_pictures(
             &prepared.element,
             &prepared.strokes,
             entry.origin,
@@ -2377,6 +2448,7 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
             prepared.fingerprint,
             &format!("{scope_prefix}-{}-{}", entry.tx, entry.ty),
             Some(tile_world),
+            prepared.end_boxes,
         ));
     }
     if !batch.is_empty() {
@@ -2656,7 +2728,11 @@ mod scene_cache_tests {
 
         let state = source.state.borrow();
         let keys = &state.by_tile[&(0, 0)];
-        assert_eq!(keys.len(), 3, "expected [vec, 3x img coalesced, vec]: {keys:?}");
+        assert_eq!(
+            keys.len(),
+            3,
+            "expected [vec, 3x img coalesced, vec]: {keys:?}"
+        );
         assert!(state.tiles[&keys[0]].cached);
         assert_eq!(state.tiles[&keys[0]].elements.len(), 1);
         assert_eq!(state.tiles[&keys[0]].elements[0].element.id, "v1");
@@ -2728,7 +2804,7 @@ mod scene_cache_tests {
             assert_eq!(snap.image_slots[0].asset, off_asset);
             assert!(matches!(
                 snap.pictures.get(&snap.image_slots[0].slot),
-                Some(Picture::Ready(_))
+                Some(p) if matches!(p.processed, Picture::Ready(_))
             ));
         }
 
@@ -2766,7 +2842,7 @@ mod scene_cache_tests {
             let snap = state.snapshot.as_ref().unwrap();
             assert!(matches!(
                 snap.pictures.values().next(),
-                Some(Picture::Ready(_))
+                Some(p) if matches!(p.processed, Picture::Ready(_))
             ));
         }
 
@@ -2781,7 +2857,7 @@ mod scene_cache_tests {
             let snap = state.snapshot.as_ref().unwrap();
             assert!(matches!(
                 snap.pictures.values().next(),
-                Some(Picture::Ready(_))
+                Some(p) if matches!(p.processed, Picture::Ready(_))
             ));
         }
 

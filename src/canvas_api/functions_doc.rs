@@ -122,7 +122,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "canvas.picture",
-        "const p = canvas.place({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', at: [40, 200], box: [120, 120] }); canvas.picture({ picture: p.ids[0], action: 'spotlight', rect: [40, 200, 60, 60] }); return canvas.ids()",
+        "const p = canvas.place({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', at: [40, 200], box: [120, 120] }); canvas.picture({ picture: p.ids[0], action: 'spotlight', rect: [40, 200, 60, 60] }); canvas.picture({ picture: p.ids[0], action: 'pixelate', rect: [40, 200, 30, 30], strength: 'strong' }); return canvas.ids()",
     ),
     (
         "canvas.callouts",

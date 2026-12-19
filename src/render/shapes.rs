@@ -725,7 +725,13 @@ fn connector_into(
     shape
 }
 
-pub fn connector(local: &Local, e: &Element, theme: &Theme, strokes: &[Vec<Point>]) -> Vec<El> {
+pub fn connector(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    strokes: &[Vec<Point>],
+    end_boxes: [Option<[f32; 4]>; 2],
+) -> Vec<El> {
     let Some(base) = strokes
         .first()
         .map(|p| p.as_slice())
@@ -757,7 +763,7 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, strokes: &[Vec<Point
         ));
     }
     let origin = [-local.origin[0], -local.origin[1]];
-    for (_, _, placed) in geometry::connector_end_labels(e, None, base) {
+    for (_, _, placed) in geometry::connector_end_labels_with_boxes(e, end_boxes, base) {
         let [x, y] = [placed.at[0] + origin[0], placed.at[1] + origin[1]];
         out.push(
             text::lines(

@@ -1195,7 +1195,7 @@ impl AppState {
             });
             return;
         }
-        if self.image_tool_down(point) {
+        if self.image_tool_down(point, mods.alt) {
             return;
         }
         if self.layout_pick_root_at(point) {

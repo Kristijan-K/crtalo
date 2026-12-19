@@ -1122,6 +1122,7 @@ fn a_tile_element_is_positioned_relative_to_its_tile() {
             None,
             fingerprint,
             "test",
+            [None, None],
         ))
     }
     let mut element = Element::new("rect", 180.0, 150.0);
@@ -2112,6 +2113,7 @@ fn one_tile_element_view(s: &OneTileElement, _cx: &mut Cx<OneTileElement>) -> El
         None,
         s.fingerprint,
         "test",
+        [None, None],
     ))
 }
 
@@ -2381,6 +2383,7 @@ fn an_ink_stroke_batched_into_a_tile_paints_the_same_pixels_as_its_own_node() {
             None,
             index as u64 + 1,
             &format!("pixel-node-{index}"),
+            [None, None],
         );
         let node = el().size(size.0 as f32, size.1 as f32).child(node);
         let batched = paint_pixels(&gpu, batched, size);
@@ -3168,6 +3171,7 @@ fn prewarm_ink_step_and_tile_source_prewarm_hit_exact_tile_ink_keys() {
             fp,
             "prewarm-test",
             None,
+            [None, None],
         );
     }
     assert_eq!(
@@ -3225,6 +3229,7 @@ fn prewarm_ink_step_and_tile_source_prewarm_hit_exact_tile_ink_keys() {
             fp,
             "prewarm-low-test",
             None,
+            [None, None],
         );
     }
     assert_eq!(
@@ -3305,7 +3310,8 @@ fn theme_tokens_and_table_contrast_across_crtalo_and_omarchy() {
         ),
     ];
 
-    let omarchy_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes/omarchy");
+    let omarchy_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes/omarchy");
     let mut entries: Vec<_> = std::fs::read_dir(&omarchy_dir)
         .expect("omarchy themes directory")
         .filter_map(Result::ok)
@@ -3470,5 +3476,58 @@ fn jumped_connectors_render_gaps_and_bridges_in_batches() {
             2,
             None
         )
+    );
+}
+
+#[test]
+fn window_end_labels_use_the_same_target_avoidance_as_export_and_hit_testing() {
+    let mut target = Element::new("rect", 0.0, 0.0);
+    target.id = "tgt".into();
+    (target.x, target.y, target.w, target.h) = (170.0, -20.0, 50.0, 20.0);
+    let mut arrow = Element::new("arrow", 0.0, 0.0);
+    arrow.id = "rel".into();
+    (arrow.x, arrow.y, arrow.w, arrow.h) = (0.0, 0.0, 195.0, 0.0);
+    arrow.points = vec![[0.0, 0.0], [195.0, 0.0]];
+    arrow.bindings = Some(Bindings {
+        start_id: None,
+        end_id: Some("tgt".into()),
+        start_anchor: None,
+        end_anchor: Some(crate::scene::Anchor::At([0.5, 1.0])),
+        start_port: None,
+        end_port: None,
+    });
+    arrow.style.arrow_start = Some(Arrowhead::None);
+    arrow.style.arrow_end = Some(Arrowhead::None);
+    arrow.style.stroke_width = 2.0;
+    arrow.connector = Some(crate::scene::ConnectorExtras {
+        relation: None,
+        start_label: None,
+        end_label: Some("many".into()),
+    });
+    let mut doc = Document::default();
+    doc.elements = vec![target, arrow.clone()];
+    let index = Index::new(&doc);
+    let path = geometry::arrow_points(&doc, &doc.elements[1]);
+    let [(_, _), (default_end, _)] = geometry::end_label_points(&path, [0.0, 0.0]);
+    assert!(default_end[1] < 0.0, "default left side is above the shaft");
+    let boxes = geometry::connector_end_boxes(&index, &doc.elements[1]);
+    assert_eq!(boxes[1], Some([170.0, -20.0, 220.0, 0.0]));
+    let exported = geometry::connector_end_labels(&doc.elements[1], Some(&index), &path);
+    assert_eq!(exported.len(), 1);
+    assert!(
+        exported[0].2.at[1] + exported[0].2.height() / 2.0 > 0.0,
+        "export places the label on the side outside the target box: {:?}",
+        exported[0].2.at
+    );
+    let rt = Canvas::new(doc).runtime();
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("many"))
+        .expect("the end label is drawn as text");
+    assert!(
+        label.rect[1] >= 0.0,
+        "the window places the end label on the same side as export: {:?}",
+        label.rect
     );
 }

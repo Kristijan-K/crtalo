@@ -866,13 +866,39 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
         };
         for i in 0..2 {
             let Some(target) = &targets[i] else { continue };
+            let at = if i == 0 { 0 } else { last };
+            // A smart-grid connector without an explicit anchor stores the port
+            // the router chose on its target. Honour that point (when it still
+            // sits on the target's boundary) instead of forcing the side midpoint,
+            // so several automatic connectors can leave the same side at spaced ports.
+            if e.style.smart_grid
+                && route == Route::Elbow
+                && anchors[i].is_none()
+                && target.rotation == 0.0
+                && target.w > 0.0
+                && target.h > 0.0
+            {
+                let p = points[at];
+                let near_x =
+                    (p[0] - target.x).abs() <= 0.1 || (p[0] - (target.x + target.w)).abs() <= 0.1;
+                let near_y =
+                    (p[1] - target.y).abs() <= 0.1 || (p[1] - (target.y + target.h)).abs() <= 0.1;
+                let in_x = p[0] >= target.x - 0.1 && p[0] <= target.x + target.w + 0.1;
+                let in_y = p[1] >= target.y - 0.1 && p[1] <= target.y + target.h + 0.1;
+                if (near_x && in_y) || (near_y && in_x) {
+                    let neighbor = if i == 0 { points[1] } else { points[last - 1] };
+                    points[at] = p;
+                    outs[i] = Some(axis(p, neighbor));
+                    continue;
+                }
+            }
             let other = if last >= 2 {
                 None
             } else {
                 targets[1 - i].as_deref()
             };
             let end = attach(target, anchors[i].clone(), towards[i], other, route);
-            points[if i == 0 { 0 } else { last }] = end.at;
+            points[at] = end.at;
             outs[i] = end.out;
         }
     }
@@ -1650,13 +1676,34 @@ pub fn connector_end_labels(
     index: Option<&Index>,
     path: &[Point],
 ) -> Vec<(usize, String, crate::render::text::Placed)> {
+    let boxes = index
+        .map(|index| connector_end_boxes(index, e))
+        .unwrap_or([None, None]);
+    connector_end_labels_with_boxes(e, boxes, path)
+}
+
+/// [`connector_end_labels`] with already-resolved target boxes, for renderers that have an
+/// element index without borrowing it. Both ends use the same target avoidance as export and
+/// hit testing.
+pub fn connector_end_labels_with_boxes(
+    e: &Element,
+    boxes: [Option<[f32; 4]>; 2],
+    path: &[Point],
+) -> Vec<(usize, String, crate::render::text::Placed)> {
     let Some(extras) = &e.connector else {
         return Vec::new();
     };
     if extras.start_label.is_none() && extras.end_label.is_none() {
         return Vec::new();
     }
-    let points = connector_end_label_points(index, e, path);
+    let mut reversed = path.to_vec();
+    reversed.reverse();
+    let kinds = heads(e);
+    let trims = [
+        element_head(e, kinds[0], &reversed).trim,
+        element_head(e, kinds[1], path).trim,
+    ];
+    let points = end_label_points_avoiding(path, trims, boxes);
     let mut out = Vec::new();
     for (end, label) in [
         (0usize, extras.start_label.as_deref()),

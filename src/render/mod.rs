@@ -18,7 +18,9 @@ pub(crate) mod text;
 
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
-use crate::scene::{Brush, Document, Element, FillStyle, Hand, Meta, Stage, Style, Viewport};
+use crate::scene::{
+    Brush, ColorSwap, Document, Element, FillStyle, Hand, Meta, Obscure, Stage, Style, Viewport,
+};
 use crate::themes::Chrome;
 use rune::{Color, El, Shape, el};
 use std::cell::RefCell;
@@ -560,6 +562,11 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         } else {
             Vec::new()
         };
+        let end_boxes = if geometry::is_connector(e) {
+            geometry::connector_end_boxes(&index, e)
+        } else {
+            [None, None]
+        };
         // Only a stored element that is not a path, a pin or a chart reaches here with known
         // bounds, and resolving those changes neither the element nor its box.
         let b = fringe(
@@ -600,7 +607,8 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
             zoom,
             local.scroll,
             &strokes,
-            picture.as_ref(),
+            picture.as_ref().map(|p| &p.processed),
+            picture.as_ref().and_then(|p| p.plain.as_ref()),
             document.version,
             context.mine,
         );
@@ -622,6 +630,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                 picture.as_ref(),
                 document.version,
                 context.mine,
+                end_boxes,
             ))
         });
         let opacity = if ink::bakes_element_opacity(e, &theme) {
@@ -640,16 +649,45 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
     root
 }
 
-/// The picture an element draws: only an image reads one, drawn with its colour swaps and at the
-/// size its screen box needs.
-fn picture_of(context: &RenderContext, e: &Element) -> Option<Picture> {
+/// The pictures an image element draws: the processed picture with its obscure regions applied,
+/// and when that one is not ready, the unprocessed picture a card may draw with opaque boxes over
+/// the regions (never the original pixels of the regions themselves).
+#[derive(Clone)]
+pub(crate) struct Pictures {
+    pub processed: Picture,
+    pub plain: Option<Picture>,
+}
+
+/// The picture an element draws: only an image reads one, drawn with its colour swaps, at the
+/// size its screen box needs and with its obscure regions applied.
+fn picture_of(context: &RenderContext, e: &Element) -> Option<Pictures> {
     e.image.as_ref().filter(|_| e.kind == "image").map(|image| {
-        context.assets.picture_as(
+        image_pictures(
+            context.assets,
             &image.asset,
             &image.colors,
             picture_pixels(e, context.viewport.zoom),
+            image.natural,
+            &image.obscure,
         )
     })
+}
+
+/// The processed picture for one asset, plus the unprocessed fallback lookup a card needs while
+/// the processed picture is still decoding or failed. With no obscure regions there is no
+/// fallback: the processed picture is exactly [`Assets::picture_as`].
+pub(crate) fn image_pictures(
+    assets: &Assets,
+    asset: &str,
+    colors: &[ColorSwap],
+    px: u32,
+    natural: [f32; 2],
+    obscure: &[Obscure],
+) -> Pictures {
+    let processed = assets.picture_fx(asset, colors, px, natural, obscure);
+    let plain = (!obscure.is_empty() && !matches!(processed, Picture::Ready(_)))
+        .then(|| assets.picture_as(asset, colors, px));
+    Pictures { processed, plain }
 }
 
 /// The raster size, in pixels, an image element's picture is drawn at for this zoom: its longer
@@ -658,13 +696,15 @@ pub(crate) fn picture_pixels(e: &Element, zoom: f32) -> u32 {
     crate::assets::svg_pixels(e.w.max(e.h) * zoom.max(1e-9) * 2.0)
 }
 
-/// The key a tile snapshot holds an image's picture under: the asset, its colour swaps, and the
-/// raster size. Two images of one asset with different colours or sizes are separate pictures.
+/// The key a tile snapshot holds an image's pictures under: the asset, its colour swaps, its
+/// raster size and its obscure regions. Two images of one asset with different colours, sizes or
+/// obscure regions are separate pictures.
 pub(crate) fn picture_slot(image: &crate::scene::ImageData, px: u32) -> String {
     format!(
-        "{}|{:x}|{px}",
+        "{}|{:x}|{px}|{:x}",
         image.asset,
-        crate::svg_colors::colour_key(&image.colors)
+        crate::svg_colors::colour_key(&image.colors),
+        crate::picture_fx::regions_hash(&image.obscure)
     )
 }
 
@@ -912,6 +952,7 @@ fn tile_scroll(e: &Element, scroll: Option<f32>) -> Option<f32> {
 /// `tile_origin` and drawn at `zoom`. Elements that cannot join a batch (cards, text, labels,
 /// Rune boxes, translucent washes) use this and look exactly as they do in [`document`].
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn render_element_into_tile(
     e: &Element,
     strokes: &[Vec<Point>],
@@ -928,14 +969,54 @@ pub(crate) fn render_element_into_tile(
     // Where this copy is mounted, such as `tile-2-1`. An element can be drawn by more than one
     // tile, and memo ids are not scoped by the tree, so each mounted copy needs its own.
     memo_scope: &str,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> El {
-    render_element_into_tile_clipped(
+    let pictures = picture.cloned().map(|processed| Pictures {
+        processed,
+        plain: None,
+    });
+    render_element_into_tile_pictures(
         e,
         strokes,
         tile_origin,
         zoom,
         theme,
-        picture,
+        pictures.as_ref(),
+        version,
+        mine,
+        scroll,
+        link_error,
+        fingerprint,
+        memo_scope,
+        end_boxes,
+    )
+}
+
+/// Like [`render_element_into_tile`], with both the processed picture and its unprocessed
+/// fail-closed fallback.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_element_into_tile_pictures(
+    e: &Element,
+    strokes: &[Vec<Point>],
+    tile_origin: Point,
+    zoom: f32,
+    theme: &Theme,
+    pictures: Option<&Pictures>,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+    scroll: Option<f32>,
+    link_error: Option<String>,
+    fingerprint: u64,
+    memo_scope: &str,
+    end_boxes: [Option<[f32; 4]>; 2],
+) -> El {
+    render_element_into_tile_clipped_pictures(
+        e,
+        strokes,
+        tile_origin,
+        zoom,
+        theme,
+        pictures,
         version,
         mine,
         scroll,
@@ -943,6 +1024,7 @@ pub(crate) fn render_element_into_tile(
         fingerprint,
         memo_scope,
         None,
+        end_boxes,
     )
 }
 
@@ -950,6 +1032,7 @@ pub(crate) fn render_element_into_tile(
 /// large elements spanning multiple tiles cull sub-polygons, stroke segments, and expanded
 /// chart/timeline sub-elements wholly outside this tile.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn render_element_into_tile_clipped(
     e: &Element,
     strokes: &[Vec<Point>],
@@ -964,6 +1047,47 @@ pub(crate) fn render_element_into_tile_clipped(
     fingerprint: u64,
     memo_scope: &str,
     tile_world: Option<[f32; 4]>,
+    end_boxes: [Option<[f32; 4]>; 2],
+) -> El {
+    let pictures = picture.cloned().map(|processed| Pictures {
+        processed,
+        plain: None,
+    });
+    render_element_into_tile_clipped_pictures(
+        e,
+        strokes,
+        tile_origin,
+        zoom,
+        theme,
+        pictures.as_ref(),
+        version,
+        mine,
+        scroll,
+        link_error,
+        fingerprint,
+        memo_scope,
+        tile_world,
+        end_boxes,
+    )
+}
+
+/// The clipped tile element with the processed picture and its fail-closed fallback.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_element_into_tile_clipped_pictures(
+    e: &Element,
+    strokes: &[Vec<Point>],
+    tile_origin: Point,
+    zoom: f32,
+    theme: &Theme,
+    pictures: Option<&Pictures>,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+    scroll: Option<f32>,
+    link_error: Option<String>,
+    fingerprint: u64,
+    memo_scope: &str,
+    tile_world: Option<[f32; 4]>,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> El {
     let b = fringe(geometry::painted_bounds(e, strokes), zoom);
     let live_size = [
@@ -1012,7 +1136,9 @@ pub(crate) fn render_element_into_tile_clipped(
     // Pure freehand ink is already cached as pre-triangulated `Arc<Area>` pieces in `INK_SHAPES`;
     // attaching its `canvas` directly avoids an extra `rune::memo` wrapper node per tile copy.
     if e.kind == "freehand" && ink::wants_ink(e) && e.label.is_none() {
-        return wrapper.children(element(&local, e, theme, strokes, picture, version, mine));
+        return wrapper.children(element(
+            &local, e, theme, strokes, pictures, version, mine, end_boxes,
+        ));
     }
     let memo_version = match tile_world {
         Some(tw) => {
@@ -1032,7 +1158,9 @@ pub(crate) fn render_element_into_tile_clipped(
         } else {
             body.size(local.size[0], local.size[1])
         };
-        body.children(element(&local, e, theme, strokes, picture, version, mine))
+        body.children(element(
+            &local, e, theme, strokes, pictures, version, mine, end_boxes,
+        ))
     });
     wrapper.child(body)
 }
@@ -1040,6 +1168,7 @@ pub(crate) fn render_element_into_tile_clipped(
 /// The cache key for one element inside a tile: the same value [`document`] memoizes its
 /// drawing under, so a tile redraws exactly when the full render would.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn element_fingerprint(
     e: &Element,
     theme: &Theme,
@@ -1057,6 +1186,32 @@ pub(crate) fn element_fingerprint(
         tile_scroll(e, scroll),
         strokes,
         picture,
+        None,
+        doc_version,
+        mine,
+    )
+}
+
+/// Like [`element_fingerprint`], hashing both the processed picture and its fail-closed fallback.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn element_fingerprint_pictures(
+    e: &Element,
+    theme: &Theme,
+    zoom: f32,
+    scroll: Option<f32>,
+    strokes: &[Vec<Point>],
+    pictures: Option<&Pictures>,
+    doc_version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> u64 {
+    element_version(
+        e,
+        theme,
+        zoom,
+        tile_scroll(e, scroll),
+        strokes,
+        pictures.map(|p| &p.processed),
+        pictures.and_then(|p| p.plain.as_ref()),
         doc_version,
         mine,
     )
@@ -1068,14 +1223,17 @@ fn element(
     e: &Element,
     theme: &Theme,
     strokes: &[Vec<Point>],
-    picture: Option<&Picture>,
+    pictures: Option<&Pictures>,
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> Vec<El> {
     let shadow = cards::elevation(local, e).map(|shadow| turn(shadow, e));
     shadow
         .into_iter()
-        .chain(parts(local, e, theme, strokes, picture, version, mine))
+        .chain(parts(
+            local, e, theme, strokes, pictures, version, mine, end_boxes,
+        ))
         .collect()
 }
 
@@ -1118,9 +1276,10 @@ fn parts(
     e: &Element,
     theme: &Theme,
     strokes: &[Vec<Point>],
-    picture: Option<&Picture>,
+    pictures: Option<&Pictures>,
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> Vec<El> {
     match e.kind.as_str() {
         "freehand" if ink::wants_ink(e) => {
@@ -1141,7 +1300,7 @@ fn parts(
             if strokes.is_empty() {
                 Vec::new()
             } else {
-                shapes::connector(local, e, theme, strokes)
+                shapes::connector(local, e, theme, strokes, end_boxes)
             }
         }
         "ellipse" | "diamond" if ink::wants_hand_shape(e) => {
@@ -1203,10 +1362,16 @@ fn parts(
             .map(|c| turn(c, e))
             .into_iter()
             .collect(),
-        "image" => cards::image(local, e, theme, picture)
-            .map(|c| turn(c, e))
-            .into_iter()
-            .collect(),
+        "image" => cards::image_with_fallback(
+            local,
+            e,
+            theme,
+            pictures.map(|p| &p.processed),
+            pictures.and_then(|p| p.plain.as_ref()),
+        )
+        .map(|c| turn(c, e))
+        .into_iter()
+        .collect(),
         kind if matches!(
             kind,
             "rect" | "ui_button" | "ui_input" | "ui_card" | "ui_modal" | "ui_navbar"
@@ -1346,7 +1511,14 @@ fn expanded_parts(
                     return Vec::new();
                 }
             }
-            element(local, child, theme, &strokes, None, version, mine)
+            let end_boxes = if geometry::is_connector(child) {
+                geometry::connector_end_boxes(&index, child)
+            } else {
+                [None, None]
+            };
+            element(
+                local, child, theme, &strokes, None, version, mine, end_boxes,
+            )
         })
         .collect()
 }
@@ -1427,6 +1599,7 @@ fn element_version(
     scroll: Option<f32>,
     strokes: &[Vec<Point>],
     picture: Option<&Picture>,
+    plain: Option<&Picture>,
     doc_version: u32,
     mine: Option<&crate::ink::HandProfile>,
 ) -> u64 {
@@ -1458,6 +1631,16 @@ fn element_version(
         Some(Picture::Loading) => 1.hash(&mut version),
         Some(Picture::Ready(image)) => image.id().hash(&mut version),
         Some(Picture::Broken(why)) => why.hash(&mut version),
+    }
+    // The fail-closed fallback picture is part of what is drawn too: when it lands while the
+    // processed picture is still loading or broken, the card draws it under opaque region boxes.
+    if let Some(plain) = plain {
+        1u8.hash(&mut version);
+        match plain {
+            Picture::Loading => 1.hash(&mut version),
+            Picture::Ready(image) => image.id().hash(&mut version),
+            Picture::Broken(why) => why.hash(&mut version),
+        }
     }
     version.finish()
 }

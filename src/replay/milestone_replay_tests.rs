@@ -359,7 +359,12 @@ fn shown_picture<'a>(frame: &'a Document, id: &str) -> Option<&'a Element> {
 
 #[test]
 fn a_picture_alone_is_shown_whole_in_every_frame_with_its_redactions() {
-    let pic = picture("pic", vec![[0.0, 0.0, 0.5, 1.0]]);
+    let mut pic = picture("pic", vec![[0.0, 0.0, 0.5, 1.0]]);
+    pic.image.as_mut().unwrap().obscure = vec![crate::scene::Obscure {
+        rect: [0.5, 0.0, 0.5, 1.0],
+        kind: crate::scene::ObscureKind::Pixelate,
+        strength: 0.015,
+    }];
     let doc = doc_of(vec![pic.clone()]);
     let plan = ReplayPlan::new(&doc, Some(6.0), None);
     for step in 0..=30 {

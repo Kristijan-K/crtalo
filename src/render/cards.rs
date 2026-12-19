@@ -931,15 +931,35 @@ fn code_lines(
     out
 }
 
+#[allow(dead_code)]
 pub fn image(local: &Local, e: &Element, theme: &Theme, picture: Option<&Picture>) -> Option<El> {
+    image_with_fallback(local, e, theme, picture, None)
+}
+
+/// Like [`image`], with the unprocessed picture available as a fail-closed fallback while the
+/// processed picture with obscure regions is not ready.
+pub fn image_with_fallback(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    picture: Option<&Picture>,
+    plain: Option<&Picture>,
+) -> Option<El> {
     let z = local.zoom;
     let data = e.image.as_ref()?;
     let (w, h) = (e.w * z, e.h * z);
     let radius = e.style.corner_radius * z;
     let mut out = card(local, e);
-    let pixels = match picture {
-        Some(Picture::Ready(image)) => Some(image.pixels().clone()),
-        _ => None,
+    // The processed picture is what gets drawn. While it is loading or failed, a picture with
+    // obscure regions may draw the unprocessed texture instead, but only under opaque neutral
+    // boxes over every hidden region; the original pixels there are never drawn.
+    let (pixels, obscure_boxes) = match picture {
+        Some(Picture::Ready(image)) => (Some(image.pixels().clone()), false),
+        _ if !data.obscure.is_empty() => match plain {
+            Some(Picture::Ready(image)) => (Some(image.pixels().clone()), true),
+            _ => (None, false),
+        },
+        _ => (None, false),
     };
     match pixels {
         Some(pixels) => {
@@ -955,6 +975,17 @@ pub fn image(local: &Local, e: &Element, theme: &Theme, picture: Option<&Picture
                         .size(fw, fh)
                         .pixels(&pixels),
                 );
+            if obscure_boxes {
+                let fallback = rune::color::hex("#8a8f98").expect("a constant colour");
+                for region in &data.obscure {
+                    let [rx, ry, rw, rh] = region.rect;
+                    window = window.child(
+                        el().absolute((rx - cx) * fw, (ry - cy) * fh)
+                            .size(rw * fw, rh * fh)
+                            .fill(fallback),
+                    );
+                }
+            }
             for [rx, ry, rw, rh] in &data.redact {
                 window = window.child(
                     el().absolute((rx - cx) * fw, (ry - cy) * fh)
@@ -979,7 +1010,15 @@ pub fn image(local: &Local, e: &Element, theme: &Theme, picture: Option<&Picture
             }
             out = out.child(window);
         }
-        None => out = out.child(placeholder(e, theme, picture, z)),
+        None => {
+            let reason = match picture {
+                Some(Picture::Ready(_)) => picture,
+                _ => plain
+                    .filter(|p| matches!(p, Picture::Broken(_)))
+                    .or(picture),
+            };
+            out = out.child(placeholder(e, theme, reason, z));
+        }
     }
     let ink = theme.color(&e.style.stroke);
     if let Some(lw) = shapes::line_width(e, z).filter(|_| ink.a > 0.0) {

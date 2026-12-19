@@ -545,13 +545,74 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
         );
     }
     rate_row = rate_row.child(
-        button(p, "Preview voice", false)
-            .key("presentation-narration-preview")
-            .label("Preview voice")
-            .help("Speak the first narrated scene when a voice engine is configured")
-            .on_press(|s: &mut AppState| s.preview_narration_voice()),
+        button(
+            p,
+            if s.voice_ui.preview_busy {
+                "Speaking\u{2026}"
+            } else {
+                "Preview voice"
+            },
+            false,
+        )
+        .key("presentation-narration-preview")
+        .label("Preview voice")
+        .help("Speak the first narrated scene with the configured voice engine")
+        .on_press(|s: &mut AppState| s.preview_narration_voice()),
     );
-    narration_section = narration_section.child(voice_row).child(rate_row);
+    narration_section = narration_section.child(voice_row);
+    if let Some(message) = &s.voice_ui.presentation_voices_message {
+        narration_section = narration_section.child(
+            small(p, message.clone())
+                .key("presentation-narration-voice-status")
+                .w_full()
+                .wrap(),
+        );
+    } else if s.voice_ui.presentation_voices_loading {
+        narration_section = narration_section.child(
+            small(p, "Loading voices\u{2026}")
+                .key("presentation-narration-voice-status")
+                .w_full()
+                .wrap(),
+        );
+    }
+    if !s.voice_ui.presentation_voices.is_empty() {
+        let current_voice = s.narration_edits.voice.text.trim().to_owned();
+        let mut chips = row().w_full().gap(4.0).flex_wrap().items_center();
+        for (index, voice) in s.voice_ui.presentation_voices.iter().enumerate() {
+            let active = current_voice.eq_ignore_ascii_case(voice.trim());
+            let chosen = voice.clone();
+            chips = chips.child(
+                button(p, voice.clone(), active)
+                    .key(format!("presentation-narration-voice-option-{index}"))
+                    .label(format!("Use voice {voice}"))
+                    .help(format!("Use the voice {voice} for this drawing"))
+                    .px(7.0)
+                    .py(3.0)
+                    .on_press(move |s: &mut AppState| s.set_narration_voice(&chosen)),
+            );
+        }
+        let voice_list = col()
+            .key("presentation-narration-voice-list")
+            .role("listbox")
+            .label("Available voices")
+            .w_full()
+            .max_h(92.0)
+            .radius(7.0)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(chips);
+        narration_section = narration_section.child(voice_list);
+    }
+    narration_section = narration_section.child(rate_row);
+    if let Some(status) = &s.voice_ui.preview_status {
+        narration_section = narration_section.child(
+            small(p, status.clone())
+                .key("presentation-narration-preview-status")
+                .w_full()
+                .wrap(),
+        );
+    }
     if let Some((i, scene)) = preview_index(s).zip(preview) {
         let id = scene.id.clone();
         let name = scene

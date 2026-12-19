@@ -472,9 +472,13 @@ impl AppState {
             // The other agents take their own model name; OpenCode's server and model are kept.
             next.agent_model = model;
         }
+        if self.voice_ui.is_open() {
+            next.voice = Box::new(self.voice_ui.settings_from_edits());
+        }
         match next.save() {
             Ok(()) => {
                 self.settings = next.clone();
+                self.voice_ui.close();
                 if let Some(client) = &mut self.client {
                     client.settings = next;
                 } else {
@@ -505,6 +509,7 @@ impl AppState {
         self.settings_agent = self.settings.agent;
         self.settings_model = TextEdit::new(self.stored_model(self.settings_agent));
         self.settings_server = TextEdit::new(self.settings.server.clone());
+        self.voice_ui.open_from(&self.settings.voice);
         self.model_picker_open = false;
         self.model_search = TextEdit::new("");
         // New themes installed since the window started are listed when Settings opens.
@@ -544,6 +549,7 @@ impl AppState {
         self.modal = Modal::None;
         self.model_picker_open = false;
         self.model_search = TextEdit::new("");
+        self.voice_ui.close();
     }
 
     /// Pick a model in the setup guide, keeping a variant the new model also offers.
@@ -623,6 +629,9 @@ impl AppState {
         }
         // The style board's compile lands here, and the board cache follows the window's file.
         if self.poll_style_board() {
+            changed = true;
+        }
+        if self.poll_voice_ui() {
             changed = true;
         }
         // The template board bar follows the active tab's file and refreshes after a save.

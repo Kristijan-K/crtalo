@@ -463,6 +463,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "import-images" => import_images(tutorial_id),
         "image-crop-spotlight" => image_crop(tutorial_id),
         "image-redact" => image_redact(tutorial_id),
+        "image-blur-pixelate" => image_blur_pixelate(tutorial_id),
         "image-trace" => image_trace(tutorial_id),
         "svg-colours" => svg_colours(tutorial_id),
         "pins" => pins(tutorial_id),
@@ -1718,6 +1719,49 @@ fn image_redact(id: &str) -> Document {
         348.0,
         500.0,
         "Redaction burns the pixels out of the exported file.",
+        13.0,
+    );
+    d
+}
+
+fn image_blur_pixelate(id: &str) -> Document {
+    let mut d = base("Blur or pixelate a picture");
+    picture(&mut d, &id_of(id, "photo"), 90.0, 104.0, 320.0, 230.0);
+    // A mosaic over the picture's right side, the way pixelate hides a face or an email.
+    let shades = [
+        "#748ffc", "#4c6ef5", "#91a7ff", "#5c7cfa", "#9775fa", "#845ef7", "#b197fc", "#7950f2",
+    ];
+    for row in 0..4 {
+        for col in 0..4 {
+            boxed(
+                &mut d,
+                &id_of(id, &format!("mosaic-{row}-{col}")),
+                270.0 + col as f32 * 28.0,
+                144.0 + row as f32 * 28.0,
+                28.0,
+                28.0,
+                shades[(row * 4 + col) % shades.len()],
+                shades[(row * 4 + col) % shades.len()],
+                "",
+            );
+        }
+    }
+    text(
+        &mut d,
+        &id_of(id, "blur-hint"),
+        90.0,
+        344.0,
+        240.0,
+        "Blur softens detail",
+        13.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "pixelate-hint"),
+        270.0,
+        344.0,
+        260.0,
+        "Pixelate turns it to blocks",
         13.0,
     );
     d

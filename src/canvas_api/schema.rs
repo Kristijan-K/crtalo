@@ -3,7 +3,10 @@ use super::Profile;
 use super::registry::ToolDef;
 
 type Tool = ToolDef;
-use crate::scene::{Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, Relation, Route, Stage};
+use crate::scene::{
+    Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, MAX_OBSCURE, MIN_OBSCURE, Relation,
+    Route, Stage,
+};
 use serde_json::{Value, json};
 
 /// The resource crtalo://guide/drawing.
@@ -178,7 +181,7 @@ pub(crate) fn look_tool_entry(_profile: Profile) -> Tool {
         title: "Look at the drawing",
         read_only: true,
         destructive: false,
-        description: r##"See the drawing after the contour, before finishing. crop [x,y,w,h], "drawing", "page", "all", id/group/scene. crops: up to 8 in one call (specs or {crop,label,scale,size,max_px,ids}). contact_sheet:true: one labelled grid of the scenes (columns, scenes:[ids]). before:"base"|image|{document} compares (compare side_by_side|overlay|diff). highlight:[ids] or highlight_changed outlines. problems:[ids,zones|{id|rect,label,code}] crops each, or true crops ids. size/max_px/max_bytes: export resolution within limits. Example: {"crops":["head",[0,0,400,300]],"highlight_changed":true}"##,
+        description: r##"See the drawing. crop [x,y,w,h], "drawing", "page", "all", id/group/scene. crops: up to 8 specs. contact_sheet: labelled grid (columns, scenes). before:"base"|image|{document} with compare side_by_side|overlay|diff. highlight ids or highlight_changed. problems ids/zones/{id|rect,label,code} crops each. size/max_px/max_bytes limit output. Example: {"crops":["head",[0,0,400,300]],"highlight_changed":true}"##,
         schema: object(
             &[],
             json!({
@@ -214,7 +217,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts in place. ids: element ids or group names. recolor sets stamp palette colours by name. In style, font, font_size, align and text_color set text, corner_radius rounds corners, route, head and tail change a connector without detaching it, relation sets its UML meaning and preset (none clears), start_label and end_label set end text, and smart_grid:true implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment and line_jump set smart-grid routing. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size; boolean combines closed shapes (op union|intersect|subtract|xor, ids in order, first is the subject) and answers boolean [{op,results,removed,area}]. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
+        description: r##"Change parts in place. ids: element ids/groups. recolor: stamp palette colours. style: fill, fill_style, label, font, font_size, align, text_color, corner_radius, route, dash, fill_angle, flow, head, tail, relation (UML; none clears), start_label, end_label, brush, color, size, hand, opacity, stage, group; smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump route. Duplicate keeps children/groups/bindings; flip mirrors; match copies size; boolean combines closed shapes (op union|intersect|subtract|xor, first subject) -> [{op,results,removed,area}]. Locked: unlock only, in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
         schema: object(
             &[],
             json!({
@@ -437,7 +440,7 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
         title: "Draw shapes and arrows",
         read_only: false,
         destructive: false,
-        description: r##"Editable shapes and bound arrows. at is top left, box is [width,height]. Use lane with orientation horizontal/vertical; parent a shape to its lane. Use database for a cylinder, erd_table with label and fields [{id,name,type,key}], and {id,field} arrow ends. ERD head/tail cardinalities: 0..1, 1, 0..*, 1..* (one/many remain legacy marks). UML relations: relation presets dash/heads (none clears); start_label/end_label sit at the ends; triangle_open and diamond_open are hollow heads. Smart-grid arrows: smart_grid implies elbow; grid_step 0=document grid; line_spacing, clearance, avoid_crossings, pinned_segment, line_jump and corner_radius style elbows. Arrow flow animates particles. Rearrange fields with diagram. Example: {"shapes":[{"id":"db","kind":"database","at":[100,100],"label":"Database"},{"id":"users","kind":"erd_table","at":[400,100],"label":"Users","fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"db","to":{"id":"users","field":"pk"},"head":"1..*","tail":"1"}]}"##,
+        description: r##"Shapes and bound arrows. at [x,y], box [w,h]. lane: orientation; parent: lane. database: cylinder; erd_table: fields [{id,name,type,key}]; {id,field} binds a field. ERD ends: 0..1, 1, 0..*, 1..* (one/many legacy). UML: relation presets dash/heads (none clears), start_label/end_label at ends, triangle_open/diamond_open hollow. smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump. Example: {"shapes":[{"id":"t","kind":"erd_table","at":[0,0],"fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"t","to":[100,100]}]}"##,
         schema: object(
             &[],
             json!({
@@ -685,17 +688,18 @@ pub(crate) fn generate_image_tool(_profile: Profile) -> Tool {
 pub(crate) fn picture_tool(_profile: Profile) -> Tool {
     Tool {
         name: "picture",
-        title: "Crop, redact, spotlight, trace or reset a picture",
+        title: "Edit a picture",
         read_only: false,
         destructive: false,
-        description: r##"Picture tool actions on one picture, in draw mode only. crop keeps a rectangle; redact turns its rectangle black in SVG, PDF, PNG and MP4 exports (the source picture file is kept, so this is not secure deletion); spotlight dims everything outside a rectangle (it does not hide pixels); trace makes the picture faint and locked so you can draw over it; reset brings back the whole picture. Rectangles are [x,y,w,h] in world units and must lie inside the visible picture. Example: {"picture":"shot1","action":"redact","rect":[420,180,160,24]}"##,
+        description: r##"Picture edits, draw only. crop keeps a rectangle; blur/pixelate obscure one (casual look, not redaction; strength light/medium/strong or 0.006–0.08); redact blackens it in SVG/PDF/PNG/MP4 (source kept, not secure deletion); spotlight dims outside a rectangle; trace fades and locks, on:false restores; reset undoes all. rect [x,y,w,h] world units inside picture. Example: {"picture":"shot1","action":"redact","rect":[420,180,160,24]}"##,
         schema: object(
             &["picture", "action"],
             json!({
                 "picture": text("Id of the picture"),
-                "action": choice(&["crop", "redact", "spotlight", "trace", "reset"]),
-                "rect": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"[x,y,w,h] in world units, inside the picture (crop, redact, spotlight)"},
+                "action": choice(&["crop", "redact", "blur", "pixelate", "spotlight", "trace", "reset"]),
+                "rect": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"[x,y,w,h] world units inside the picture"},
                 "on": {"type":"boolean","description":"trace only: true (default) traces, false restores the picture"},
+                "strength": {"type":["string","number"],"anyOf":[choice(&["light", "medium", "strong"]),{"type":"number","minimum":MIN_OBSCURE,"maximum":MAX_OBSCURE}]},
             }),
         ),
     }
@@ -860,7 +864,7 @@ pub(crate) fn inspect_tool(_profile: Profile) -> Tool {
         title: "Inspect drawing quality",
         read_only: true,
         destructive: false,
-        description: r##"Deterministic quality check of the whole drawing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size. Each finding names its elements, place, severity and a suggested fix; results are paged. Read-only: it changes nothing and spends no revision, direct or as canvas.inspect(args) in a script. Example: {"limit":50,"offset":0} or {"codes":["text_clipped"],"export_width":1600}"##,
+        description: r##"Deterministic quality check: clipped or awkward text, overlapping shapes and labels, connector crossings, uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail lost at export size. Findings name elements, place, severity and suggested fix; paged. Read-only: no revision; works as canvas.inspect(args). Example: {"limit":50,"offset":0} or {"codes":["text_clipped"],"export_width":1600}"##,
         schema: object(
             &[],
             json!({
@@ -1583,8 +1587,7 @@ mod tests {
         // fraction of any cap. The catalogue (every tool's full schema, the list canvas.help reads
         // from inside a program) is the size the caps below hold: about 4,600 bytes of script entry
         // is in both states, and the catalogue measured 72,254 bytes after help/progress and the
-        // on_error pause fields were added (up from 70,912); UML connector relation, end-label and
-        // hollow-head schema fields add about 1,400 bytes.
+        // on_error pause fields were added (up from 70,912).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         let catalogue_size = |p| {
             serde_json::to_string(&super::super::registry::catalogue(p))
@@ -1607,7 +1610,7 @@ mod tests {
         // of headroom over the last measurement.
         let catalogue_headless = catalogue_size(Profile::Headless);
         assert!(
-            catalogue_headless <= 75_500,
+            catalogue_headless <= 74_000,
             "catalogue (every tool's schema): {catalogue_headless}"
         );
         for tool in super::super::registry::catalogue(Profile::Headless) {

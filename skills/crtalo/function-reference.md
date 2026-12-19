@@ -523,17 +523,18 @@ A picture may also come from the drawing's own project folder, `<folder>/.crtalo
 
 Drawing run: `canvas.picture(args)`, without `id` and `revision`.
 
-Crop, redact, spotlight, trace or reset one picture, in draw mode. A redaction is stored on the picture, and SVG, PDF, PNG and MP4 exports draw its area black. The source image file is unchanged, and `reset` can bring the area back, so this is not secure deletion.
+Crop, redact, blur, pixelate, spotlight, trace or reset one picture, in draw mode. A redaction is stored on the picture, and SVG, PDF, PNG and MP4 exports draw its area black. A blurred or pixelated region is also stored on the picture and processed in those exports, but it hides things from a casual look only and is not a redaction. The source image file is unchanged, and `reset` can bring the area back, so this is not secure deletion.
 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
 | `picture` | The id of a picture on the drawing. |
-| `action` | `crop`, `redact`, `spotlight`, `trace` or `reset`. |
-| `rect` | `[x,y,w,h]` in world units for `crop`, `redact` and `spotlight`. It must lie inside the visible picture, at least 1 unit on a side. |
+| `action` | `crop`, `redact`, `blur`, `pixelate`, `spotlight`, `trace` or `reset`. |
+| `rect` | `[x,y,w,h]` in world units for `crop`, `redact`, `blur`, `pixelate` and `spotlight`. It must lie inside the visible picture, at least 1 unit on a side. |
 | `on` | `trace` only: `true` (default) traces, `false` restores the picture. |
+| `strength` | `blur` and `pixelate` only: `light`, `medium` (default), `strong` or a number from 0.006 to 0.08. |
 
-Answer: as for `draw`, plus `picture`: `id`, `action`, `changed`, the current `crop`, `redactions` count, `spotlight`, `traced` and `locked`, and `source_file` (`unchanged`). A locked picture refuses every action except restoring its own trace.
+Answer: as for `draw`, plus `picture`: `id`, `action`, `changed`, the current `crop`, `redactions` count, `obscured` count, `spotlight`, `traced` and `locked`, and `source_file` (`unchanged`). A locked picture refuses every action except restoring its own trace.
 
 ### `canvas.stamps` and `crtalo.stamps`
 

@@ -68,6 +68,7 @@ mod theme;
 pub mod timeline;
 pub(crate) mod tutorial_state;
 pub mod updates;
+pub mod voice_ui;
 pub(crate) mod workspace_leases;
 
 use crate::scene_frame::{self, SceneReplay};
@@ -314,6 +315,8 @@ pub struct AppState {
     /// Window-only narration edit buffers for Presentation settings (boxed: two text edits are
     /// large, and AppState is moved by value in hot paths).
     pub narration_edits: Box<NarrationEdits>,
+    /// Settings > Voice draft, presentation voice picker and preview status.
+    pub voice_ui: Box<voice_ui::VoiceUi>,
     /// Whether the style panel's "More" group is open.
     pub style_more: bool,
     paste_intent: PasteIntent,
@@ -327,6 +330,8 @@ pub struct AppState {
     pub(crate) paste_as_menu: Option<Vec<paste_route::PasteAsOption>>,
     /// The image tool: what a drag over the selected picture does, and a crop waiting for Enter.
     pub image_tool: annotate::ImageTool,
+    /// Strength of new blur and pixelate regions (session only, default medium).
+    pub obscure_strength: f32,
     /// Search and selection within the window-local tutorial library.
     pub tutorials: tutorial_state::TutorialState,
     /// The optional setup guide's page, report and pending reviews.
@@ -762,6 +767,7 @@ impl AppState {
             presentation_motion: None,
             scene_notes_edit: None,
             narration_edits: Box::new(NarrationEdits::new()),
+            voice_ui: Box::new(voice_ui::VoiceUi::new()),
             style_more: false,
             paste_intent: PasteIntent::default(),
             paste_seq: 0,
@@ -781,6 +787,7 @@ impl AppState {
             hand_path: None,
             calibration: hand::Calibration::default(),
             image_tool: annotate::ImageTool::default(),
+            obscure_strength: annotate::DEFAULT_OBSCURE_STRENGTH,
             svg_colour: None,
             svg_hex: RefCell::new(TextEdit::new("")),
             svg_source: RefCell::default(),

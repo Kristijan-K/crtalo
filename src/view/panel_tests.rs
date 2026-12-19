@@ -2070,6 +2070,33 @@ fn presentation_settings_edit_scene_narration_and_drawing_voice_and_rate() {
 }
 
 #[test]
+fn presentation_settings_voice_picker_lists_voices_and_selects_one() {
+    let mut s = state();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    let mut e = scene_at("s", 1, 0.0, 0.0, 300.0, 200.0);
+    e.scene.as_mut().unwrap().narration = Some("Hello".into());
+    s.store.document.elements.push(e);
+    let mut rt = rt_sized(s, 1440.0, 1600.0);
+    rt.state.open_presentation_settings();
+    rt.state.voice_ui.presentation_voices = vec!["af_heart".into(), "af_bella".into()];
+    rt.state.voice_ui.presentation_voices_message = None;
+    rt.state.voice_ui.preview_status =
+        Some("Voice preview ready (0.4 s): /tmp/voice-cache/clip.wav".into());
+    rt.frame(0.02);
+    assert!(has(&rt, "presentation-narration-voice-list"));
+    assert!(has(&rt, "presentation-narration-voice-option-0"));
+    assert!(has(&rt, "presentation-narration-voice-option-1"));
+    assert!(has(&rt, "presentation-narration-preview-status"));
+    click(&mut rt, "presentation-narration-voice-option-1");
+    assert_eq!(
+        rt.state.narration_settings().voice.as_deref(),
+        Some("af_bella")
+    );
+    assert_eq!(rt.state.narration_edits.voice.text, "af_bella");
+}
+
+#[test]
 fn the_scenes_panel_lists_scenes_and_moves_them_in_one_step_each() {
     let mut s = state();
     s.layers_panel = true;

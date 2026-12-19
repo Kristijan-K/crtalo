@@ -106,7 +106,7 @@ canvas.letter({ text: 'Hello', at: [60, 260], size: 40, element_id: 'hello' }); 
 
 ### `canvas.shapes`
 
-Editable shapes and bound arrows.
+Shapes and bound arrows.
 
 - Arguments: `arrows` (array), `on` (string), `shapes` (array)
 - Works in: headless drawing runs; editor agent runs; live window runs (every mode)
@@ -130,7 +130,7 @@ canvas.shapes({ shapes: [{ id: 'users', kind: 'erd_table', at: [40, 200], label:
 
 ### `canvas.look`
 
-See the drawing after the contour, before finishing.
+See the drawing.
 
 - Arguments: `before` (value), `beside` (string), `columns` (integer), `compare` (string), `contact_sheet` (boolean), `crop` (value), `crops` (array), `grid` (boolean), `highlight` (value), `highlight_changed` (boolean), `highlight_color` (string), `highlight_width` (integer), `ids` (array), `max_bytes` (integer), `max_px` (integer), `problems` (value), `scale` (number), `scenes` (array), `size` (array), `theme` (string)
 - Works in: headless drawing runs; editor agent runs; live window runs (every mode)
@@ -204,14 +204,14 @@ canvas.scenes({ set: [{ id: 'overview', at: [0, 0], box: [600, 400], label: 'Ove
 
 ### `canvas.picture`
 
-Picture tool actions on one picture, in draw mode only.
+Picture edits, draw only.
 
-- Arguments: `action` (string, required), `on` (boolean), `picture` (string, required), `rect` (array)
+- Arguments: `action` (string, required), `on` (boolean), `picture` (string, required), `rect` (array), `strength` (string or number)
 - Works in: headless drawing runs; editor agent runs; live window runs (draw)
 - Effect: edit
 
 ```js
-const p = canvas.place({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', at: [40, 200], box: [120, 120] }); canvas.picture({ picture: p.ids[0], action: 'spotlight', rect: [40, 200, 60, 60] }); return canvas.ids()
+const p = canvas.place({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', at: [40, 200], box: [120, 120] }); canvas.picture({ picture: p.ids[0], action: 'spotlight', rect: [40, 200, 60, 60] }); canvas.picture({ picture: p.ids[0], action: 'pixelate', rect: [40, 200, 30, 30], strength: 'strong' }); return canvas.ids()
 ```
 
 ### `canvas.callouts`
@@ -264,7 +264,7 @@ canvas.tidy({ ids: ['left', 'right'] }); return canvas.ids()
 
 ### `canvas.inspect`
 
-Deterministic quality check of the whole drawing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size.
+Deterministic quality check: clipped or awkward text, overlapping shapes and labels, connector crossings, uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail lost at export size.
 
 - Arguments: `codes` (array), `export_height` (integer), `export_width` (integer), `ids` (array), `limit` (integer), `min_severity` (string), `offset` (integer), `region` (array), `theme` (string)
 - Works in: headless drawing runs; editor agent runs; live window runs (every mode)
