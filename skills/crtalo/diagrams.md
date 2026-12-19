@@ -24,6 +24,7 @@ Each arrow:
 - `head` is the arrowhead at the `to` end; `tail` is the one at the `from` end. Values: `arrow`, `none`, `triangle`, `triangle_open`, `dot`, `bar`, `diamond`, `diamond_open`, `one`, `many`, and the cardinality marks `0..1`, `1`, `0..*`, `1..*`. Hollow heads (`triangle_open` for generalization/realization, `diamond_open` for aggregation) are drawn as outlines filled with the paper colour.
 - `relation` names a UML relationship and writes its preset dash and heads: `association`, `directed`, `generalization`, `realization`, `dependency`, `aggregation`, `composition`, `include` (adds «include»), `extend` (adds «extend»), `transition`. `none` clears the meaning without changing the line style, and later hand changes to `head`, `tail` or `dash` keep the relation. `start_label` and `end_label` place multiplicity or role text beside the `from` and `to` ends (double-click an end label in the app to edit it).
 - If you leave out an arrow's `id` the service names it (for example `s1`). Name the arrows you will refer to.
+- In the editor, elements with named ports (pack stencils and component instances) show port dots while you drag a connector end; the end snaps to a port within 12 screen pixels and the binding keeps a fractional anchor through resizes. Hold Alt while placing the end to skip port snapping and bind to the edge.
 
 ```js
 canvas.shapes({

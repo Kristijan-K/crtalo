@@ -490,6 +490,10 @@ pub(super) enum Gesture {
         active: ActiveEdit,
         id: String,
         end: bool,
+        /// Latest raw pointer position, for the port-dot overlay.
+        current: Point,
+        /// Whether Alt is held, which turns port snapping off.
+        alt_held: bool,
     },
     /// Dragging a smart elbow's interior segment handle to pin that segment on the grid.
     PinSegment {
@@ -512,8 +516,12 @@ pub(super) enum Gesture {
     Connector {
         kind: &'static str,
         start: [f32; 2],
+        raw_start: [f32; 2],
         current: [f32; 2],
         start_id: Option<String>,
+        start_port: Option<String>,
+        start_anchor: Option<crate::scene::Anchor>,
+        alt_held: bool,
     },
     ShapeDrag {
         before: Document,
@@ -555,12 +563,25 @@ pub(super) enum Gesture {
     },
 }
 
+/// One end of a connector being placed: where it sits and what it is bound to.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ConnectorAttach {
+    pub at: Point,
+    pub id: Option<String>,
+    pub port: Option<String>,
+    pub anchor: Option<crate::scene::Anchor>,
+}
+
 /// A connector whose first click has been made. Its second click ends it; Esc or a tool change cancels it.
 #[derive(Clone)]
 pub(super) struct PendingConnector {
     kind: &'static str,
     start: Point,
+    raw_start: Point,
     start_id: Option<String>,
+    start_port: Option<String>,
+    start_anchor: Option<crate::scene::Anchor>,
+    alt_held: bool,
 }
 
 /// A connector being placed, for its preview: a waiting click's line to the pointer, and the
@@ -570,8 +591,14 @@ pub struct ConnectorDraft {
     pub pending: bool,
     pub start: Point,
     pub end: Point,
+    /// The raw pointer world point, before port snapping moved the drawn end.
+    pub pointer: Point,
     pub start_id: Option<String>,
     pub end_id: Option<String>,
+    pub start_port: Option<String>,
+    pub end_port: Option<String>,
+    /// Whether Alt is held, so port snapping is off.
+    pub alt: bool,
 }
 
 /// Which input stream owns an active freehand stroke or erase gesture.
@@ -1281,15 +1308,17 @@ impl AppState {
             } else {
                 "arrow"
             };
+            let zoom = self.store.document.viewport.zoom;
+            let attach = attached_end(&self.store.document, point, None, zoom, mods.alt);
             self.gesture = Some(Gesture::Connector {
                 kind,
-                start: point,
+                start: attach.at,
+                raw_start: point,
                 current: point,
-                start_id: self.store.document.bindable_near(
-                    point[0],
-                    point[1],
-                    12.0 / self.store.document.viewport.zoom,
-                ),
+                start_id: attach.id,
+                start_port: attach.port,
+                start_anchor: attach.anchor,
+                alt_held: mods.alt,
             });
             return;
         }
@@ -1410,6 +1439,8 @@ impl AppState {
                 active,
                 id,
                 end,
+                current: point,
+                alt_held: mods.alt,
             });
             return;
         }
@@ -1828,41 +1859,16 @@ impl AppState {
                     }
                 }
             }
-            Some(Gesture::ConnectorPoint { id, end, .. }) => {
-                let zoom = self.store.document.viewport.zoom;
-                let bind_id = self
-                    .store
-                    .document
-                    .bindable_near(point[0], point[1], 12.0 / zoom)
-                    .filter(|other| other != id);
-                let anchor = bind_id
-                    .as_deref()
-                    .and_then(|id| anchor_at(&self.store.document, id, point));
-                if let Some(e) = self
-                    .store
-                    .document
-                    .elements
-                    .iter_mut()
-                    .find(|e| &e.id == id)
-                {
-                    let local = geometry::rotate(point, geometry::centre(e), -e.rotation);
-                    let at = if *end {
-                        e.points.len().saturating_sub(1)
-                    } else {
-                        0
-                    };
-                    if let Some(p) = e.points.get_mut(at) {
-                        *p = [local[0] - e.x, local[1] - e.y];
-                    }
-                    let bindings = e.bindings.get_or_insert_with(Bindings::default);
-                    if *end {
-                        bindings.end_id = bind_id;
-                        bindings.end_anchor = anchor;
-                    } else {
-                        bindings.start_id = bind_id;
-                        bindings.start_anchor = anchor;
-                    }
-                }
+            Some(Gesture::ConnectorPoint {
+                id,
+                end,
+                current,
+                alt_held,
+                ..
+            }) => {
+                *current = point;
+                *alt_held = mods.alt;
+                apply_connector_end(&mut self.store.document, id, *end, point, mods.alt);
             }
             Some(Gesture::PinSegment {
                 id,
@@ -1905,7 +1911,12 @@ impl AppState {
                     tx.wake_after(Duration::from_millis(u64::from(HOLD_MS) + 10));
                 }
             }
-            Some(Gesture::Connector { current, .. }) => *current = point,
+            Some(Gesture::Connector {
+                current, alt_held, ..
+            }) => {
+                *current = point;
+                *alt_held = mods.alt;
+            }
             Some(Gesture::ShapeDrag {
                 id,
                 start,
@@ -2015,11 +2026,19 @@ impl AppState {
                     self.selected.clear();
                 }
             }
-            Some(
-                Gesture::Resize { before, .. }
-                | Gesture::Rotate { before, .. }
-                | Gesture::ConnectorPoint { before, .. },
-            ) => {
+            Some(Gesture::ConnectorPoint {
+                before, id, end, ..
+            }) => {
+                if !drag.cancelled() {
+                    apply_connector_end(&mut self.store.document, &id, end, point, mods.alt);
+                    let after = std::mem::replace(&mut self.store.document, before);
+                    self.commit(after);
+                } else {
+                    self.store.document = before;
+                    self.selected.clear();
+                }
+            }
+            Some(Gesture::Resize { before, .. } | Gesture::Rotate { before, .. }) => {
                 let after = std::mem::replace(&mut self.store.document, before);
                 if !drag.cancelled() {
                     self.commit(after);
@@ -2120,21 +2139,51 @@ impl AppState {
             Some(Gesture::Connector {
                 kind,
                 start,
+                raw_start,
                 current,
                 start_id,
-            }) if !drag.cancelled() && travel(start, current) > CONNECTOR_DRAG => {
+                start_port,
+                start_anchor,
+                alt_held,
+                ..
+            }) if !drag.cancelled() && travel(raw_start, current) > CONNECTOR_DRAG => {
                 // A drag places its own connector, so a connector a click started is dropped.
                 self.pending_connector = None;
-                let end_id = self.connector_target(current, start_id.as_ref());
-                let element = self.connector_element(kind, (start, start_id), (current, end_id));
+                let zoom = self.store.document.viewport.zoom;
+                let end = attached_end(
+                    &self.store.document,
+                    current,
+                    start_id.as_deref(),
+                    zoom,
+                    alt_held || mods.alt,
+                );
+                let start = ConnectorAttach {
+                    at: start,
+                    id: start_id,
+                    port: start_port,
+                    anchor: start_anchor,
+                };
+                let element = self.connector_element(kind, &start, &end);
                 self.commit_connector(element);
             }
             Some(Gesture::Connector {
                 kind,
                 start,
+                raw_start,
+                current,
                 start_id,
+                start_port,
+                start_anchor,
                 ..
-            }) if !drag.cancelled() => self.click_connector(kind, start, start_id),
+            }) if !drag.cancelled() => {
+                let start = ConnectorAttach {
+                    at: start,
+                    id: start_id,
+                    port: start_port,
+                    anchor: start_anchor,
+                };
+                self.click_connector(kind, start, raw_start, current, mods.alt);
+            }
             _ => {}
         }
     }
@@ -2965,6 +3014,15 @@ impl AppState {
             pen.shift_held = mods.shift;
             pen.alt_held = mods.alt;
         }
+        if let Some(
+            Gesture::Connector { alt_held, .. } | Gesture::ConnectorPoint { alt_held, .. },
+        ) = &mut self.gesture
+        {
+            *alt_held = mods.alt;
+        }
+        if let Some(pending) = &mut self.pending_connector {
+            pending.alt_held = mods.alt;
+        }
     }
 
     /// Ends an active stylus stroke/erase if the window loses focus so nothing stays stuck down.
@@ -3570,42 +3628,97 @@ impl AppState {
         if !self.tool.is_connector() {
             return None;
         }
+        let zoom = self.store.document.viewport.zoom;
         match &self.gesture {
             Some(Gesture::Connector {
                 start,
                 current,
                 start_id,
+                start_port,
+                alt_held,
                 ..
-            }) => Some(ConnectorDraft {
-                pending: false,
-                start: *start,
-                end: *current,
-                start_id: start_id.clone(),
-                end_id: self.connector_target(*current, start_id.as_ref()),
-            }),
+            }) => {
+                let end = attached_end(
+                    &self.store.document,
+                    *current,
+                    start_id.as_deref(),
+                    zoom,
+                    *alt_held,
+                );
+                Some(ConnectorDraft {
+                    pending: false,
+                    start: *start,
+                    end: end.at,
+                    pointer: *current,
+                    start_id: start_id.clone(),
+                    end_id: end.id,
+                    start_port: start_port.clone(),
+                    end_port: end.port,
+                    alt: *alt_held,
+                })
+            }
+            Some(Gesture::ConnectorPoint {
+                id,
+                end,
+                current,
+                alt_held,
+                ..
+            }) => {
+                let other = connector_other_end(&self.store.document, id, *end);
+                let snapped = attached_end(
+                    &self.store.document,
+                    *current,
+                    other.as_deref(),
+                    zoom,
+                    *alt_held,
+                );
+                Some(ConnectorDraft {
+                    pending: false,
+                    start: snapped.at,
+                    end: snapped.at,
+                    pointer: *current,
+                    start_id: snapped.id.clone(),
+                    end_id: snapped.id,
+                    start_port: snapped.port.clone(),
+                    end_port: snapped.port,
+                    alt: *alt_held,
+                })
+            }
             Some(_) => None,
             None => {
                 let pending = self.pending_connector.as_ref()?;
                 let pointer = self.cursor?;
-                let end = self.screen_to_world(pointer[0], pointer[1]);
+                let raw = self.screen_to_world(pointer[0], pointer[1]);
+                let end = attached_end(
+                    &self.store.document,
+                    raw,
+                    pending.start_id.as_deref(),
+                    zoom,
+                    pending.alt_held,
+                );
                 Some(ConnectorDraft {
                     pending: true,
                     start: pending.start,
-                    end,
+                    end: end.at,
+                    pointer: raw,
                     start_id: pending.start_id.clone(),
-                    end_id: self.connector_target(end, pending.start_id.as_ref()),
+                    end_id: end.id,
+                    start_port: pending.start_port.clone(),
+                    end_port: end.port,
+                    alt: pending.alt_held,
                 })
             }
         }
     }
 
-    /// The shape a connector end at `point` binds to, unless it is `other`, the shape the
-    /// connector's start is on.
-    fn connector_target(&self, point: Point, other: Option<&String>) -> Option<String> {
-        self.store
-            .document
-            .bindable_near(point[0], point[1], 12.0 / self.store.document.viewport.zoom)
-            .filter(|id| Some(id) != other)
+    /// The world pointer and Alt state while a connector end is being dragged, for port dots.
+    pub fn connector_end_drag(&self) -> Option<([f32; 2], bool)> {
+        match &self.gesture {
+            Some(Gesture::ConnectorPoint {
+                current, alt_held, ..
+            }) => Some((*current, *alt_held)),
+            _ => None,
+        }
     }
 
     /// A connector between two points, bound to the shapes under its ends and styled as the
@@ -3613,10 +3726,10 @@ impl AppState {
     fn connector_element(
         &self,
         kind: &'static str,
-        from: (Point, Option<String>),
-        to: (Point, Option<String>),
+        from: &ConnectorAttach,
+        to: &ConnectorAttach,
     ) -> Element {
-        let ((start, start_id), (end, end_id)) = (from, to);
+        let (start, end) = (from.at, to.at);
         let mut e = Element::new(kind, start[0], start[1]);
         e.x = start[0].min(end[0]);
         e.y = start[1].min(end[1]);
@@ -3627,15 +3740,12 @@ impl AppState {
             [end[0] - e.x, end[1] - e.y],
         ];
         e.bindings = Some(Bindings {
-            start_anchor: start_id
-                .as_deref()
-                .and_then(|id| anchor_at(&self.store.document, id, start)),
-            end_anchor: end_id
-                .as_deref()
-                .and_then(|id| anchor_at(&self.store.document, id, end)),
-            start_id,
-            end_id,
-            ..Bindings::default()
+            start_anchor: from.anchor.clone(),
+            end_anchor: to.anchor.clone(),
+            start_id: from.id.clone(),
+            end_id: to.id.clone(),
+            start_port: from.port.clone(),
+            end_port: to.port.clone(),
         });
         e.author = Some(Author::User);
         let (colour, width) = self.defaults.connector_look();
@@ -3687,25 +3797,42 @@ impl AppState {
 
     /// A click with a connector tool. The first click starts a connector and commits nothing; the
     /// second ends it, as one undo step. Two clicks on one point make no connector.
-    fn click_connector(&mut self, kind: &'static str, point: Point, start_id: Option<String>) {
+    fn click_connector(
+        &mut self,
+        kind: &'static str,
+        start: ConnectorAttach,
+        raw_start: Point,
+        raw: Point,
+        alt: bool,
+    ) {
         let Some(pending) = self.pending_connector.take() else {
             self.pending_connector = Some(PendingConnector {
                 kind,
-                start: point,
-                start_id,
+                start: start.at,
+                raw_start,
+                start_id: start.id,
+                start_port: start.port,
+                start_anchor: start.anchor,
+                alt_held: alt,
             });
             return;
         };
-        if travel(pending.start, point) <= CONNECTOR_DRAG {
+        if travel(pending.raw_start, raw) <= CONNECTOR_DRAG {
             return;
         }
         // The start shape may have been deleted or undone since its click.
         let start_id = pending
             .start_id
             .filter(|id| self.store.document.elements.iter().any(|e| &e.id == id));
-        let end_id = self.connector_target(point, start_id.as_ref());
-        let element =
-            self.connector_element(pending.kind, (pending.start, start_id), (point, end_id));
+        let zoom = self.store.document.viewport.zoom;
+        let end = attached_end(&self.store.document, raw, start_id.as_deref(), zoom, alt);
+        let start = ConnectorAttach {
+            at: pending.start,
+            id: start_id,
+            port: pending.start_port,
+            anchor: pending.start_anchor,
+        };
+        let element = self.connector_element(pending.kind, &start, &end);
         self.commit_connector(element);
     }
 }
@@ -3728,18 +3855,105 @@ fn markdown_under(document: &Document, point: Point, scenes_on: bool) -> bool {
     })
 }
 
-/// The anchor a connector end takes when it lands on an element at a point: the table row there, or
-/// the timeline milestone nearest the point when it is within 14 units.
-fn anchor_at(document: &Document, id: &str, point: Point) -> Option<crate::scene::Anchor> {
+/// The anchor a connector end takes when it lands on an element at a point: a named port
+/// within 12 units, a timeline/chart milestone within 14, a table row, or none (the edge).
+fn anchor_at_impl(
+    document: &Document,
+    id: &str,
+    point: Point,
+    allow_ports: bool,
+) -> Option<crate::scene::Anchor> {
     let e = document.elements.iter().find(|e| e.id == id)?;
     if let Some(kind) = crate::source_element::of(e) {
         let find = |name: &str| document.elements.iter().find(|d| d.id == name);
         let ctx = crate::source_element::Ctx::with_find(&find);
-        return kind
-            .nearest_mark(e, &ctx, point, MARK_SNAP)
-            .map(crate::scene::Anchor::Mark);
+        if let Some(mark) = kind.nearest_mark(e, &ctx, point, MARK_SNAP) {
+            return Some(crate::scene::Anchor::Mark(mark));
+        }
+    }
+    if allow_ports && let Some(hit) = crate::ports::nearest_on(document, id, point, 12.0) {
+        return Some(crate::scene::Anchor::At(hit.at));
     }
     table_row_at(document, id, point)
+}
+
+#[cfg(test)]
+fn anchor_at(document: &Document, id: &str, point: Point) -> Option<crate::scene::Anchor> {
+    anchor_at_impl(document, id, point, true)
+}
+
+/// The connector end's other target, to avoid binding an end to the shape the other end sits on.
+fn connector_other_end(document: &Document, connector_id: &str, end: bool) -> Option<String> {
+    let connector = document.elements.iter().find(|e| e.id == connector_id)?;
+    let b = connector.bindings.as_ref()?;
+    let slot = if end { &b.start_id } else { &b.end_id };
+    let other = slot.as_deref()?;
+    (other != connector_id).then(|| other.to_owned())
+}
+
+/// The end attachment of a connector at a raw pointer point: a port within 12 screen pixels wins
+/// unless Alt is held, otherwise the nearest bindable element's mark/row/edge.
+fn attached_end(
+    document: &Document,
+    raw: Point,
+    other: Option<&str>,
+    zoom: f32,
+    alt: bool,
+) -> ConnectorAttach {
+    let zoom = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
+    let radius = 12.0 / zoom;
+    if !alt && let Some(hit) = crate::ports::nearest(document, raw, radius, other) {
+        return ConnectorAttach {
+            at: hit.point,
+            id: Some(hit.target),
+            port: Some(hit.name),
+            anchor: Some(crate::scene::Anchor::At(hit.at)),
+        };
+    }
+    let id = document
+        .bindable_near(raw[0], raw[1], radius)
+        .filter(|id| Some(id.as_str()) != other);
+    let anchor = id
+        .as_deref()
+        .and_then(|id| anchor_at_impl(document, id, raw, false));
+    ConnectorAttach {
+        at: raw,
+        id,
+        port: None,
+        anchor,
+    }
+}
+
+/// Applies a connector endpoint drag to the live document, snapping to a port unless Alt is held.
+fn apply_connector_end(document: &mut Document, id: &str, end: bool, raw: Point, alt: bool) {
+    let zoom = document.viewport.zoom;
+    let other = connector_other_end(document, id, end);
+    let attach = attached_end(document, raw, other.as_deref(), zoom, alt);
+    if let Some(e) = document.elements.iter_mut().find(|e| e.id == id) {
+        let local = geometry::rotate(attach.at, geometry::centre(e), -e.rotation);
+        let at = if end {
+            e.points.len().saturating_sub(1)
+        } else {
+            0
+        };
+        if let Some(p) = e.points.get_mut(at) {
+            *p = [local[0] - e.x, local[1] - e.y];
+        }
+        let bindings = e.bindings.get_or_insert_with(Bindings::default);
+        if end {
+            bindings.end_id = attach.id;
+            bindings.end_anchor = attach.anchor;
+            bindings.end_port = attach.port;
+        } else {
+            bindings.start_id = attach.id;
+            bindings.start_anchor = attach.anchor;
+            bindings.start_port = attach.port;
+        }
+    }
 }
 
 fn table_row_at(document: &Document, id: &str, point: Point) -> Option<crate::scene::Anchor> {
@@ -4061,7 +4275,17 @@ mod stroke_default_tests {
     fn connectors_keep_the_chosen_stroke_colour() {
         let mut s = state();
         s.defaults.stroke = "#123456".into();
-        let e = s.connector_element("line", ([0.0, 0.0], None), ([50.0, 50.0], None));
+        let e = s.connector_element(
+            "line",
+            &ConnectorAttach {
+                at: [0.0, 0.0],
+                ..ConnectorAttach::default()
+            },
+            &ConnectorAttach {
+                at: [50.0, 50.0],
+                ..ConnectorAttach::default()
+            },
+        );
         assert_eq!(e.style.stroke, "#123456");
     }
 }
@@ -5761,5 +5985,201 @@ mod active_manipulation_tests {
             "one undo restores the exact pre-drag position: {:?}",
             (target.x, target.y)
         );
+    }
+}
+
+#[cfg(test)]
+mod port_snap_tests {
+    use super::*;
+    use crate::app::command::Tool;
+    use crate::app::tests::{rt_for, state};
+    use crate::components::End;
+    use crate::scene::{Port, ShapeData};
+    use rune::Mods;
+
+    fn ported_rect(id: &str, x: f32, y: f32, w: f32, h: f32, ports: Vec<Port>) -> Element {
+        let mut e = Element::new("rect", x + w / 2.0, y + h / 2.0);
+        e.id = id.into();
+        e.x = x;
+        e.y = y;
+        e.w = w;
+        e.h = h;
+        e.ports = ports;
+        e
+    }
+
+    fn target_ports() -> Vec<Port> {
+        vec![
+            Port {
+                name: "n".into(),
+                at: [0.5, 0.0],
+            },
+            Port {
+                name: "e".into(),
+                at: [1.0, 0.5],
+            },
+            Port {
+                name: "s".into(),
+                at: [0.5, 1.0],
+            },
+            Port {
+                name: "w".into(),
+                at: [0.0, 0.5],
+            },
+        ]
+    }
+
+    fn two_boxes() -> AppState {
+        let mut s = state();
+        s.quick_start_dismissed = true;
+        s.tool = Tool::Arrow;
+        let mut gateway = Element::new("shape", 0.0, 0.0);
+        gateway.id = "gateway".into();
+        gateway.x = 300.0;
+        gateway.y = 300.0;
+        gateway.w = 100.0;
+        gateway.h = 100.0;
+        gateway.label = Some("Gateway".into());
+        gateway.style.fill = "#ffffff".into();
+        gateway.shape = Some(ShapeData {
+            parts: crate::shape::rect_parts(),
+            ..ShapeData::default()
+        });
+        gateway.ports = target_ports();
+        let worker = ported_rect("worker", 600.0, 300.0, 100.0, 100.0, target_ports());
+        s.store.document.elements = vec![gateway, worker];
+        s
+    }
+
+    #[test]
+    fn dragging_an_arrow_near_a_port_snaps_both_ends_and_stores_the_ports() {
+        let s = two_boxes();
+        let mut rt = rt_for(s);
+        rt.pointer_down(405.0, 350.0);
+        rt.frame(0.016);
+        rt.pointer_move(595.0, 350.0);
+        rt.frame(0.016);
+        let draft = rt
+            .state
+            .connector_draft()
+            .expect("a connector drag has a draft");
+        assert_eq!(draft.start_id.as_deref(), Some("gateway"));
+        assert_eq!(draft.start_port.as_deref(), Some("e"));
+        assert_eq!(draft.end_id.as_deref(), Some("worker"));
+        assert_eq!(draft.end_port.as_deref(), Some("w"));
+        assert_eq!(draft.end, [600.0, 350.0]);
+        rt.pointer_up(595.0, 350.0);
+        rt.frame(0.02);
+        let arrow = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .expect("an arrow was placed");
+        let b = arrow.bindings.as_ref().unwrap();
+        assert_eq!(b.start_id.as_deref(), Some("gateway"));
+        assert_eq!(b.start_port.as_deref(), Some("e"));
+        assert_eq!(b.start_anchor, Some(crate::scene::Anchor::At([1.0, 0.5])));
+        assert_eq!(b.end_id.as_deref(), Some("worker"));
+        assert_eq!(b.end_port.as_deref(), Some("w"));
+        assert_eq!(b.end_anchor, Some(crate::scene::Anchor::At([0.0, 0.5])));
+        assert_eq!(arrow.points, vec![[0.0, 0.0], [200.0, 0.0]]);
+        rt.state.store.document.validate().unwrap();
+    }
+
+    #[test]
+    fn alt_keeps_plain_edge_binding_instead_of_port_snapping() {
+        let s = two_boxes();
+        let mut rt = rt_for(s);
+        rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+            alt: true,
+            ..Mods::default()
+        }));
+        rt.pointer_down(405.0, 350.0);
+        rt.frame(0.016);
+        rt.pointer_move(595.0, 350.0);
+        rt.frame(0.016);
+        rt.pointer_up(595.0, 350.0);
+        rt.frame(0.02);
+        rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+        let arrow = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .expect("an arrow was placed");
+        let b = arrow.bindings.as_ref().unwrap();
+        assert_eq!(b.start_id.as_deref(), Some("gateway"));
+        assert_eq!(b.end_id.as_deref(), Some("worker"));
+        assert!(b.start_port.is_none(), "{:?}", b.start_port);
+        assert!(b.end_port.is_none(), "{:?}", b.end_port);
+        assert_eq!(arrow.points, vec![[0.0, 0.0], [190.0, 0.0]]);
+    }
+
+    #[test]
+    fn moving_a_connector_end_snaps_to_a_port_and_resize_keeps_it() {
+        let gateway = ported_rect("gateway", 100.0, 100.0, 100.0, 100.0, target_ports());
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "arr".into();
+        arrow.x = 200.0;
+        arrow.y = 150.0;
+        arrow.w = 100.0;
+        arrow.h = 0.0;
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        arrow.bindings = Some(Bindings {
+            end_id: None,
+            end_anchor: None,
+            end_port: None,
+            ..Bindings::default()
+        });
+        let mut doc = Document {
+            elements: vec![gateway, arrow],
+            ..Document::default()
+        };
+        // Moving the end to 5 px from the right-hand port writes port e and snaps to it.
+        apply_connector_end(&mut doc, "arr", true, [205.0, 152.0], false);
+        let b = doc.elements[1].bindings.as_ref().unwrap();
+        assert_eq!(b.end_id.as_deref(), Some("gateway"));
+        assert_eq!(b.end_port.as_deref(), Some("e"));
+        assert_eq!(b.end_anchor, Some(crate::scene::Anchor::At([1.0, 0.5])));
+        let points = crate::geometry::arrow_points(&doc, &doc.elements[1]);
+        assert!((points[1][0] - 200.0).abs() < 0.01 && (points[1][1] - 150.0).abs() < 0.01);
+        // The anchor is a fraction, so resizing the target carries the arrow end with it.
+        doc.elements[0].w = 200.0;
+        let points = crate::geometry::arrow_points(&doc, &doc.elements[1]);
+        assert!((points[1][0] - 300.0).abs() < 0.01 && (points[1][1] - 150.0).abs() < 0.01);
+        // Alt disables port snapping: the raw point is kept and the port name clears.
+        apply_connector_end(&mut doc, "arr", true, [303.0, 152.0], true);
+        let b = doc.elements[1].bindings.as_ref().unwrap();
+        assert!(b.end_port.is_none());
+        assert!(b.end_anchor.is_none());
+    }
+
+    #[test]
+    fn binding_through_ports_preserves_connector_access() {
+        let mut doc = Document {
+            elements: vec![
+                ported_rect("a", 100.0, 100.0, 100.0, 100.0, target_ports()),
+                ported_rect("b", 300.0, 100.0, 100.0, 100.0, target_ports()),
+            ],
+            ..Document::default()
+        };
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "rel".into();
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        doc.elements.push(arrow);
+        crate::ports::bind(&mut doc, "rel", End::Start, "a", Some("e")).unwrap();
+        crate::ports::bind(&mut doc, "rel", End::End, "b", Some("w")).unwrap();
+        doc.validate().unwrap();
+        let anchor = geometry::anchor_point(
+            &doc.elements[0],
+            Some(crate::scene::Anchor::At([1.0, 0.5])),
+            None,
+        );
+        assert_eq!(anchor, Some([200.0, 150.0]));
     }
 }

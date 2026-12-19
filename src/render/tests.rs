@@ -154,7 +154,14 @@ fn new_strokes_and_text_are_auto() {
     }
     for kind in crate::scene::KINDS.iter().filter(|k| **k != "image") {
         let mut d = Document::default();
-        d.elements.push(Element::new(kind, 0.0, 0.0));
+        let mut e = Element::new(kind, 0.0, 0.0);
+        if *kind == "shape" {
+            e.shape = Some(crate::scene::ShapeData {
+                parts: crate::shape::rect_parts(),
+                ..Default::default()
+            });
+        }
+        d.elements.push(e);
         d.validate().unwrap();
     }
 }
@@ -307,6 +314,12 @@ fn hostile_sizes_draw_without_panicking() {
             e.label = Some("A label\n\twith  odd   spacing ".into());
             e.style.font_size = Some(2_000.0);
             e.rotation = 1e9;
+            if *kind == "shape" {
+                e.shape = Some(crate::scene::ShapeData {
+                    parts: crate::shape::rect_parts(),
+                    ..Default::default()
+                });
+            }
             if *kind == "image" {
                 e.image = Some(crate::scene::ImageData {
                     asset: format!("sha256-{}.png", "0".repeat(64)),

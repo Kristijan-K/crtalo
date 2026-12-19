@@ -29,6 +29,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Narration voice engines.** Each voice engine is local by default: a local program or an OpenAI-compatible speech server, with presets, 48 kHz mono WAV normalization, a 1 GiB least-recently-used clip cache and caption cue splitting; remote speech servers are opt-in per host and refuse narration text until allowed.
 - **Voice settings and narration preview.** Settings → Voice picks the voice engine and presets, edits the program/arguments or server URL/model/key variable, runs a spoken test and asks for explicit permission before contacting a non-loopback speech host; Presentation settings fills its voice picker asynchronously from the engine and previews narration in the background through ffplay when present, otherwise naming the cached WAV.
 - **Shape pack format and registry.** `crtalo pack validate|install|remove|list|build` validates, installs, lists and builds local shape packs from SVG folders; search ranks shapes across bundled and user packs.
+- **Vector shape elements and named ports.** A `shape` element saves pack or hand-made path parts in a unit box (outline, stroke, ink and fill paints, labels, aspect fit) and expands through the source-element dispatcher for render, export, replay and inspect; elements can carry named ports, arrows bind to port fractions that follow resizes, and connector ends snap to nearby ports with accent dots while dragging (Alt disables port snapping and binds to the edge).
 
 ### Changed
 

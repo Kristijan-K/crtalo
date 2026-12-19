@@ -4,7 +4,7 @@ use crate::app::{AppState, Handle, HandleSet};
 use crate::geometry::{self, Index};
 use crate::ink::{self, StrokeInput};
 use crate::render::{self, RenderContext, Theme};
-use crate::scene::{Document, Element, Hand, Viewport};
+use crate::scene::{Anchor, Document, Element, Hand, Viewport};
 use crate::spatial::DocCache;
 use rune::{Color, El, LineCap, Shape, canvas, el, text};
 use std::collections::HashSet;
@@ -274,6 +274,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = changes(overlays, s, p, w, h, &overlay_viewport);
     overlays = gesture_preview(overlays, s, context, theme, p, w, h, &overlay_viewport);
     overlays = connector_preview(overlays, s, p, theme, w, h, &overlay_viewport);
+    overlays = port_dots(overlays, s, p, theme, w, h, &overlay_viewport);
     overlays = marquee(overlays, s, p, w, h, &overlay_viewport);
     overlays = region(overlays, s, p, w, h, &overlay_viewport);
     overlays = claim_frames(overlays, s, p, w, h, &overlay_viewport);
@@ -575,6 +576,81 @@ fn connector_preview(
             .size(w, h)
             .absolute(0.0, 0.0),
     );
+    root
+}
+
+/// Named port dots: strong rings around elements near the pointer while a connector end is being
+/// placed or dragged (Alt turns port snapping off and hides them), and faint rings on a selected
+/// element hovered with ports so people can discover them.
+fn port_dots(
+    mut root: El,
+    s: &AppState,
+    p: &Palette,
+    theme: &Theme,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
+    let doc = &s.store.document;
+    let zoom = viewport.zoom;
+    let draft = s.connector_draft();
+    let pointer = if let Some(draft) = &draft {
+        if draft.alt {
+            return root;
+        }
+        Some(draft.pointer)
+    } else if let Some((pointer, alt)) = s.connector_end_drag() {
+        if alt {
+            return root;
+        }
+        Some(pointer)
+    } else {
+        None
+    };
+    let mut dots: Vec<([f32; 2], f32, bool)> = Vec::new();
+    if let Some(pointer) = pointer {
+        for e in crate::ports::elements_near(doc, pointer, 40.0 / zoom) {
+            for (name, at) in crate::ports::ports_of(doc, e) {
+                if let Some(world) = geometry::anchor_point(e, Some(Anchor::At(at)), None) {
+                    let snapped = draft.as_ref().is_some_and(|draft| {
+                        (draft.end_port.as_deref() == Some(name.as_str())
+                            && draft.end_id.as_deref() == Some(e.id.as_str()))
+                            || (draft.start_port.as_deref() == Some(name.as_str())
+                                && draft.start_id.as_deref() == Some(e.id.as_str()))
+                    });
+                    dots.push((world, 1.0, snapped));
+                }
+            }
+        }
+    } else if s.cursor.is_some() {
+        let cursor = s.cursor_world();
+        let selected: HashSet<&str> = s.selected.iter().map(String::as_str).collect();
+        for e in crate::ports::elements_near(doc, cursor, 6.0 / zoom) {
+            if !selected.contains(e.id.as_str()) {
+                continue;
+            }
+            for (_, at) in crate::ports::ports_of(doc, e) {
+                if let Some(world) = geometry::anchor_point(e, Some(Anchor::At(at)), None) {
+                    dots.push((world, 0.45, false));
+                }
+            }
+        }
+    }
+    if dots.is_empty() {
+        return root;
+    }
+    let mut shape = Shape::new();
+    for (world, alpha, snapped) in dots {
+        let [x, y] = to_screen(viewport, world[0], world[1]);
+        let accent = p.accent.alpha(alpha);
+        let paper = theme.paper.alpha(alpha);
+        shape = shape.rounded_rect([x - 2.5, y - 2.5, 5.0, 5.0], 2.5, accent);
+        shape = shape.rounded_rect([x - 1.3, y - 1.3, 2.6, 2.6], 1.3, paper);
+        if snapped {
+            shape = shape.rounded_rect([x - 1.2, y - 1.2, 2.4, 2.4], 1.2, accent);
+        }
+    }
+    root = root.child(canvas(shape).key("port-dots").size(w, h).absolute(0.0, 0.0));
     root
 }
 
@@ -2153,5 +2229,68 @@ mod preview_tests {
         let after = last(&rt);
         assert_eq!(after.style.stroke_width, during.style.stroke_width);
         assert_eq!(after.style.stroke, during.style.stroke);
+    }
+}
+
+#[cfg(test)]
+mod port_dot_tests {
+    use crate::app::Tool;
+    use crate::app::tests::{rt_for, state};
+    use crate::scene::{Element, Port};
+
+    #[test]
+    fn port_dots_show_while_placing_a_connector_and_when_hovering_a_selected_ported_element() {
+        let mut s = state();
+        s.quick_start_dismissed = true;
+        s.tool = Tool::Arrow;
+        let mut box_ = Element::new("rect", 350.0, 350.0);
+        box_.id = "box".into();
+        box_.x = 300.0;
+        box_.y = 300.0;
+        box_.w = 100.0;
+        box_.h = 100.0;
+        box_.ports = vec![Port {
+            name: "e".into(),
+            at: [1.0, 0.5],
+        }];
+        s.store.document.elements = vec![box_];
+        let mut rt = rt_for(s);
+        rt.pointer_down(405.0, 350.0);
+        rt.frame(0.016);
+        rt.pointer_move(430.0, 350.0);
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("port-dots")),
+            "port dots are drawn while dragging a connector end near a port"
+        );
+        rt.pointer_up(430.0, 350.0);
+        rt.frame(0.02);
+
+        let mut s = state();
+        s.quick_start_dismissed = true;
+        s.tool = Tool::Select;
+        let mut box_ = Element::new("rect", 350.0, 350.0);
+        box_.id = "box".into();
+        box_.x = 300.0;
+        box_.y = 300.0;
+        box_.w = 100.0;
+        box_.h = 100.0;
+        box_.ports = vec![Port {
+            name: "e".into(),
+            at: [1.0, 0.5],
+        }];
+        s.store.document.elements = vec![box_];
+        s.selected = vec!["box".into()];
+        let mut rt = rt_for(s);
+        rt.pointer_move(350.0, 350.0);
+        rt.frame(0.02);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("port-dots")),
+            "hovering a selected element shows its ports faintly"
+        );
     }
 }
