@@ -866,13 +866,39 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
         };
         for i in 0..2 {
             let Some(target) = &targets[i] else { continue };
+            let at = if i == 0 { 0 } else { last };
+            // A smart-grid connector without an explicit anchor stores the port
+            // the router chose on its target. Honour that point (when it still
+            // sits on the target's boundary) instead of forcing the side midpoint,
+            // so several automatic connectors can leave the same side at spaced ports.
+            if e.style.smart_grid
+                && route == Route::Elbow
+                && anchors[i].is_none()
+                && target.rotation == 0.0
+                && target.w > 0.0
+                && target.h > 0.0
+            {
+                let p = points[at];
+                let near_x =
+                    (p[0] - target.x).abs() <= 0.1 || (p[0] - (target.x + target.w)).abs() <= 0.1;
+                let near_y =
+                    (p[1] - target.y).abs() <= 0.1 || (p[1] - (target.y + target.h)).abs() <= 0.1;
+                let in_x = p[0] >= target.x - 0.1 && p[0] <= target.x + target.w + 0.1;
+                let in_y = p[1] >= target.y - 0.1 && p[1] <= target.y + target.h + 0.1;
+                if (near_x && in_y) || (near_y && in_x) {
+                    let neighbor = if i == 0 { points[1] } else { points[last - 1] };
+                    points[at] = p;
+                    outs[i] = Some(axis(p, neighbor));
+                    continue;
+                }
+            }
             let other = if last >= 2 {
                 None
             } else {
                 targets[1 - i].as_deref()
             };
             let end = attach(target, anchors[i].clone(), towards[i], other, route);
-            points[if i == 0 { 0 } else { last }] = end.at;
+            points[at] = end.at;
             outs[i] = end.out;
         }
     }

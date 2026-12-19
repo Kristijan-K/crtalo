@@ -639,3 +639,233 @@ fn routing_coordinates_and_search_are_bounded_on_large_canvases() {
     assert!(on_boundary(route[0], element(&d, "a")));
     assert!(on_boundary(route[route.len() - 1], element(&d, "b")));
 }
+
+fn route_hits_segment(route: &[Point], a: Point, b: Point) -> bool {
+    route
+        .windows(2)
+        .any(|w| segments_intersect(w[0], w[1], a, b))
+}
+
+fn routes_collide(a: &[Point], b: &[Point]) -> bool {
+    a.windows(2).any(|wa| {
+        b.windows(2)
+            .any(|wb| segments_intersect(wa[0], wa[1], wb[0], wb[1]))
+    })
+}
+
+#[test]
+fn automatic_ports_route_checkout_and_billing_without_crossings_or_overlaps() {
+    use crate::scene::Arrowhead;
+    let mk = |id: &str, x: f32, y: f32| rect(id, x, y, 240.0, 104.0);
+    let mut style = smart_style(0.0); // follow the document grid (16)
+    style.stroke_width = 4.0;
+    style.corner_radius = 16.0;
+    style.arrow_end = Some(Arrowhead::Triangle);
+    let build = || {
+        let mut d = doc_of(vec![
+            mk("Checkout", 368.0, 272.0),
+            mk("Billing", 368.0, 560.0),
+            mk("Queue", 752.0, 416.0),
+            mk("Email", 1136.0, 272.0),
+            mk("Audit", 1136.0, 560.0),
+            bound_arrow("e0", "Checkout", "Email", style.clone()),
+            bound_arrow("e1", "Checkout", "Queue", style.clone()),
+            bound_arrow("e2", "Queue", "Audit", style.clone()),
+            bound_arrow("e3", "Checkout", "Audit", style.clone()),
+            bound_arrow("e4", "Billing", "Email", style.clone()),
+        ]);
+        d.meta.grid_size = 16.0;
+        d
+    };
+    let mut d = build();
+    reroute_smart(&mut d);
+    let ids = ["e0", "e1", "e2", "e3", "e4"];
+    let boxes = [
+        ("Checkout", [368.0, 272.0, 240.0, 104.0]),
+        ("Billing", [368.0, 560.0, 240.0, 104.0]),
+        ("Queue", [752.0, 416.0, 240.0, 104.0]),
+        ("Email", [1136.0, 272.0, 240.0, 104.0]),
+        ("Audit", [1136.0, 560.0, 240.0, 104.0]),
+    ];
+    let endpoints = [
+        ("Checkout", "Email"),
+        ("Checkout", "Queue"),
+        ("Queue", "Audit"),
+        ("Checkout", "Audit"),
+        ("Billing", "Email"),
+    ];
+    let mut routes: Vec<Vec<Point>> = Vec::new();
+    let mut used_ports: Vec<(String, Point)> = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        let route = route_of(&d, id);
+        assert_orthogonal(&route);
+        assert_geometry_matches_stored(&d, id);
+        let (from, to) = endpoints[i];
+        assert!(
+            on_boundary(route[0], element(&d, from)),
+            "{id} starts off {from}: {route:?}"
+        );
+        assert!(
+            on_boundary(route[route.len() - 1], element(&d, to)),
+            "{id} ends off {to}: {route:?}"
+        );
+        // No automatic route enters a shape box it is not attached to (or its own).
+        for (name, rect) in &boxes {
+            assert!(
+                !route_hits_rect(&route, *rect),
+                "{id} passes through {name}: {route:?}"
+            );
+        }
+        for (target, point) in [(from, route[0]), (to, route[route.len() - 1])] {
+            assert!(
+                used_ports
+                    .iter()
+                    .all(|(t, p)| t != target
+                        || ((*p)[0] - point[0]).hypot((*p)[1] - point[1]) > 0.5),
+                "{id} reuses the automatic port {point:?} on {target}"
+            );
+            used_ports.push((target.to_string(), point));
+        }
+        routes.push(route);
+    }
+    for i in 0..routes.len() {
+        for j in i + 1..routes.len() {
+            assert!(
+                !routes_collide(&routes[i], &routes[j]),
+                "{} and {} cross or overlap: {:?} / {:?}",
+                ids[i],
+                ids[j],
+                routes[i],
+                routes[j]
+            );
+        }
+    }
+    // Deterministic from the same input and a fixed point over its own output.
+    let mut again = build();
+    reroute_smart(&mut again);
+    assert_eq!(d, again);
+    let before = d.clone();
+    reroute_smart(&mut d);
+    assert_eq!(d, before, "rerouting over its own output must be stable");
+}
+
+#[test]
+fn explicit_at_anchors_stay_fixed_while_automatic_ports_choose_around_them() {
+    use crate::scene::Anchor;
+    let mut style = smart_style(16.0);
+    style.corner_radius = 16.0;
+    let mut explicit = bound_arrow("explicit", "a", "b", style.clone());
+    explicit.bindings.as_mut().unwrap().start_anchor = Some(Anchor::At([1.0, 0.8]));
+    explicit.bindings.as_mut().unwrap().end_anchor = Some(Anchor::At([0.0, 0.2]));
+    let mut d = doc_of(vec![
+        rect("a", 0.0, 0.0, 240.0, 104.0),
+        rect("b", 480.0, 0.0, 240.0, 104.0),
+        explicit,
+        bound_arrow("auto", "a", "b", style),
+    ]);
+    reroute_smart(&mut d);
+    let route = route_of(&d, "explicit");
+    assert_orthogonal(&route);
+    assert_geometry_matches_stored(&d, "explicit");
+    assert!((route[0][0] - 240.0).abs() <= 0.1 && (route[0][1] - 83.2).abs() <= 0.1);
+    assert!((route[route.len() - 1][0] - 480.0).abs() <= 0.1);
+    assert!((route[route.len() - 1][1] - 20.8).abs() <= 0.1);
+    let b = element(&d, "explicit").bindings.as_ref().unwrap();
+    assert_eq!(b.start_anchor, Some(Anchor::At([1.0, 0.8])));
+    assert_eq!(b.end_anchor, Some(Anchor::At([0.0, 0.2])));
+    let auto = route_of(&d, "auto");
+    assert_orthogonal(&auto);
+    assert_geometry_matches_stored(&d, "auto");
+    assert!(
+        !routes_collide(&route, &auto),
+        "auto connector collides with the explicit one: {route:?} / {auto:?}"
+    );
+    let before = d.clone();
+    reroute_smart(&mut d);
+    assert_eq!(d, before);
+}
+
+#[test]
+fn stub_penalties_cover_grid_vertex_touches_and_overlaps() {
+    let cfg = Config::new(&smart_style(16.0), 16.0);
+    let vertical = Seg {
+        a: [336.0, 324.0],
+        b: [336.0, 688.0],
+    };
+    // A horizontal stub ending at a corner on an existing vertical line is a
+    // T-touch at a grid vertex, not a free junction.
+    let touch = segment_penalty_one([368.0, 612.0], [336.0, 612.0], &vertical, &cfg);
+    assert!(
+        touch >= cfg.cross_pen - 1e-6,
+        "corner touching an existing vertical line must be penalised: {touch}"
+    );
+    let horizontal = Seg {
+        a: [64.0, 192.0],
+        b: [576.0, 192.0],
+    };
+    let touch_h = segment_penalty_one([288.0, 176.0], [288.0, 192.0], &horizontal, &cfg);
+    assert!(
+        touch_h >= cfg.cross_pen - 1e-6,
+        "grid-vertex touch on a horizontal line must be penalised: {touch_h}"
+    );
+    // A short collinear overlap with an existing vertical line is penalised
+    // more than an ordinary crossing.
+    let overlap = segment_penalty_one([336.0, 612.0], [336.0, 608.0], &vertical, &cfg);
+    assert!(
+        overlap >= OVERLAP_BASE + 4.0 * OVERLAP_PER_UNIT - 1e-6,
+        "overlap penalty: {overlap}"
+    );
+}
+
+#[test]
+fn smart_route_avoids_locked_tracks_at_grid_vertices_and_collinear_overlaps() {
+    // Top and bottom are centred on grid column 320: the tempting shortest
+    // path crosses the locked horizontal track at the grid vertex (320, 192).
+    let mut locked = free_connector(
+        "locked",
+        "arrow",
+        &[[64.0, 192.0], [576.0, 192.0]],
+        Style::default(),
+    );
+    locked.locked = true;
+    let mut d = doc_of(vec![
+        rect("top", 280.0, 0.0, 80.0, 80.0),
+        rect("bottom", 280.0, 360.0, 80.0, 80.0),
+        locked.clone(),
+        bound_arrow("down", "top", "bottom", smart_style(16.0)),
+    ]);
+    reroute_smart(&mut d);
+    let route = route_of(&d, "down");
+    assert_orthogonal(&route);
+    assert_geometry_matches_stored(&d, "down");
+    assert!(
+        !route_hits_segment(&route, [64.0, 192.0], [576.0, 192.0]),
+        "route crossed the locked track at a grid vertex: {route:?}"
+    );
+
+    // Collinear locked track through the middle: the automatic route must
+    // step aside instead of overlapping it.
+    let mut d = doc_of(vec![
+        rect("top", 280.0, 0.0, 80.0, 80.0),
+        rect("bottom", 280.0, 360.0, 80.0, 80.0),
+        {
+            let mut l = locked;
+            l.points = vec![[320.0, 160.0], [320.0, 240.0]];
+            l.x = 0.0;
+            l.y = 0.0;
+            l.w = 320.0;
+            l.h = 240.0;
+            l
+        },
+        bound_arrow("down", "top", "bottom", smart_style(16.0)),
+    ]);
+    reroute_smart(&mut d);
+    let route = route_of(&d, "down");
+    assert_orthogonal(&route);
+    assert_geometry_matches_stored(&d, "down");
+    assert!(
+        !route_hits_segment(&route, [320.0, 160.0], [320.0, 240.0]),
+        "route overlapped the locked track: {route:?}"
+    );
+    assert!(route.len() > 2, "expected a detour: {route:?}");
+}

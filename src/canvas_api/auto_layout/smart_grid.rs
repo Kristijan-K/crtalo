@@ -581,7 +581,7 @@ fn endpoint_options(
     conn: &Element,
     start: bool,
     drawn: &[Point],
-    _cfg: &Config,
+    cfg: &Config,
     previous_point: Option<P>,
 ) -> Vec<PortOption> {
     let binding = conn.bindings.as_ref();
@@ -620,21 +620,81 @@ fn endpoint_options(
             return vec![option];
         }
         // No explicit anchor on an axis-aligned target: choose ports along all sides.
+        // Each side offers its midpoint plus grid-aligned positions inside the
+        // straight part of the side, so several connectors can leave the same
+        // side at distinct ports without manual anchors.
         let [x, y, w, h] = [
             target.x as f64,
             target.y as f64,
             target.w as f64,
             target.h as f64,
         ];
+        let center = [x + w * 0.5, y + h * 0.5];
+        let circle = if target.style.corner_radius.is_finite() {
+            (target.style.corner_radius as f64).max(0.0)
+        } else {
+            0.0
+        };
+        let step = cfg.base_step.max(0.01);
+        // Keep automatic ports off rounded corners; small shapes fall back to
+        // their midpoint if no grid position fits inside the straight edge.
+        let inset_x = circle.min(w * 0.5 - 1e-3).max(0.0);
+        let inset_y = circle.min(h * 0.5 - 1e-3).max(0.0);
+        // Curved or pointed shapes only have safe automatic ports at side
+        // midpoints; rectangular boxes can spread connectors along each side.
+        let curved = matches!(target.kind.as_str(), "ellipse" | "diamond" | "database");
+        let axis_positions = |lo: f64, hi: f64, center: f64, inset: f64| -> Vec<f64> {
+            let mut out = vec![center];
+            if curved {
+                return out;
+            }
+            let a = (lo + inset).min(center);
+            let b = (hi - inset).max(center);
+            let first = ceil_idx(a, step);
+            let end = floor_idx(b, step);
+            if first > end {
+                return out;
+            }
+            // Keep the search bounded on very large shapes or very fine grids
+            // without iterating every grid point, while still offering ports
+            // spread over the whole side deterministically.
+            const MAX_SIDE_PORTS: usize = 24;
+            let keep = MAX_SIDE_PORTS - 1;
+            // Grid values must stay at least 0.25 apart, like the midpoint test.
+            let stride = if step < 0.25 {
+                (0.25 / step).floor() as i64 + 1
+            } else {
+                1
+            };
+            let count = (end - first) / stride + 1;
+            let mut sampled = Vec::new();
+            for k in 0..keep.min(count as usize) {
+                let slot = if count > keep as i64 {
+                    k as i64 * (count - 1) / (keep as i64 - 1)
+                } else {
+                    k as i64
+                };
+                let idx = first + slot * stride;
+                if idx > end {
+                    continue;
+                }
+                let v = idx as f64 * step;
+                if v >= lo - EPS
+                    && v <= hi + EPS
+                    && (v - center).abs() > 0.25
+                    && sampled.last().is_none_or(|q: &f64| (q - v).abs() > 0.25)
+                {
+                    sampled.push(v);
+                }
+            }
+            out.extend(sampled);
+            out
+        };
+        // Horizontal sides (E/W) vary y, vertical sides (S/N) vary x.
+        let y_positions = axis_positions(y, y + h, center[1], inset_y);
+        let x_positions = axis_positions(x, x + w, center[0], inset_x);
         let mut ports: Vec<PortOption> = Vec::new();
-        let sides: [(u8, f64, f64); 4] = [
-            (DIR_E, x + w, y + h * 0.5),
-            (DIR_W, x, y + h * 0.5),
-            (DIR_S, x + w * 0.5, y + h),
-            (DIR_N, x + w * 0.5, y),
-        ];
-        for (dir, px, py) in sides {
-            let point = [px, py];
+        let mut push_port = |dir: u8, point: P| {
             let mut bias = 0.0;
             if let Some(prev) = previous_point
                 && ((point[0] - prev[0]).abs() > 0.25 || (point[1] - prev[1]).abs() > 0.25)
@@ -649,6 +709,18 @@ fn endpoint_options(
                 candidate: true,
                 bias,
             });
+        };
+        for &py in &y_positions {
+            push_port(DIR_E, [x + w, py]);
+        }
+        for &py in &y_positions {
+            push_port(DIR_W, [x, py]);
+        }
+        for &px in &x_positions {
+            push_port(DIR_S, [px, y + h]);
+        }
+        for &px in &x_positions {
+            push_port(DIR_N, [px, y]);
         }
         if !ports.is_empty() {
             return ports;
@@ -1215,30 +1287,39 @@ fn segment_penalty_one(a: P, b: P, seg: &Seg, cfg: &Config) -> f64 {
             }
         }
     } else if cand_h && ex_v {
-        let y = a[1];
-        let x = c[0];
-        let (xlo, xhi) = (a[0].min(b[0]), a[0].max(b[0]));
-        let (ylo, yhi) = (c[1].min(d[1]), c[1].max(d[1]));
-        if x > xlo + TOUCH_EPS
-            && x < xhi - TOUCH_EPS
-            && y > ylo + TOUCH_EPS
-            && y < yhi - TOUCH_EPS
-            && cfg.avoid_crossings
-        {
-            cost += cfg.cross_pen;
+        if cfg.avoid_crossings {
+            let y = a[1];
+            let x = c[0];
+            let (xlo, xhi) = (a[0].min(b[0]), a[0].max(b[0]));
+            let (ylo, yhi) = (c[1].min(d[1]), c[1].max(d[1]));
+            if x >= xlo - EPS && x <= xhi + EPS && y >= ylo - EPS && y <= yhi + EPS {
+                let x_int = x > xlo + TOUCH_EPS && x < xhi - TOUCH_EPS;
+                let y_int = y > ylo + TOUCH_EPS && y < yhi - TOUCH_EPS;
+                let x_end = (x - xlo).abs() <= TOUCH_EPS || (x - xhi).abs() <= TOUCH_EPS;
+                let y_end = (y - ylo).abs() <= TOUCH_EPS || (y - yhi).abs() <= TOUCH_EPS;
+                // Proper crossings and T-touches (a corner landing on another
+                // line) are penalised; only two exact shared endpoints are a
+                // junction.
+                if x_int || y_int || (!x_end && !y_end) {
+                    cost += cfg.cross_pen;
+                }
+            }
         }
     } else if cand_v && ex_h {
-        let x = a[0];
-        let y = c[1];
-        let (ylo, yhi) = (a[1].min(b[1]), a[1].max(b[1]));
-        let (xlo, xhi) = (c[0].min(d[0]), c[0].max(d[0]));
-        if y > ylo + TOUCH_EPS
-            && y < yhi - TOUCH_EPS
-            && x > xlo + TOUCH_EPS
-            && x < xhi - TOUCH_EPS
-            && cfg.avoid_crossings
-        {
-            cost += cfg.cross_pen;
+        if cfg.avoid_crossings {
+            let x = a[0];
+            let y = c[1];
+            let (ylo, yhi) = (a[1].min(b[1]), a[1].max(b[1]));
+            let (xlo, xhi) = (c[0].min(d[0]), c[0].max(d[0]));
+            if x >= xlo - EPS && x <= xhi + EPS && y >= ylo - EPS && y <= yhi + EPS {
+                let x_int = x > xlo + TOUCH_EPS && x < xhi - TOUCH_EPS;
+                let y_int = y > ylo + TOUCH_EPS && y < yhi - TOUCH_EPS;
+                let x_end = (x - xlo).abs() <= TOUCH_EPS || (x - xhi).abs() <= TOUCH_EPS;
+                let y_end = (y - ylo).abs() <= TOUCH_EPS || (y - yhi).abs() <= TOUCH_EPS;
+                if x_int || y_int || (!x_end && !y_end) {
+                    cost += cfg.cross_pen;
+                }
+            }
         }
     } else if ((!ex_h && !ex_v) || cand_h || cand_v)
         && cfg.avoid_crossings
@@ -1531,6 +1612,13 @@ struct CostGrid {
     v_pen: Vec<f64>,
     prev_h: Vec<bool>,
     prev_v: Vec<bool>,
+    /// Grid nodes lying on an existing horizontal/vertical segment. A path that
+    /// crosses (or turns on) such a node pays the crossing penalty even when the
+    /// intersection lands exactly on a grid vertex.
+    h_nodes: Vec<bool>,
+    v_nodes: Vec<bool>,
+    /// Grid nodes on a diagonal existing segment (exact vertex crossings).
+    cross_nodes: Vec<bool>,
 }
 
 impl CostGrid {
@@ -1543,6 +1631,7 @@ impl CostGrid {
     ) -> Self {
         let hlen = grid.nx.saturating_sub(1) * grid.ny;
         let vlen = grid.nx * grid.ny.saturating_sub(1);
+        let nodes = grid.nx * grid.ny;
         let mut out = Self {
             blocked_h: vec![false; hlen],
             blocked_v: vec![false; vlen],
@@ -1550,6 +1639,9 @@ impl CostGrid {
             v_pen: vec![0.0; vlen],
             prev_h: vec![false; hlen],
             prev_v: vec![false; vlen],
+            h_nodes: vec![false; nodes],
+            v_nodes: vec![false; nodes],
+            cross_nodes: vec![false; nodes],
         };
         for (_id, rect) in obstacles {
             out.mark_blocked(grid, *rect);
@@ -1663,26 +1755,30 @@ impl CostGrid {
         }
         if cfg.avoid_crossings {
             // Vertical grid edges crossing this horizontal existing segment.
-            let jmin = floor_idx(y, grid.step) - grid.iy0 - 1;
-            let jmax = ceil_idx(y, grid.step) - grid.iy0 + 1;
             let exact_row = ((y / grid.step).round() * grid.step - y).abs() <= LINE_EPS;
-            let jr = round_idx(y, grid.step) - grid.iy0;
-            let c0 = floor_idx(xlo, grid.step) - grid.ix0;
-            let c1 = ceil_idx(xhi, grid.step) - grid.ix0;
-            for i in c0.max(0)..=c1.min(grid.nx as i64 - 1) {
-                let i = i as usize;
-                let x = grid.gx(i);
-                if x < xlo - EPS || x > xhi + EPS {
-                    continue;
-                }
-                if exact_row && (0..grid.ny as i64).contains(&jr) {
-                    for adj in [jr - 1, jr] {
-                        if (0..grid.ny as i64 - 1).contains(&adj) {
-                            let idx = self.vidx(grid, i, adj as usize);
-                            self.v_pen[idx] += cfg.cross_pen * 0.5;
+            let c0 = floor_idx(xlo, grid.step) - grid.ix0 - 1;
+            let c1 = ceil_idx(xhi, grid.step) - grid.ix0 + 1;
+            if exact_row {
+                let jr = round_idx(y, grid.step) - grid.iy0;
+                if (0..grid.ny as i64).contains(&jr) {
+                    let j = jr as usize;
+                    for i in c0.max(0)..=c1.min(grid.nx as i64 - 1) {
+                        let i = i as usize;
+                        let x = grid.gx(i);
+                        if x >= xlo - EPS && x <= xhi + EPS {
+                            self.h_nodes[j * grid.nx + i] = true;
                         }
                     }
-                } else {
+                }
+            } else {
+                let jmin = floor_idx(y, grid.step) - grid.iy0 - 1;
+                let jmax = ceil_idx(y, grid.step) - grid.iy0 + 1;
+                for i in c0.max(0)..=c1.min(grid.nx as i64 - 1) {
+                    let i = i as usize;
+                    let x = grid.gx(i);
+                    if x < xlo - EPS || x > xhi + EPS {
+                        continue;
+                    }
                     for j in jmin.max(0)..=jmax.min(grid.ny as i64 - 2) {
                         let j = j as usize;
                         let y0 = grid.gy(j);
@@ -1752,26 +1848,30 @@ impl CostGrid {
             }
         }
         if cfg.avoid_crossings {
-            let imin = floor_idx(x, grid.step) - grid.ix0 - 1;
-            let imax = ceil_idx(x, grid.step) - grid.ix0 + 1;
             let exact_col = ((x / grid.step).round() * grid.step - x).abs() <= LINE_EPS;
-            let ic = round_idx(x, grid.step) - grid.ix0;
-            let r0 = floor_idx(ylo, grid.step) - grid.iy0;
-            let r1 = ceil_idx(yhi, grid.step) - grid.iy0;
-            for j in r0.max(0)..=r1.min(grid.ny as i64 - 1) {
-                let j = j as usize;
-                let y = grid.gy(j);
-                if y < ylo - EPS || y > yhi + EPS {
-                    continue;
-                }
-                if exact_col && (0..grid.nx as i64).contains(&ic) {
-                    for adj in [ic - 1, ic] {
-                        if (0..grid.nx as i64 - 1).contains(&adj) {
-                            let idx = self.hidx(grid, adj as usize, j);
-                            self.h_pen[idx] += cfg.cross_pen * 0.5;
+            let r0 = floor_idx(ylo, grid.step) - grid.iy0 - 1;
+            let r1 = ceil_idx(yhi, grid.step) - grid.iy0 + 1;
+            if exact_col {
+                let ic = round_idx(x, grid.step) - grid.ix0;
+                if (0..grid.nx as i64).contains(&ic) {
+                    let i = ic as usize;
+                    for j in r0.max(0)..=r1.min(grid.ny as i64 - 1) {
+                        let j = j as usize;
+                        let y = grid.gy(j);
+                        if y >= ylo - EPS && y <= yhi + EPS {
+                            self.v_nodes[j * grid.nx + i] = true;
                         }
                     }
-                } else {
+                }
+            } else {
+                let imin = floor_idx(x, grid.step) - grid.ix0 - 1;
+                let imax = ceil_idx(x, grid.step) - grid.ix0 + 1;
+                for j in r0.max(0)..=r1.min(grid.ny as i64 - 1) {
+                    let j = j as usize;
+                    let y = grid.gy(j);
+                    if y < ylo - EPS || y > yhi + EPS {
+                        continue;
+                    }
                     for i in imin.max(0)..=imax.min(grid.nx as i64 - 2) {
                         let i = i as usize;
                         let x0 = grid.gx(i);
@@ -1818,48 +1918,62 @@ impl CostGrid {
         let xhi = a[0].max(b[0]);
         let ylo = a[1].min(b[1]);
         let yhi = a[1].max(b[1]);
-        // Vertical grid lines crossing the diagonal.
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let exact_node = |v: f64| ((v / grid.step).round() * grid.step - v).abs() <= LINE_EPS;
+        // Vertical grid edges crossed by the diagonal (path moving vertically).
         let i0 = floor_idx(xlo, grid.step) - grid.ix0 - 1;
         let i1 = ceil_idx(xhi, grid.step) - grid.ix0 + 1;
-        for i in i0.max(0)..=i1.min(grid.nx as i64 - 2) {
+        for i in i0.max(0)..=i1.min(grid.nx as i64 - 1) {
             let i = i as usize;
             let x = grid.gx(i);
-            if x < xlo - EPS || x > xhi + EPS {
+            if x <= xlo + EPS || x >= xhi - EPS {
                 continue;
             }
-            let t = if (b[0] - a[0]).abs() <= EPS {
+            let t = if dx.abs() <= EPS {
                 0.0
             } else {
-                (x - a[0]) / (b[0] - a[0])
+                (x - a[0]) / dx
             };
             if t <= 0.001 || t >= 0.999 {
                 continue;
             }
-            let y = a[1] + (b[1] - a[1]) * t;
+            let y = a[1] + dy * t;
+            if exact_node(y) {
+                let jr = round_idx(y, grid.step) - grid.iy0;
+                if (0..grid.ny as i64).contains(&jr) {
+                    self.cross_nodes[jr as usize * grid.nx + i] = true;
+                }
+                continue;
+            }
             let j = floor_idx(y, grid.step) - grid.iy0;
             if (0..grid.ny as i64 - 1).contains(&j) {
                 let idx = self.vidx(grid, i, j as usize);
                 self.v_pen[idx] += cfg.cross_pen;
             }
         }
-        // Horizontal grid lines crossing the diagonal.
+        // Horizontal grid edges crossed by the diagonal (path moving horizontally).
         let j0 = floor_idx(ylo, grid.step) - grid.iy0 - 1;
         let j1 = ceil_idx(yhi, grid.step) - grid.iy0 + 1;
-        for j in j0.max(0)..=j1.min(grid.ny as i64 - 2) {
+        for j in j0.max(0)..=j1.min(grid.ny as i64 - 1) {
             let j = j as usize;
             let y = grid.gy(j);
-            if y < ylo - EPS || y > yhi + EPS {
+            if y <= ylo + EPS || y >= yhi - EPS {
                 continue;
             }
-            let t = if (b[1] - a[1]).abs() <= EPS {
+            let t = if dy.abs() <= EPS {
                 0.0
             } else {
-                (y - a[1]) / (b[1] - a[1])
+                (y - a[1]) / dy
             };
             if t <= 0.001 || t >= 0.999 {
                 continue;
             }
-            let x = a[0] + (b[0] - a[0]) * t;
+            let x = a[0] + dx * t;
+            if exact_node(x) {
+                // Exact vertex crossings are stored once in cross_nodes above.
+                continue;
+            }
             let i = floor_idx(x, grid.step) - grid.ix0;
             if (0..grid.nx as i64 - 1).contains(&i) {
                 let idx = self.hidx(grid, i as usize, j);
@@ -2072,7 +2186,31 @@ fn search_once(
             } else {
                 grid.step * STABILITY_BIAS
             };
-            let ng = item.g + grid.step + pen + turn + stability;
+            let vertical = matches!(dir, DIR_N | DIR_S);
+            let horizontal = matches!(dir, DIR_E | DIR_W);
+            let mut cross = 0.0;
+            let new_node = niy * nx + nix;
+            if costs.cross_nodes[new_node] {
+                cross += cfg.cross_pen;
+            }
+            if vertical && costs.h_nodes[new_node] {
+                cross += cfg.cross_pen;
+            }
+            if horizontal && costs.v_nodes[new_node] {
+                cross += cfg.cross_pen;
+            }
+            // Turning off an existing segment at its grid vertex is a touch even
+            // though the arrival edge ran parallel to the line.
+            let old_node = item.iy * nx + item.ix;
+            let prev_vertical = matches!(item.dir, DIR_N | DIR_S);
+            let prev_horizontal = matches!(item.dir, DIR_E | DIR_W);
+            if vertical && !prev_vertical && costs.h_nodes[old_node] {
+                cross += cfg.cross_pen;
+            }
+            if horizontal && !prev_horizontal && costs.v_nodes[old_node] {
+                cross += cfg.cross_pen;
+            }
+            let ng = item.g + grid.step + pen + turn + stability + cross;
             let nsidx = state_idx(nix, niy, dir);
             if ng < dist[nsidx] - 1e-9 {
                 dist[nsidx] = ng;
