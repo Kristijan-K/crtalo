@@ -21,9 +21,10 @@ mod svg;
 pub(crate) mod table;
 pub(crate) mod text;
 mod timeline;
-mod to_mermaid;
+pub(crate) mod to_d2;
+pub(crate) mod to_mermaid;
 
-use crate::scene::{Author, Document, Element, Hand, SourceData};
+use crate::scene::{Author, DiagramLang, Document, Element, Hand, SourceData};
 use std::collections::HashMap;
 
 #[cfg(test)]
@@ -42,6 +43,10 @@ mod tests;
 /// The interpretation selected for a paste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
+    /// A diagram block: Mermaid or D2 source kept as one editable element.
+    DiagramBlock(DiagramLang),
+    /// Loose shapes read from a diagram's source, by language.
+    DiagramShapes(DiagramLang),
     /// A Mermaid diagram drawn as a picture. Not a reading of text: only the paste chooser offers it.
     Picture,
     Crtalo,
@@ -193,6 +198,14 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
     let source = unfence(text).1;
     let mut canvas = match format {
         Format::Picture => return Err("A picture is not read from text".into()),
+        Format::DiagramBlock(lang) => return diagram_block(lang, source, options),
+        Format::DiagramShapes(lang) => match lang {
+            DiagramLang::Mermaid => match chart::from_mermaid(source, options.hand) {
+                Some(canvas) => canvas?,
+                None => mermaid::import(source, options.hand)?,
+            },
+            DiagramLang::D2 => d2_shapes(source, options.hand)?,
+        },
         // A Mermaid pie or xychart is a native chart; other Mermaid diagrams are shapes.
         Format::Mermaid => match chart::from_mermaid(source, options.hand) {
             Some(canvas) => canvas?,
@@ -223,6 +236,47 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         }
     };
     finish(&mut canvas, format, text, options)
+}
+
+/// A pasted Mermaid or D2 source as one diagram block element, centred on the paste point.
+/// Keeps the block's own natural aspect: its width starts at the kind's default and the height
+/// follows the parsed diagram.
+fn diagram_block(lang: DiagramLang, source: &str, options: &Options) -> Result<Imported, String> {
+    let mut e = Element::new("diagram", options.at[0], options.at[1]);
+    if let Some(data) = e.diagram.as_mut() {
+        data.lang = lang;
+        data.text = source.to_owned();
+    }
+    e.author = Some(Author::Import);
+    e.hand = Some(options.hand);
+    let kind = crate::source_element::of(&e)
+        .ok_or_else(|| "The diagram kind is not registered".to_owned())?;
+    let warnings = kind
+        .set_source(&mut e, source.to_owned())
+        .map_err(|err| err.full())?;
+    let doc = Document {
+        elements: vec![e.clone()],
+        ..Document::default()
+    };
+    doc.validate()
+        .map_err(|err| format!("Imported content is invalid: {err}"))?;
+    Ok(Imported {
+        elements: vec![e],
+        warnings,
+    })
+}
+
+/// Loose shapes from a D2 source, using the same parser and graph builder as a D2 block.
+fn d2_shapes(source: &str, hand: Hand) -> Result<build::Canvas, String> {
+    let (model, warnings) =
+        crate::diagram::parse(DiagramLang::D2, source).map_err(|err| err.full())?;
+    let mut canvas = match model {
+        crate::diagram::Model::Graph(graph) => build::build(&graph, hand),
+        crate::diagram::Model::Sequence(sequence) => mermaid::sequence::draw(&sequence, hand),
+        crate::diagram::Model::Chart(dsl) => chart::import(&dsl, None, hand)?,
+    };
+    canvas.warnings.extend(warnings);
+    Ok(canvas)
 }
 
 fn crtalo(text: &str, hand: Hand) -> Result<build::Canvas, String> {
@@ -308,6 +362,8 @@ fn finish(
 
 fn format_name(format: Format) -> &'static str {
     match format {
+        Format::DiagramBlock(_) => "diagram",
+        Format::DiagramShapes(lang) => lang.name(),
         Format::Picture => "picture",
         Format::Crtalo => "crtalo",
         Format::Excalidraw => "excalidraw",
@@ -370,6 +426,10 @@ fn find_fence(text: &str) -> Option<(Option<&str>, &str)> {
 
 pub fn to_mermaid(elements: &[Element]) -> String {
     to_mermaid::convert(elements)
+}
+
+pub fn to_d2(elements: &[Element]) -> String {
+    to_d2::convert(elements)
 }
 
 #[cfg(test)]

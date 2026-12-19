@@ -7,6 +7,7 @@ mod chart_panel;
 mod chrome;
 mod command_palette;
 mod components_panel;
+mod diagram_panel;
 mod doc_import;
 mod export;
 mod files;
@@ -334,6 +335,7 @@ const CHROME_KEYS: &[&str] = &[
     "timeline-bar",
     "timeline-editor",
     "chart-bar",
+    "diagram-bar",
     "recovery-banner",
     "lease-banner",
     "restart-to-update-panel",
@@ -532,6 +534,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(canvas::grid(s, &context, &canvas_palette));
     }
     root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
+    root = diagram_panel::inner_overlay(root, s, w, h, &p);
     if s.modal == Modal::Calibrate {
         s.minimap_shown_last_view.set(false);
         return calibrate::view(root, s, w, h, &p);
@@ -587,6 +590,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             root = root.child(bar);
         }
         if let Some(bar) = chart_panel::bar(s, w, &p) {
+            root = root.child(bar);
+        }
+        if let Some(bar) = diagram_panel::bar(s, w, &p) {
             root = root.child(bar);
         }
         if let Some(bar) = table_editor::bar(s, w, &p) {

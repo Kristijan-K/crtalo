@@ -39,6 +39,7 @@ pub(crate) fn state() -> AppState {
         timeline_edit: timeline::TimelineEditor::default(),
         chart_edit: chart::ChartEditor::default(),
         table_edit: table::TableEditor::default(),
+        diagram: super::diagram::DiagramUi::default(),
         layoutui: super::layoutui::LayoutUi::default(),
         draft_text: None,
         popover: None,
@@ -59,6 +60,7 @@ pub(crate) fn state() -> AppState {
         presentation_preview: None,
         presentation_motion: None,
         scene_notes_edit: None,
+        scene_flows_for: None,
         narration_edits: Box::new(crate::app::scene_edit::NarrationEdits::new()),
         voice_ui: Box::new(crate::app::voice_ui::VoiceUi::new()),
         style_more: false,
@@ -2957,27 +2959,53 @@ fn paste_falls_back_to_the_last_copy_in_this_window_when_the_clipboard_is_empty(
 }
 
 #[test]
-fn pasting_mermaid_becomes_shapes_and_arrows_not_one_text_element() {
+fn pasting_mermaid_becomes_one_diagram_block_and_shapes_stay_one_choice_away() {
     let mut rt = rt_for(state());
     rt.pointer_move(400.0, 400.0);
     rt.frame(0.0);
     rt.paste("flowchart LR\n  A[Start] --> B[End]");
     rt.frame(0.02);
     let elements = &rt.state.store.document.elements;
+    assert_eq!(elements.len(), 1, "the Mermaid paste is one block");
+    let block = &elements[0];
+    assert_eq!(block.kind, "diagram");
+    assert_eq!(
+        block.diagram.as_ref().unwrap().text,
+        "flowchart LR\n  A[Start] --> B[End]"
+    );
+    assert_eq!(rt.state.selected, vec![block.id.clone()]);
+    let choice = rt.state.live_paste_choice().expect("the chooser opens");
+    assert_eq!(
+        choice.chosen,
+        crate::import::Format::DiagramBlock(crate::scene::DiagramLang::Mermaid)
+    );
+    assert_eq!(
+        choice
+            .alternatives()
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect::<Vec<_>>(),
+        ["Diagram block", "Shapes", "Code", "Text"]
+    );
+
+    rt.state.choose_paste(crate::import::Format::Mermaid);
+    rt.frame(0.04);
+    let elements = &rt.state.store.document.elements;
     assert!(
         elements.iter().any(|e| e.kind == "arrow"),
-        "the arrow is drawn"
+        "the loose Shapes reading draws the arrow"
     );
-    assert!(elements.iter().all(|e| {
-        e.label
-            .as_deref()
-            .is_none_or(|l| !l.starts_with("flowchart"))
-    }));
+    assert!(elements.iter().all(|e| e.kind != "diagram"));
     assert!(elements.len() >= 3, "both boxes and the arrow arrive");
     assert_eq!(
         rt.state.selected.len(),
         elements.len(),
-        "everything pasted is selected"
+        "everything shapes pasted is selected"
+    );
+    assert!(rt.state.store.undo());
+    assert!(
+        rt.state.store.document.elements.is_empty(),
+        "one undo goes back before the paste"
     );
 }
 
@@ -2993,9 +3021,12 @@ fn the_paste_chooser_rereads_the_paste_in_one_undo_step_and_dismisses_on_escape(
         .paste_choice
         .clone()
         .expect("the chooser opens after a paste");
-    assert_eq!(choice.chosen, crate::import::Format::Mermaid);
+    assert_eq!(
+        choice.chosen,
+        crate::import::Format::DiagramBlock(crate::scene::DiagramLang::Mermaid)
+    );
     let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
-    assert_eq!(rows, ["Shapes", "Code", "Text"]);
+    assert_eq!(rows, ["Diagram block", "Shapes", "Code", "Text"]);
 
     rt.state.choose_paste(crate::import::Format::Text);
     rt.frame(0.04);
@@ -3228,18 +3259,25 @@ fn the_chooser_expires_on_its_own_clock_without_input() {
 }
 
 #[test]
-fn a_mermaid_pie_becomes_a_chart_and_its_code_reading_is_one_choice_away() {
+fn a_mermaid_pie_becomes_a_block_and_its_chart_reading_is_one_choice_away() {
     let mut rt = rt_for(state());
     rt.paste("pie title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85");
     rt.frame(0.02);
     assert_eq!(rt.state.store.document.elements.len(), 1);
     let e = &rt.state.store.document.elements[0];
-    assert_eq!(e.kind, "chart", "a Mermaid pie is a native chart");
+    assert_eq!(e.kind, "diagram", "a Mermaid pie pastes as one block");
     let choice = rt.state.live_paste_choice().unwrap();
     let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
-    assert_eq!(rows, ["Chart", "Code", "Text"]);
-    rt.state.choose_paste(crate::import::Format::Code);
+    assert_eq!(rows, ["Diagram block", "Shapes", "Code", "Text"]);
+    rt.state.choose_paste(crate::import::Format::Mermaid);
     rt.frame(0.04);
+    let e = &rt.state.store.document.elements[0];
+    assert_eq!(
+        e.kind, "chart",
+        "the loose Shapes reading is a native chart"
+    );
+    rt.state.choose_paste(crate::import::Format::Code);
+    rt.frame(0.06);
     let e = &rt.state.store.document.elements[0];
     assert_eq!(e.kind, "code");
     let code = e.code.as_ref().unwrap();
@@ -3254,12 +3292,18 @@ fn a_mermaid_xychart_becomes_a_native_chart_and_its_code_reading_is_one_choice_a
     rt.frame(0.02);
     assert_eq!(rt.state.store.document.elements.len(), 1);
     assert_eq!(
-        rt.state.store.document.elements[0].kind, "chart",
-        "a Mermaid xychart is a native chart"
+        rt.state.store.document.elements[0].kind, "diagram",
+        "a Mermaid xychart pastes as one block"
     );
     let choice = rt.state.live_paste_choice().unwrap();
     let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
-    assert_eq!(rows, ["Chart", "Code", "Text"]);
+    assert_eq!(rows, ["Diagram block", "Shapes", "Code", "Text"]);
+    rt.state.choose_paste(crate::import::Format::Mermaid);
+    rt.frame(0.04);
+    assert_eq!(
+        rt.state.store.document.elements[0].kind, "chart",
+        "the loose Shapes reading is a native chart"
+    );
 }
 
 #[test]
@@ -4324,8 +4368,12 @@ fn a_flowchart_offers_shapes_not_a_picture() {
     rt.paste("flowchart LR\n  A[Start] --> B[End]");
     rt.frame(0.02);
     let choice = rt.state.paste_choice.clone().expect("the chooser opens");
+    assert_eq!(
+        choice.chosen,
+        crate::import::Format::DiagramBlock(crate::scene::DiagramLang::Mermaid)
+    );
     let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
-    assert_eq!(rows, ["Shapes", "Code", "Text"]);
+    assert_eq!(rows, ["Diagram block", "Shapes", "Code", "Text"]);
 }
 
 #[test]
@@ -10595,6 +10643,43 @@ fn paste_as_reads_the_requested_form_or_says_it_is_missing() {
     rt.paste_content(rune::ClipboardContent::new("fn main() {}"));
     rt.frame(0.03);
     assert!(!rt.state.store.document.elements.is_empty());
+}
+
+#[test]
+fn animate_flow_setting_does_not_change_headless_video_flow_frames() {
+    let mut s = state();
+    let mut arrow = Element::new("arrow", 100.0, 100.0);
+    arrow.id = "flow".into();
+    arrow.w = 140.0;
+    arrow.points = vec![[0.0, 0.0], [140.0, 0.0]];
+    arrow.style.flow = Some(Flow {
+        look: crate::scene::FlowLook::Comet,
+        ..Default::default()
+    });
+    s.store.document.elements.push(arrow);
+    let document = s.store.document.clone();
+    s.canvas_size = [1200.0, 800.0];
+    let plan = crate::replay::ReplayPlan::paced(
+        &document,
+        crate::replay::ReplayPace::Duration(2.0),
+        None,
+        false,
+    );
+    s.replay = Some(HeadlessReplay {
+        source: document.clone(),
+        tip: false,
+        plan,
+        scenes: None,
+        seconds: Cell::new(0.0),
+    });
+    s.headless.replay_flow = true;
+    s.settings.animate_flow = false;
+    let viewport = document.viewport.clone();
+    let context = s.render_context(&viewport, [1200.0, 800.0], false);
+    let frame = context
+        .flow
+        .expect("video replays keep their flow clock when the editor setting is off");
+    assert!(matches!(frame.clock, crate::flow::FlowClock::Replay { .. }));
 }
 
 #[test]

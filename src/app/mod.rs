@@ -17,6 +17,7 @@ pub mod share_links;
 pub(crate) use document::app_data;
 #[cfg(test)]
 mod compat_tests;
+pub mod diagram;
 pub mod doc_import;
 pub mod drawing_search;
 mod edit;
@@ -152,6 +153,8 @@ pub enum Modal {
     Chart,
     /// In-place cell editor for an ordinary table.
     Table,
+    /// Choosing which flowing connectors run while one scene is on screen. See scene_edit.rs.
+    SceneFlows,
     /// The "My hand" calibration view: the canvas is replaced by six prompts.
     Calibrate,
     Help,
@@ -252,6 +255,8 @@ pub(crate) struct FlowState {
     pub cache: RefCell<FlowCache>,
     pub clock_start: Instant,
     pub last_activity: Instant,
+    /// Editor flow seconds frozen while the setting is off; cleared when it comes back on.
+    pub frozen_seconds: Cell<Option<f32>>,
     pub opacity: rune::Live<f32>,
     pub warned: bool,
 }
@@ -262,6 +267,7 @@ impl Default for FlowState {
             cache: RefCell::new(FlowCache::default()),
             clock_start: Instant::now(),
             last_activity: Instant::now(),
+            frozen_seconds: Cell::new(None),
             opacity: rune::Live::new(1.0),
             warned: false,
         }
@@ -320,6 +326,8 @@ pub struct AppState {
     pub chart_edit: chart::ChartEditor,
     /// The in-place ordinary table cell editor. Window state only: never saved or undone.
     pub table_edit: table::TableEditor,
+    /// Diagram block editing state: inner node, warnings list and live source preview.
+    pub diagram: diagram::DiagramUi,
     /// The auto-layout panel, its captured scope and its canvas preview. Window state only: never saved or undone. See layoutui.rs.
     pub layoutui: layoutui::LayoutUi,
     draft_text: Option<Box<Element>>,
@@ -368,6 +376,8 @@ pub struct AppState {
     pub presentation_preview: Option<String>,
     /// The speaker-notes text being typed for a scene, by scene id (see presentation_settings).
     pub scene_notes_edit: Option<(String, TextEdit)>,
+    /// The scene whose "Flows in this scene…" dialog is open, while Modal::SceneFlows is active.
+    pub scene_flows_for: Option<String>,
     /// Window-only narration edit buffers for Presentation settings (boxed: two text edits are
     /// large, and AppState is moved by value in hot paths).
     pub narration_edits: Box<NarrationEdits>,
@@ -805,6 +815,7 @@ impl AppState {
             timeline_edit: timeline::TimelineEditor::default(),
             chart_edit: chart::ChartEditor::default(),
             table_edit: table::TableEditor::default(),
+            diagram: diagram::DiagramUi::default(),
             layoutui: layoutui::LayoutUi::default(),
             draft_text: None,
             popover: None,
@@ -825,6 +836,7 @@ impl AppState {
             presentation_preview: None,
             presentation_motion: None,
             scene_notes_edit: None,
+            scene_flows_for: None,
             narration_edits: Box::new(NarrationEdits::new()),
             voice_ui: Box::new(voice_ui::VoiceUi::new()),
             style_more: false,
@@ -1204,6 +1216,7 @@ impl AppState {
                 || (self.selected_picture().is_none()
                     && self.selected_timeline().is_none()
                     && self.selected_chart().is_none()
+                    && self.selected_diagram().is_none()
                     && !self.chart_tooltip_shown()))
             && self.guide.tour.is_none()
             // The region's bar is placed beside the region with `world_to_screen`.
@@ -1319,8 +1332,22 @@ impl AppState {
             && std::ptr::eq(self.drawn_document(), &self.store.document)
     }
 
-    /// The editor's flow time in seconds: wall time since the window opened.
+    /// The editor's flow time in seconds: wall time since the window opened, frozen while the
+    /// "Animate connector flow" setting is off or after a minute without input.
     pub(crate) fn editor_flow_seconds(&self, now: Instant) -> f32 {
+        if !self.settings.animate_flow {
+            return self.flow.frozen_seconds.get().unwrap_or(0.0);
+        }
+        if let Some(frozen) = self.flow.frozen_seconds.get() {
+            return frozen;
+        }
+        let since_input = now.saturating_duration_since(self.flow.last_activity);
+        if since_input >= FLOW_IDLE {
+            let idle_at = self.flow.last_activity + FLOW_IDLE;
+            return idle_at
+                .saturating_duration_since(self.flow.clock_start)
+                .as_secs_f32();
+        }
         now.saturating_duration_since(self.flow.clock_start)
             .as_secs_f32()
     }
@@ -1329,6 +1356,15 @@ impl AppState {
     pub fn note_flow_activity(&mut self) {
         let now = Instant::now();
         let was_idle = now.saturating_duration_since(self.flow.last_activity) >= FLOW_IDLE;
+        if was_idle {
+            // Continue from the phase the idle freeze stopped at, not from wall time.
+            let frozen = self.editor_flow_seconds(now);
+            if frozen.is_finite() && frozen >= 0.0 {
+                self.flow.clock_start = now
+                    .checked_sub(Duration::from_secs_f32(frozen))
+                    .unwrap_or(now);
+            }
+        }
         self.flow.last_activity = now;
         if was_idle {
             crate::ai::wake(&self.waker);
@@ -1472,7 +1508,8 @@ impl AppState {
     }
 
     /// Sets the persisted "Animate connector flow" setting, saving immediately unless this is a
-    /// snapshot or headless run.
+    /// snapshot or headless run. Turning it off freezes the editor and presentations at the
+    /// current phase; turning it back on resumes from there.
     pub fn set_animate_flow(&mut self, on: bool) {
         if self.settings.animate_flow == on {
             return;
@@ -1481,6 +1518,22 @@ impl AppState {
             "Connector flow animation on"
         } else {
             "Connector flow animation off"
+        };
+        let now = Instant::now();
+        let phase = if on {
+            self.flow
+                .frozen_seconds
+                .get()
+                .filter(|seconds| seconds.is_finite())
+                .map(|seconds| seconds.max(0.0))
+                .unwrap_or(0.0)
+        } else {
+            let frozen = self.editor_flow_seconds(now);
+            if frozen.is_finite() {
+                frozen.max(0.0)
+            } else {
+                0.0
+            }
         };
         if self.snapshot_only || self.canvas_only {
             self.settings.animate_flow = on;
@@ -1494,6 +1547,15 @@ impl AppState {
                     return;
                 }
             }
+        }
+        if on {
+            self.flow.clock_start = now
+                .checked_sub(Duration::from_secs_f32(phase))
+                .unwrap_or(now);
+            self.flow.frozen_seconds.set(None);
+            self.flow.last_activity = now;
+        } else {
+            self.flow.frozen_seconds.set(Some(phase));
         }
         self.status = status.into();
     }
@@ -1749,6 +1811,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if let Some(wait) = motion_tick.wake {
         tx.wake_after(wait);
     }
+    let diagram_tick = s.tick_diagram_preview(now, tx);
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
     // so the view reruns and the tiles rasterize at the new zoom. See
     // `InteractiveCamera::zoom_settle_remaining`: wake at the remaining delay in force (the
@@ -1785,7 +1848,8 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || pan_settled
         || laser
         || flow_tick
-        || motion_tick.changed;
+        || motion_tick.changed
+        || diagram_tick;
     if s.tiled_view()
         && !any_changed
         && s.gesture.is_none()

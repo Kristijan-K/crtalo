@@ -4,8 +4,8 @@ use super::registry::ToolDef;
 
 type Tool = ToolDef;
 use crate::scene::{
-    Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, MAX_OBSCURE, MIN_OBSCURE, Relation,
-    Route, Stage,
+    Align, Arrowhead, Brush, Dash, DiagramLang, FillStyle, Font, Hand, MAX_OBSCURE, MIN_OBSCURE,
+    Relation, Route, Stage,
 };
 use serde_json::{Value, json};
 
@@ -821,6 +821,24 @@ pub(crate) fn finish_tool(profile: Profile) -> Tool {
     }
 }
 
+pub(crate) fn diagram_source_tool(profile: Profile) -> Tool {
+    let headless = profile == Profile::Headless;
+    let target = if headless { "element_id" } else { "id" };
+    let mut props = json!({
+        "ids": ids(),
+        "lang": choice(DiagramLang::NAMES),
+    });
+    props[target] = text("Diagram block id, or one loose shape; use ids for several shapes");
+    Tool {
+        name: "diagram_source",
+        title: "Read diagram source",
+        read_only: true,
+        destructive: false,
+        description: r##"Print the source text of a diagram block or loose shapes as Mermaid or D2, without changing the drawing. Give id (or element_id) or ids; lang is mermaid or d2 (a block keeps its own language when omitted, loose shapes default to Mermaid). Returns {text, warnings}. Example: {"ids":["a","b"],"lang":"mermaid"}"##,
+        schema: object(&[], props),
+    }
+}
+
 pub(crate) fn get_state_tool(_profile: Profile) -> Tool {
     Tool {
         name: "get_state",
@@ -1608,9 +1626,10 @@ mod tests {
         // Measured 70,912 with scripting on and 64,165 off before the surface was removed; the
         // catalogue carries the script entry in both states, so it is one number now. About 1,090 bytes
         // of headroom over the last measurement.
+        // diagram_source adds about 850 bytes of schema and description (measured 74,784).
         let catalogue_headless = catalogue_size(Profile::Headless);
         assert!(
-            catalogue_headless <= 74_000,
+            catalogue_headless <= 76_000,
             "catalogue (every tool's schema): {catalogue_headless}"
         );
         for tool in super::super::registry::catalogue(Profile::Headless) {
@@ -1812,6 +1831,7 @@ mod tests {
                 "chart_edit",
                 "components",
                 "diagram",
+                "diagram_source",
                 "draw",
                 "edit_content",
                 "fill",
@@ -2165,6 +2185,16 @@ mod tests {
                         )
                         .unwrap_or_else(|e| panic!("components setup: {e}"));
                         draft.base = draft.document.clone();
+                    }
+                    if name == "diagram_source" {
+                        // The example prints two loose shapes, which need to exist first.
+                        let made = call(
+                            &mut draft,
+                            "shapes",
+                            &json!({"shapes":[{"id":"a","kind":"rect","at":[0,0],"label":"A"},{"id":"b","kind":"rect","at":[160,0],"label":"B"}],"arrows":[{"id":"ab","from":"a","to":"b"}]}),
+                            &mut host,
+                        );
+                        assert!(!made.error, "diagram_source setup shapes: {}", made.value);
                     }
                     if name == "chart_edit" {
                         // The example edits a chart, so the drawing it runs against has c1.

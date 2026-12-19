@@ -73,6 +73,10 @@ fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.popover = None;
             s.insert_markdown();
         }
+        "g" => {
+            s.popover = None;
+            s.insert("diagram");
+        }
         "u" => {
             s.popover = None;
             s.modal = Modal::Picker;
@@ -161,6 +165,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.clear_image_tool() {
             return true;
         }
+        if s.modal == Modal::None && s.popover.is_none() && s.clear_diagram_inner() {
+            return true;
+        }
         // Escape closes the inspector before the AI panel and the region, once
         // dialogs and presentations (handled below) are out of the way.
         if s.modal == Modal::None
@@ -182,6 +189,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Timeline => s.close_timeline_edit(),
             Modal::Chart => s.close_chart_edit(),
             Modal::Table => s.finish_table_edit(true),
+            Modal::SceneFlows => s.close_scene_flows(),
             Modal::Tutorials if s.tutorials.selected.is_some() => s.tutorials.back(),
             Modal::Tutorials => s.close_tutorial_library(),
             // Escape first closes the expanded model picker, then the guide.
@@ -606,6 +614,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 Key::Up => (0.0, -step),
                 _ => (0.0, step),
             };
+            if s.nudge_diagram_node(dx, dy) {
+                return true;
+            }
             s.run(Command::Nudge { dx, dy }, tx);
             true
         }

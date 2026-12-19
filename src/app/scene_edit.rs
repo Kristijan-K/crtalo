@@ -740,6 +740,111 @@ impl AppState {
         self.start_narration_preview();
     }
 
+    /// Opens the "Flows in this scene…" dialog for a scene. Window state only.
+    pub fn open_scene_flows(&mut self, scene_id: &str) {
+        if self.modal != Modal::None || self.gesture.is_some() {
+            return;
+        }
+        if !self
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.id == scene_id && e.kind == "scene")
+        {
+            return;
+        }
+        self.scene_flows_for = Some(scene_id.to_owned());
+        self.modal = Modal::SceneFlows;
+    }
+
+    /// Closes the scene's flow dialog. Window state only.
+    pub fn close_scene_flows(&mut self) {
+        if self.modal == Modal::SceneFlows {
+            self.modal = Modal::None;
+        }
+        self.scene_flows_for = None;
+    }
+
+    /// Whether a connector's flow runs while `scene_id` is on screen. An empty `flow.scenes`
+    /// list means every scene.
+    pub fn flow_runs_in_scene(&self, connector_id: &str, scene_id: &str) -> bool {
+        self.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == connector_id && crate::geometry::is_connector(e))
+            .and_then(|e| e.style.flow.as_ref())
+            .is_some_and(|flow| {
+                flow.scenes.is_empty() || flow.scenes.iter().any(|id| id == scene_id)
+            })
+    }
+
+    /// Adds or removes a flowing connector from one scene as one undo step, writing
+    /// `flow.scenes`. An empty list means every scene, so excluding a flow from its last named
+    /// scene is refused rather than silently turning it back on everywhere.
+    pub fn toggle_flow_in_scene(&mut self, connector_id: &str, scene_id: &str) {
+        if self.gesture.is_some() {
+            return;
+        }
+        let scene_ids = self.scene_ids();
+        if !scene_ids.iter().any(|id| id == scene_id) {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let Some(e) = next
+            .elements
+            .iter_mut()
+            .find(|e| e.id == connector_id && !e.hidden && crate::geometry::is_connector(e))
+        else {
+            return;
+        };
+        let Some(flow) = e.style.flow.as_mut() else {
+            return;
+        };
+        let member = flow.scenes.is_empty() || flow.scenes.iter().any(|id| id == scene_id);
+        let message = if member {
+            if flow.scenes.is_empty() {
+                let others: Vec<String> = scene_ids
+                    .iter()
+                    .filter(|id| id.as_str() != scene_id)
+                    .cloned()
+                    .collect();
+                if others.is_empty() {
+                    self.status =
+                        "A flow always runs in at least one scene; turn its flow off in the style panel"
+                            .into();
+                    return;
+                }
+                if others.len() > 64 {
+                    self.status = "A flow can name at most 64 scenes".into();
+                    return;
+                }
+                flow.scenes = others;
+            } else {
+                flow.scenes.retain(|id| id != scene_id);
+                if flow.scenes.is_empty() {
+                    self.status =
+                        "A flow always runs in at least one scene; turn its flow off in the style panel"
+                            .into();
+                    return;
+                }
+            }
+            "Flow excluded from this scene"
+        } else {
+            if flow.scenes.len() >= 64 {
+                self.status = "A flow can name at most 64 scenes".into();
+                return;
+            }
+            flow.scenes.push(scene_id.to_owned());
+            "Flow runs in this scene"
+        };
+        e.author.get_or_insert(crate::scene::Author::User);
+        if self.commit(next) {
+            self.status = message.into();
+        }
+    }
+
     /// Opens the Presentation settings popover previewing the given scene, and starts its notes
     /// field from what the scene holds. Window state only.
     pub fn preview_scene_in_presentation(&mut self, id: &str) {

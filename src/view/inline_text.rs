@@ -167,8 +167,7 @@ fn label_place(
 /// Whether an element's editor is source text: multi-line by nature, so Enter starts a line in it
 /// and it keeps the source layout. Charts are source text too: their editor is their data.
 fn is_source(e: &Element) -> bool {
-    e.kind == "chart"
-        || e.kind == "timeline"
+    crate::source_element::is_source(&e.kind)
         || crate::architecture::editor_text(e).is_some()
         || e.code.is_some()
         || e.table.as_ref().is_some_and(|t| t.row_ids.is_empty())
@@ -242,9 +241,16 @@ pub(super) fn inline_text(
     let timeline = target.kind == "timeline";
     let code = target.code.is_some();
     let table = target.table.as_ref().is_some_and(|t| t.row_ids.is_empty());
+    let source_kind = crate::source_element::is_source(&target.kind);
+    let chart = target.kind == "chart";
+    let diagram = target.kind == "diagram";
     // Source text is set like an ERD table's: small, left aligned, one line per statement.
-    let source = erd || timeline || code || table;
-    let font = if code || table { Font::Mono } else { font };
+    let source = erd || source_kind || code || table;
+    let font = if code || table || diagram {
+        Font::Mono
+    } else {
+        font
+    };
     let size = target
         .style
         .font_size
@@ -281,6 +287,10 @@ pub(super) fn inline_text(
         "Table: one row per line, | between cells · Ctrl+Enter saves"
     } else if erd {
         "ERD: keep #number on existing rows; + starts a new row"
+    } else if diagram {
+        "Diagram source · Ctrl+Enter saves"
+    } else if chart {
+        "Chart source · Ctrl+Enter saves"
     } else {
         "Text"
     })
@@ -289,7 +299,10 @@ pub(super) fn inline_text(
     .caret(p.accent, p.accent.alpha(0.25))
     .w(width)
     .min_h(size * 1.3)
-    .on_edit(|s: &mut AppState| &mut s.edit)
+    .on_edit(|s: &mut AppState| {
+        s.diagram_source_edited();
+        &mut s.edit
+    })
     // Plain Return inserts a line (overriding the field's default submit-on-Return);
     // Ctrl/Cmd+Return commits.
     .on_submit(|s: &mut AppState, _| {
@@ -307,8 +320,14 @@ pub(super) fn inline_text(
             "Edit the source. Highlighted lines must exist. Ctrl+Enter saves."
         } else if table {
             "Keep the --- line under the header. A row needs as many cells as the table has columns. Ctrl+Enter saves."
-        } else {
+        } else if erd {
             "Keep #number to rename or reorder. New row: + name | type | PK/FK. Ctrl+Enter saves."
+        } else if diagram {
+            "Mermaid or D2 source: edits re-lay out the block. Ctrl+Enter saves."
+        } else if chart {
+            "Chart source: data lines and options. Ctrl+Enter saves."
+        } else {
+            "Ctrl+Enter saves."
         };
         let mut panel = col()
             .key("inline-text")
@@ -323,14 +342,17 @@ pub(super) fn inline_text(
                     .w(width)
                     .wrap(),
             );
-        // A refused edit stays in the editor with its reason, so nothing typed is lost.
-        if let Some(error) = s
-            .error
-            .as_ref()
-            .filter(|_| code || table || erd || timeline)
-        {
+        // A refused edit or a preview that does not parse stays in the editor with its reason,
+        // so nothing typed is lost.
+        let shown_error = s.diagram.preview_error.clone().or_else(|| {
+            s.error
+                .as_ref()
+                .filter(|_| source_kind || code || table || erd)
+                .cloned()
+        });
+        if let Some(error) = shown_error {
             panel = panel.child(
-                text(error.clone())
+                text(error)
                     .font(rune::tok::type_::LABEL)
                     .color(rune::color::hex("#ae303c").unwrap())
                     .w(width)

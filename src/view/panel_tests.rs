@@ -2174,6 +2174,119 @@ fn the_scenes_panel_changes_transition_and_hold_and_delete_renumbers() {
 }
 
 #[test]
+fn scene_flows_dialog_lists_flowing_connectors_and_toggles_scene_membership() {
+    use crate::scene::{Flow, FlowLook};
+    let mut s = state();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    for (id, order, x) in [("s1", 1, 0.0), ("s2", 2, 500.0)] {
+        s.store
+            .document
+            .elements
+            .push(scene_at(id, order, x, 0.0, 300.0, 188.0));
+    }
+    let mut all = crate::scene::Element::new("arrow", 80.0, 100.0);
+    all.id = "all".into();
+    all.label = Some("Web to API".into());
+    (all.w, all.h) = (120.0, 0.0);
+    all.points = vec![[0.0, 0.0], [120.0, 0.0]];
+    all.style.flow = Some(Flow {
+        look: FlowLook::Comet,
+        ..Default::default()
+    });
+    let mut scoped = crate::scene::Element::new("arrow", 220.0, 100.0);
+    scoped.id = "scoped".into();
+    scoped.label = Some("API to DB".into());
+    (scoped.w, scoped.h) = (120.0, 0.0);
+    scoped.points = vec![[0.0, 0.0], [120.0, 0.0]];
+    scoped.style.flow = Some(Flow {
+        look: FlowLook::Dots,
+        scenes: vec!["s2".into()],
+        delay: 0.5,
+        ..Default::default()
+    });
+    let mut still = crate::scene::Element::new("arrow", 360.0, 100.0);
+    still.id = "still".into();
+    (still.w, still.h) = (120.0, 0.0);
+    still.points = vec![[0.0, 0.0], [120.0, 0.0]];
+    s.store.document.elements.extend([all, scoped, still]);
+    s.selected = vec!["s1".into()];
+    let mut rt = rt_sized(s, 1440.0, 1000.0);
+
+    assert!(
+        has(&rt, "scene-flows-1"),
+        "the selected scene offers its flows"
+    );
+    assert!(
+        !has(&rt, "scene-flows-2"),
+        "an unselected scene row keeps the button tucked away"
+    );
+    click(&mut rt, "scene-flows-1");
+    assert_eq!(rt.state.modal, Modal::SceneFlows);
+    assert!(has(&rt, "scene-flows-dialog") || has(&rt, "scene-flows-close"));
+    for key in [
+        "scene-flow-row-0",
+        "scene-flow-row-1",
+        "scene-flow-toggle-all",
+        "scene-flow-toggle-scoped",
+    ] {
+        assert!(has(&rt, key), "{key} is missing from the dialog");
+    }
+    assert!(
+        !has(&rt, "scene-flow-toggle-still"),
+        "a connector without flow is not listed"
+    );
+    let flow_of = |rt: &Runtime<AppState>, id: &str| {
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.style.flow.clone())
+            .unwrap()
+    };
+    // "all" runs everywhere (empty scenes); unticking s1 turns that into the explicit rest.
+    let steps = history_len(&rt);
+    click(&mut rt, "scene-flow-toggle-all");
+    assert_eq!(flow_of(&rt, "all").scenes, ["s2"]);
+    assert_eq!(history_len(&rt), steps + 1, "one undo step");
+    // "scoped" names s2 only; ticking it here adds s1.
+    click(&mut rt, "scene-flow-toggle-scoped");
+    assert_eq!(flow_of(&rt, "scoped").scenes, ["s2", "s1"]);
+    // Unticking it again leaves s2, its only other scene.
+    click(&mut rt, "scene-flow-toggle-scoped");
+    assert_eq!(flow_of(&rt, "scoped").scenes, ["s2"]);
+
+    // From s2, "scoped"'s only remaining scene cannot be removed: empty means every scene.
+    click(&mut rt, "scene-flows-close");
+    assert_eq!(rt.state.modal, Modal::None);
+    rt.state.select_scene("s2");
+    rt.invalidate();
+    rt.frame(0.02);
+    assert_eq!(rt.state.selected, ["s2"]);
+    assert_eq!(rt.state.modal, Modal::None);
+    assert!(has(&rt, "scene-flows-2"), "s2 row offers its flows");
+    assert!(!has(&rt, "scene-flows-1"), "s1 is no longer selected");
+    click(&mut rt, "scene-flows-2");
+    let steps = history_len(&rt);
+    click(&mut rt, "scene-flow-toggle-scoped");
+    assert_eq!(flow_of(&rt, "scoped").scenes, ["s2"]);
+    assert_eq!(
+        history_len(&rt),
+        steps,
+        "the refused toggle changes nothing"
+    );
+    assert!(
+        rt.state.status.contains("turn its flow off"),
+        "{}",
+        rt.state.status
+    );
+    escape(&mut rt);
+    assert_eq!(rt.state.modal, Modal::None);
+}
+
+#[test]
 fn suggest_scenes_shows_ghosts_that_change_nothing_until_applied_or_discarded() {
     let mut s = two_clusters();
     s.layers_panel = true;
