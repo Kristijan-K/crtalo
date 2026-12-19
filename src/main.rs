@@ -39,6 +39,7 @@ mod mcp;
 mod merge;
 mod migrate;
 mod objects;
+mod packs;
 mod paths;
 mod persistence;
 mod process;
@@ -124,7 +125,7 @@ fn main() {
         std::process::exit(code);
     }
     type Subcommand = fn(&[String]) -> Option<Result<(), String>>;
-    let subcommands: [(&str, Subcommand); 8] = [
+    let subcommands: [(&str, Subcommand); 9] = [
         ("install", install::run_cli),
         ("service", service_manager::run_cli),
         ("migrate", migrate::run_cli),
@@ -133,6 +134,7 @@ fn main() {
         ("selftest", selftest::run_cli),
         ("recipes", recipes::run_cli),
         ("share", collab::links::run_cli),
+        ("pack", packs::run_cli),
     ];
     for (name, run) in subcommands {
         if let Some(result) = run(&args) {

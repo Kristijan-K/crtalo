@@ -2150,53 +2150,19 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
 /// which beats a scattered subsequence; every word must match somewhere.
 pub fn score(query: &str, action: &Action) -> Option<i32> {
     let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return Some(0);
-    }
     let title = action.title.to_lowercase();
     let category = action.category.to_lowercase();
     let keywords = action.keywords.to_lowercase();
     let id_words = action.id.replace(['.', ':', '/'], " ");
-    let mut total = 0;
-    for word in query.split_whitespace() {
-        let best = [
-            word_score(&title, word, 100),
-            word_score(&keywords, word, 40),
-            word_score(&category, word, 20),
-            word_score(&id_words, word, 10),
-        ]
-        .into_iter()
-        .max()
-        .unwrap_or(0);
-        if best == 0 {
-            return None;
-        }
-        total += best;
-    }
-    Some(total)
-}
-
-/// One query word against one field: substring wins, word-boundary substring wins more, a
-/// subsequence (the letters in order) still counts for short, typed-ahead queries.
-fn word_score(field: &str, word: &str, base: i32) -> i32 {
-    if let Some(at) = field.find(word) {
-        let boundary = at == 0
-            || field[..at]
-                .chars()
-                .last()
-                .is_some_and(|c| !c.is_alphanumeric());
-        return if boundary { base + 20 } else { base };
-    }
-    if is_subsequence(word, field) {
-        base / 4
-    } else {
-        0
-    }
-}
-
-fn is_subsequence(needle: &str, haystack: &str) -> bool {
-    let mut chars = haystack.chars();
-    needle.chars().all(|want| chars.by_ref().any(|c| c == want))
+    crate::packs::score_text(
+        &query,
+        &[
+            (&title, 100),
+            (&keywords, 40),
+            (&category, 20),
+            (&id_words, 10),
+        ],
+    )
 }
 
 /// The actions matching a query, best first, keeping registry order for ties.

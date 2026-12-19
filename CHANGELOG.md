@@ -14,6 +14,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - Development in progress after `0.16.2`.
 
+### Added
+
+- **Shape pack format and registry.** `crtalo pack validate|install|remove|list|build` validates, installs, lists and builds local shape packs from SVG folders; search ranks shapes across bundled and user packs.
+
 ## [0.16.2] - 2026-12-18
 
 ### Highlights
