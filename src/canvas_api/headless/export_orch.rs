@@ -54,6 +54,55 @@ impl ServiceHost {
 /// `seconds`: a long paced video is easy to start without meaning to.
 const LONG_REPLAY_SECONDS: f64 = 60.0;
 
+/// The narration choices for one export, after argument defaults are applied.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct NarrationRequest {
+    pub voice: Option<String>,
+    pub burn: bool,
+    pub track: bool,
+    pub files: bool,
+}
+
+/// Synthesizes each narrated scene and builds the renderer's narration track.
+pub(super) fn build_narration(
+    document: &Document,
+    settings: &crate::ai::VoiceSettings,
+    spec: &NarrationRequest,
+) -> Result<Option<render::Narration>, String> {
+    let scenes = crate::scenes::scenes(document);
+    let narrated: Vec<_> = scenes
+        .into_iter()
+        .filter(|scene| scene.narration.is_some())
+        .collect();
+    if narrated.is_empty() {
+        return Ok(None);
+    }
+    let engine = crate::voice::engine(settings).map_err(|e| e.to_string())?;
+    let meta = document.meta.narration.clone().unwrap_or_default();
+    let mut clips = Vec::with_capacity(narrated.len());
+    for scene in narrated {
+        let request = crate::voice::SpeechRequest {
+            text: scene.narration.unwrap_or_default(),
+            voice: spec.voice.clone().or_else(|| meta.voice.clone()),
+            rate: meta.rate,
+        };
+        let clip = crate::voice::speak(&*engine, &request).map_err(|e| e.to_string())?;
+        clips.push(render::NarrationClip {
+            scene: scene.id,
+            path: clip.path,
+            seconds: clip.seconds,
+        });
+    }
+    Ok(Some(render::Narration {
+        clips,
+        lead_in: meta.lead_in,
+        tail: meta.tail,
+        burn: spec.burn,
+        track: spec.track,
+        files: spec.files,
+    }))
+}
+
 /// The note for a video whose length was worked out from its pace (speed, or a slideshow's slides)
 /// and runs past LONG_REPLAY_SECONDS. None for stills, for a length the caller asked for, and for
 /// a short replay.
@@ -75,6 +124,35 @@ pub(super) fn long_replay_note(
         ),
         None => format!("This replay lasts {seconds:.0} s; pass seconds for a fixed length."),
     })
+}
+
+/// Seconds a scene plan lasts for a paced video, using the motion's own style (Draw or Slides).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paced_plan_seconds(
+    document: &Document,
+    motion: spec::Motion,
+    pace: crate::replay::ReplayPace,
+    hold: Option<f32>,
+    frame: &look::Frame,
+    dark: bool,
+    rest: crate::scene_plan::Rest,
+) -> Option<f64> {
+    let aspect =
+        (frame.world[2] - frame.world[0]).max(1e-6) / (frame.world[3] - frame.world[1]).max(1e-6);
+    let hand = crate::app::hand::saved();
+    crate::scene_plan::ScenePlan::new(
+        document,
+        pace,
+        hold,
+        hand.as_ref(),
+        dark,
+        aspect,
+        frame.px[0] as f32,
+        rest,
+        motion.style,
+        &Default::default(),
+    )
+    .map(|plan| plan.duration() as f64)
 }
 
 /// What an export's file name says about it: its crop, and its scope when the scope is not the
@@ -162,6 +240,16 @@ impl Host for ServiceHost {
         if request.format.is_video() {
             answer["flow"] = json!(request.flow);
         }
+        if request.format == ExportFormat::Mp4
+            && request.narration.as_ref().is_some_and(|n| n.files)
+        {
+            for (key, extension) in [("srt_path", "srt"), ("vtt_path", "vtt")] {
+                let subtitles = path.with_extension(extension);
+                if subtitles.is_file() {
+                    answer[key] = json!(subtitles);
+                }
+            }
+        }
         answer["scope"] = json!(self.scope);
         answer["camera"] = json!(if request.motion.scenes {
             "scenes"
@@ -204,6 +292,9 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             ("pages", &[]),
             ("style", &[]),
             ("flow", &[]),
+            ("narration", &[]),
+            ("subtitles", &[]),
+            ("voice", &[]),
         ],
         &mut p,
     );
@@ -332,6 +423,32 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         p.add("flow", "flow only moves in videos");
     }
     let flow = flow.unwrap_or(true);
+    let narration_requested = a.flag("narration", &mut p);
+    let voice = a
+        .text("voice", 200, &mut p)
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
+    let mut burn = false;
+    let mut track = false;
+    let mut files = false;
+    if let Some(value) = a.get("subtitles") {
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    match item.as_str() {
+                        Some("burned") => burn = true,
+                        Some("track") => track = true,
+                        Some("files") => files = true,
+                        _ => p.add(
+                            "subtitles",
+                            format!("expected burned, track or files, got {item}"),
+                        ),
+                    }
+                }
+            }
+            _ => p.add("subtitles", "expected a list of burned, track or files"),
+        }
+    }
     let mut camera = a
         .one_of(
             "camera",
@@ -387,6 +504,30 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let scene_list = crate::scenes::scenes(&draft.document);
     let has_scenes = !scene_list.is_empty();
     let mut late = Problems::default();
+    // Narration is on by default only when the drawing has words and a voice engine is configured.
+    let has_narration = scene_list.iter().any(|scene| scene.narration.is_some());
+    let settings = crate::ai::Settings::load();
+    let engine_configured = settings.voice.engine != crate::ai::VoiceEngine::None;
+    let narration_on = narration_requested.unwrap_or(has_narration && engine_configured);
+    let narration_request = if narration_on && format.is_some_and(ExportFormat::is_video) {
+        if !has_narration {
+            late.add("narration", "no scene has narration to speak");
+            None
+        } else {
+            Some(NarrationRequest {
+                voice: voice.clone(),
+                burn: if args.get("subtitles").is_some() {
+                    burn
+                } else {
+                    true
+                },
+                track,
+                files,
+            })
+        }
+    } else {
+        None
+    };
     let scope = match scope.as_str() {
         "everything" | "all" => spec::ExportScope::Everything,
         // A page per scene already is the scenes: asking for both means the deck.
@@ -570,24 +711,20 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let (seconds, speed) = match speed {
         Some(speed) => {
             let pace = crate::replay::ReplayPace::Speed(speed);
-            let aspect = (frame.world[2] - frame.world[0]).max(1e-6)
-                / (frame.world[3] - frame.world[1]).max(1e-6);
-            let hand = crate::app::hand::saved();
             let seconds = if scenes_used {
-                crate::scene_plan::ScenePlan::new(
+                paced_plan_seconds(
                     &draft.document,
+                    motion,
                     pace,
                     scene_hold,
-                    hand.as_ref(),
+                    &frame,
                     dark,
-                    aspect,
-                    frame.px[0] as f32,
                     rest,
-                    crate::scene_plan::Style::Draw,
                 )
-                .map_or(seconds, |plan| plan.duration() as f64)
+                .unwrap_or(seconds)
             } else {
                 // A fixed camera holds the finished drawing for half a second at the end.
+                let hand = crate::app::hand::saved();
                 f64::from(
                     crate::replay::ReplayPlan::paced(&draft.document, pace, hand.as_ref(), dark)
                         .ink_duration(),
@@ -615,7 +752,8 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
                 aspect,
                 frame.px[0] as f32,
                 rest,
-                style,
+                motion.style,
+                &Default::default(),
             );
             let mut timing = Problems::default();
             let seconds = match plan {
@@ -672,6 +810,7 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         page_size: size,
         page_scale: scale,
         flow,
+        narration: None,
     };
     let scene_count = scene_list.len();
     let camera_used = if scenes_used { "scenes" } else { "fixed" };
@@ -719,6 +858,7 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     }
     let state = s.clone();
     let id2 = id.clone();
+    let voice_settings = (*settings.voice).clone();
     std::thread::spawn(move || {
         let mut host = ServiceHost {
             local: drawing_host(&dir, &draft.assets),
@@ -729,10 +869,23 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             scope: scope_name,
             only,
         };
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            host.export(&draft.document, &request)
-        }))
-        .unwrap_or_else(|_| Err("Export worker crashed".into()));
+        let mut request = request;
+        let outcome = match &narration_request {
+            Some(spec) => match build_narration(&draft.document, &voice_settings, spec) {
+                Ok(track) => {
+                    request.narration = track;
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        host.export(&draft.document, &request)
+                    }))
+                    .unwrap_or_else(|_| Err("Export worker crashed".into()))
+                }
+                Err(e) => Err(e),
+            },
+            None => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                host.export(&draft.document, &request)
+            }))
+            .unwrap_or_else(|_| Err("Export worker crashed".into())),
+        };
         if let Ok(lock) = state.drawing_lock(&id2)
             && let Ok(_guard) = lock.lock()
             && let Ok(mut job) = read_job(&state, &id2)
@@ -765,4 +918,119 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         json!({"id":id,"status":"running","stage":"exporting","camera":camera_used,"scenes":scene_count,"flow":flow,"notes":notes,"say":"Call wait for the export."}),
     )
     .to_mcp())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{Element, NarrationSettings, SceneSettings, Transition};
+
+    fn two_narrated_scenes() -> Document {
+        let mut document = Document::default();
+        for (index, id) in ["s1", "s2"].into_iter().enumerate() {
+            let mut scene = Element::new("scene", index as f32 * 1000.0, 0.0);
+            scene.id = id.into();
+            (scene.w, scene.h) = (400.0, 300.0);
+            scene.scene = Some(SceneSettings {
+                order: index as u32 + 1,
+                show_for: Some(20.0),
+                transition: Transition::Glide,
+                narration: Some("Spoken words for this scene.".into()),
+                ..Default::default()
+            });
+            let mut boxed = Element::new("rect", index as f32 * 1000.0 + 60.0, 60.0);
+            boxed.id = format!("b{index}");
+            (boxed.w, boxed.h) = (120.0, 80.0);
+            document.elements.push(scene);
+            document.elements.push(boxed);
+        }
+        document.meta.narration = Some(NarrationSettings::default());
+        document
+    }
+
+    #[test]
+    fn a_slides_export_by_speed_uses_the_slides_plan() {
+        let document = two_narrated_scenes();
+        let frame = look::Frame {
+            world: [0.0, 0.0, 800.0, 400.0],
+            px: [1280, 800],
+            scale: 1.0,
+        };
+        let slides = spec::Motion {
+            scenes: true,
+            style: crate::scene_plan::Style::Slides,
+            rest: crate::scene_plan::Rest::Skip,
+            ..Default::default()
+        };
+        let by_speed = paced_plan_seconds(
+            &document,
+            slides,
+            crate::replay::ReplayPace::Speed(1.0),
+            None,
+            &frame,
+            false,
+            crate::scene_plan::Rest::Skip,
+        )
+        .expect("a plan");
+        let expected = crate::scene_plan::ScenePlan::new(
+            &document,
+            crate::replay::ReplayPace::Speed(1.0),
+            None,
+            None,
+            false,
+            2.0,
+            1280.0,
+            crate::scene_plan::Rest::Skip,
+            crate::scene_plan::Style::Slides,
+            &Default::default(),
+        )
+        .expect("a slides plan")
+        .duration() as f64;
+        assert!(
+            (by_speed - expected).abs() < 1e-3,
+            "{by_speed} vs {expected}"
+        );
+        let draw = paced_plan_seconds(
+            &document,
+            spec::Motion {
+                style: crate::scene_plan::Style::Draw,
+                ..slides
+            },
+            crate::replay::ReplayPace::Speed(1.0),
+            None,
+            &frame,
+            false,
+            crate::scene_plan::Rest::Skip,
+        )
+        .expect("a draw plan");
+        assert!(
+            (by_speed - draw).abs() > 5.0,
+            "the slides plan ({by_speed}) must differ from Draw ({draw}) for this test to bite"
+        );
+    }
+
+    #[test]
+    fn narration_to_an_unallowed_host_is_refused_before_any_request() {
+        let document = two_narrated_scenes();
+        let settings = crate::ai::VoiceSettings {
+            engine: crate::ai::VoiceEngine::Http,
+            http: crate::ai::HttpVoice {
+                base_url: "https://api.openai.com/v1".into(),
+                model: "gpt-4o-mini-tts".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let error = build_narration(
+            &document,
+            &settings,
+            &NarrationRequest {
+                burn: true,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("api.openai.com"), "{error}");
+        assert!(error.contains("not allowed"), "{error}");
+    }
 }

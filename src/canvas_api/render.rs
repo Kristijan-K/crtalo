@@ -5,7 +5,10 @@ use super::look::Frame;
 use super::{Host, ImageSource, LookRequest, look};
 use crate::export::spec::Motion;
 use crate::scene::{Document, arrow_points, valid_asset};
+use crate::scene_frame::{NarrationCue, NarrationTiming};
+use crate::scene_plan::ScenePlan;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,9 +21,80 @@ pub mod chrome;
 
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const VIDEO_TIMEOUT: Duration = Duration::from_secs(900);
+/// The mux and the narration track build after a video renders.
+const MUX_TIMEOUT: Duration = Duration::from_secs(120);
 /// Renders at once. Each one is a process with its own GPU device.
 const SLOTS: usize = 2;
 pub const FPS: u32 = 30;
+/// Every normalized narration clip is 48 kHz mono signed 16-bit PCM.
+const NARRATION_RATE: u32 = 48_000;
+
+/// One synthesized scene narration clip: the normalized 48 kHz mono WAV and its spoken length.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NarrationClip {
+    /// The id of the scene the words belong to.
+    pub scene: String,
+    pub path: PathBuf,
+    pub seconds: f32,
+}
+
+/// Narration and subtitle outputs for a video export. Clips are synthesized by the caller; this
+/// module builds the silent-padded audio track, muxes it and writes caption files.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Narration {
+    pub clips: Vec<NarrationClip>,
+    /// Silence before a scene's narration starts, seconds.
+    pub lead_in: f32,
+    /// Silence kept after it ends before the next scene moves, seconds.
+    pub tail: f32,
+    /// Burn the active caption into video frames.
+    pub burn: bool,
+    /// Add a `mov_text` subtitle track to the MP4.
+    pub track: bool,
+    /// Write `.srt` and `.vtt` files beside the MP4.
+    pub files: bool,
+}
+
+impl Default for Narration {
+    fn default() -> Self {
+        Self {
+            clips: Vec::new(),
+            lead_in: 0.4,
+            tail: 0.6,
+            burn: false,
+            track: false,
+            files: false,
+        }
+    }
+}
+
+impl Narration {
+    /// Scene id to `lead_in + clip seconds + tail`: the time the plan reserves for each scene.
+    pub fn scene_durations(&self) -> BTreeMap<String, f32> {
+        let mut out = BTreeMap::new();
+        for clip in &self.clips {
+            if clip.scene.is_empty() || !clip.seconds.is_finite() {
+                continue;
+            }
+            out.insert(
+                clip.scene.clone(),
+                self.lead_in.max(0.0) + clip.seconds.max(0.0) + self.tail.max(0.0),
+            );
+        }
+        out
+    }
+}
+
+/// Narration timing written for the render child and kept for the mux after it returns.
+struct PreparedNarration {
+    timing_path: PathBuf,
+    timing: NarrationTiming,
+    /// `(start seconds, normalized clip)` in scene order.
+    clips: Vec<(f32, PathBuf)>,
+    duration: f32,
+    files: bool,
+    track: bool,
+}
 
 /// The renderer writes SVG and PDF through its --export flag (src/export/files.rs).
 const SVG_EXPORT: bool = true;
@@ -262,6 +336,7 @@ pub fn export(
             out,
             directory,
             request.flow,
+            request.narration.as_ref(),
         ),
         ExportFormat::Gif => gif(
             shot,
@@ -272,6 +347,7 @@ pub fn export(
             out,
             directory,
             request.flow,
+            request.narration.as_ref(),
         ),
     }
 }
@@ -300,6 +376,8 @@ fn export_window(
             &request.script,
             out,
             directory,
+            request.narration.as_ref(),
+            true,
         ),
         ExportFormat::Gif => {
             let name = Uuid::new_v4().simple().to_string();
@@ -315,6 +393,8 @@ fn export_window(
                 &request.script,
                 &video,
                 directory,
+                request.narration.as_ref(),
+                false,
             )
             .and_then(|()| mp4_to_gif(&video, &part, out));
             let _ = fs::remove_file(&video);
@@ -344,9 +424,10 @@ pub fn picture(shot: &Shot, directory: &Path) -> Result<Vec<u8>, String> {
     result
 }
 
-/// An H.264 replay. With `speed`, the drawing is paced by that multiplier and `seconds` is the
-/// exact length the caller computed for it; otherwise `seconds` is a total length and its last
-/// half second holds the finished drawing.
+/// An H.264 replay with optional narration audio, a subtitle track and burned captions. With
+/// `speed`, the drawing is paced by that multiplier and `seconds` is the exact length the caller
+/// computed for it; otherwise `seconds` is a total length and its last half second holds the
+/// finished drawing.
 #[allow(clippy::too_many_arguments)]
 pub fn video(
     shot: &Shot,
@@ -357,11 +438,35 @@ pub fn video(
     out: &Path,
     directory: &Path,
     flow: bool,
+    narration: Option<&Narration>,
+) -> Result<(), String> {
+    encode_video(
+        shot, seconds, speed, show_tip, motion, out, directory, flow, narration, true,
+    )
+}
+
+/// The shared video renderer. `with_audio` is false for a GIF's intermediate video: burned
+/// captions still apply, but no audio track is built or muxed.
+#[allow(clippy::too_many_arguments)]
+fn encode_video(
+    shot: &Shot,
+    seconds: f64,
+    speed: Option<f32>,
+    show_tip: bool,
+    motion: Motion,
+    out: &Path,
+    directory: &Path,
+    flow: bool,
+    narration: Option<&Narration>,
+    with_audio: bool,
 ) -> Result<(), String> {
     let _slot = Slot::take(VIDEO_TIMEOUT)?;
     let scene = Scene::write(shot, directory)?;
     let part = scene.path.with_extension("mp4");
-    let frames = (seconds * f64::from(FPS)).ceil() as usize;
+    let document = staged(shot);
+    let (prepared, actual_seconds) =
+        prepare_narration(shot, &document, motion, speed, seconds, narration, &part)?;
+    let frames = (f64::from(actual_seconds) * f64::from(FPS)).ceil() as usize;
     let mut command = program()?;
     command.args(arguments(shot, &scene.path)).arg("--replay");
     match speed {
@@ -386,6 +491,9 @@ pub fn video(
         .arg(&part)
         .args(["--fps", &FPS.to_string(), "--frames", &frames.to_string()])
         .args(motion.arguments());
+    if let Some(prepared) = &prepared {
+        command.arg("--replay-narration").arg(&prepared.timing_path);
+    }
     if show_tip {
         command.arg("--replay-tip");
     }
@@ -397,13 +505,310 @@ pub fn video(
     if jobs > 1 {
         command.args(["--video-jobs", &jobs.to_string()]);
     }
-    let result = run(command, &part, VIDEO_TIMEOUT)
-        .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));
+    let rendered = run(command, &part, VIDEO_TIMEOUT);
+    let result = rendered.and_then(|()| {
+        finish_narration(&part, out, prepared.as_ref(), with_audio)
+            .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()))
+    });
+    if let Some(prepared) = &prepared {
+        let _ = fs::remove_file(&prepared.timing_path);
+    }
     let _ = fs::remove_file(&part);
     result
 }
 
-/// A replay as GIF, made from the video.
+/// Writes the child's narration timing file, and returns its clip placements and the video's
+/// actual duration, which narration may have stretched past the requested length.
+#[allow(clippy::too_many_arguments)]
+fn prepare_narration(
+    shot: &Shot,
+    document: &Document,
+    motion: Motion,
+    speed: Option<f32>,
+    seconds: f64,
+    narration: Option<&Narration>,
+    part: &Path,
+) -> Result<(Option<PreparedNarration>, f32), String> {
+    let Some(narration) = narration.filter(|n| !n.clips.is_empty()) else {
+        return Ok((None, seconds as f32));
+    };
+    if !motion.scenes {
+        return Ok((None, seconds as f32));
+    }
+    let durations = narration.scene_durations();
+    if durations.is_empty() {
+        return Ok((None, seconds as f32));
+    }
+    let pace = match speed {
+        Some(speed) => crate::replay::ReplayPace::Speed(speed),
+        None => crate::replay::ReplayPace::Duration(seconds as f32),
+    };
+    let aspect = (shot.frame.world[2] - shot.frame.world[0]).max(1e-6)
+        / (shot.frame.world[3] - shot.frame.world[1]).max(1e-6);
+    let Some(plan) = ScenePlan::new(
+        document,
+        pace,
+        motion.scene_hold,
+        shot.mine,
+        shot.dark,
+        aspect,
+        shot.frame.px[0] as f32,
+        motion.rest,
+        motion.style,
+        &durations,
+    ) else {
+        return Ok((None, seconds as f32));
+    };
+    let scene_list = crate::scenes::scenes(document);
+    let mut cues = Vec::new();
+    for (scene_id, start) in plan.narration_starts() {
+        let Some(clip) = narration.clips.iter().find(|c| c.scene == scene_id) else {
+            continue;
+        };
+        let Some(text) = scene_list
+            .iter()
+            .find(|s| s.id == scene_id)
+            .and_then(|s| s.narration.as_deref())
+        else {
+            continue;
+        };
+        for cue in crate::voice::cues(text, start, clip.seconds) {
+            cues.push(NarrationCue {
+                start: cue.start,
+                end: cue.end,
+                text: cue.text,
+            });
+        }
+    }
+    let timing = NarrationTiming {
+        scenes: durations,
+        cues,
+        burned: narration.burn,
+    };
+    let timing_path = part.with_file_name("narration-timing.json");
+    replace_private(
+        &timing_path,
+        &serde_json::to_vec(&timing).map_err(|e| e.to_string())?,
+    )?;
+    let clips: Vec<(f32, PathBuf)> = plan
+        .narration_starts()
+        .into_iter()
+        .filter_map(|(scene_id, start)| {
+            narration
+                .clips
+                .iter()
+                .find(|c| c.scene == scene_id)
+                .map(|c| (start, c.path.clone()))
+        })
+        .collect();
+    let duration = plan.duration();
+    Ok((
+        Some(PreparedNarration {
+            timing_path,
+            timing,
+            clips,
+            duration,
+            files: narration.files,
+            track: narration.track,
+        }),
+        duration,
+    ))
+}
+
+/// Writes subtitle files, the narration track and the muxed MP4 over `part`.
+fn finish_narration(
+    part: &Path,
+    out: &Path,
+    prepared: Option<&PreparedNarration>,
+    with_audio: bool,
+) -> Result<(), String> {
+    if !with_audio {
+        return Ok(());
+    }
+    let Some(prepared) = prepared else {
+        return Ok(());
+    };
+    if prepared.files {
+        write_subtitle_files(out, &prepared.timing.cues)?;
+    }
+    if prepared.clips.is_empty() {
+        return Ok(());
+    }
+    let wav = part.with_extension("narration.wav");
+    build_audio_track(&wav, prepared.duration, &prepared.clips)?;
+    let srt = if prepared.track && !prepared.timing.cues.is_empty() {
+        let path = part.with_extension("cues.srt");
+        write_subtitles(&path, &srt_text(&prepared.timing.cues))?;
+        Some(path)
+    } else {
+        None
+    };
+    let muxed = part.with_extension("muxed.mp4");
+    let result = (|| -> Result<(), String> {
+        let program = crate::voice::normalize::ffmpeg().map_err(|e| e.to_string())?;
+        let mut command = Command::new(program);
+        command
+            .args(["-v", "error", "-y", "-i"])
+            .arg(part)
+            .arg("-i")
+            .arg(&wav);
+        if let Some(srt) = &srt {
+            command.arg("-i").arg(srt);
+        }
+        command.args(["-map", "0:v", "-map", "1:a"]);
+        if srt.is_some() {
+            command.args(["-map", "2:s"]);
+        }
+        command.args(["-c:v", "copy", "-c:a", "aac", "-b:a", "160k"]);
+        if srt.is_some() {
+            command.args(["-c:s", "mov_text", "-metadata:s:s:0", "language=und"]);
+        }
+        command
+            .args(["-movflags", "+faststart", "-shortest"])
+            .arg(&muxed);
+        run(command, &muxed, MUX_TIMEOUT)?;
+        fs::rename(&muxed, part).map_err(|e| e.to_string())
+    })();
+    let _ = fs::remove_file(&wav);
+    if let Some(srt) = &srt {
+        let _ = fs::remove_file(srt);
+    }
+    let _ = fs::remove_file(&muxed);
+    result
+}
+
+/// Builds the silent-padded narration track: `duration` seconds of 48 kHz mono s16 silence with
+/// each normalized clip copied in at its scene's speech start.
+fn build_audio_track(path: &Path, duration: f32, clips: &[(f32, PathBuf)]) -> Result<(), String> {
+    let total = (f64::from(duration.max(0.0)) * f64::from(NARRATION_RATE)).ceil() as usize;
+    let mut samples = vec![0i16; total.max(1)];
+    for (start, clip) in clips {
+        let clip_samples = read_wav_mono_48k(clip)?;
+        let offset = (start.max(0.0) * NARRATION_RATE as f32).round() as usize;
+        for (i, sample) in clip_samples.into_iter().enumerate() {
+            if let Some(slot) = offset.checked_add(i).and_then(|i| samples.get_mut(i)) {
+                *slot = sample;
+            }
+        }
+    }
+    let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
+    let data_bytes = (samples.len() * 2) as u32;
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&NARRATION_RATE.to_le_bytes());
+    bytes.extend_from_slice(&(NARRATION_RATE * 2).to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_bytes.to_le_bytes());
+    for sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    fs::write(path, bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))
+}
+
+/// Reads the PCM samples of a normalized 48 kHz mono 16-bit WAV.
+fn read_wav_mono_48k(path: &Path) -> Result<Vec<i16>, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(format!("{} is not a WAV file", path.display()));
+    }
+    let mut at = 12usize;
+    let mut rate = 0u32;
+    let mut channels = 0u16;
+    let mut bits = 0u16;
+    let mut data: Option<&[u8]> = None;
+    while at + 8 <= bytes.len() {
+        let id = &bytes[at..at + 4];
+        let size = u32::from_le_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]])
+            as usize;
+        let body_start = at + 8;
+        let body_end = body_start.saturating_add(size).min(bytes.len());
+        let body = &bytes[body_start..body_end];
+        if id == b"fmt " && body.len() >= 16 {
+            channels = u16::from_le_bytes([body[2], body[3]]);
+            rate = u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
+            bits = u16::from_le_bytes([body[14], body[15]]);
+        } else if id == b"data" {
+            data = Some(body);
+            break;
+        }
+        at = body_start.saturating_add(size + (size % 2));
+    }
+    if rate != NARRATION_RATE || channels != 1 || bits != 16 {
+        return Err(format!(
+            "{} is not a normalized 48 kHz mono 16-bit WAV",
+            path.display()
+        ));
+    }
+    let data = data.ok_or_else(|| format!("{} has no WAV audio data", path.display()))?;
+    Ok(data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| i16::from_le_bytes(*pair))
+        .collect())
+}
+
+fn srt_time(seconds: f32) -> String {
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    let (h, m, s, ms) = (
+        ms / 3_600_000,
+        (ms / 60_000) % 60,
+        (ms / 1000) % 60,
+        ms % 1000,
+    );
+    format!("{h:02}:{m:02}:{s:02},{ms:03}")
+}
+
+fn srt_text(cues: &[NarrationCue]) -> String {
+    let mut out = String::new();
+    for (i, cue) in cues.iter().enumerate() {
+        out.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            i + 1,
+            srt_time(cue.start),
+            srt_time(cue.end),
+            cue.text
+        ));
+    }
+    out
+}
+
+fn vtt_text(cues: &[NarrationCue]) -> String {
+    let mut out = String::from("WEBVTT\n\n");
+    for cue in cues {
+        out.push_str(&format!(
+            "{} --> {}\n{}\n\n",
+            srt_time(cue.start).replace(',', "."),
+            srt_time(cue.end).replace(',', "."),
+            cue.text
+        ));
+    }
+    out
+}
+
+fn write_subtitles(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))
+}
+
+/// Writes `<name>.srt` and `<name>.vtt` beside the MP4.
+fn write_subtitle_files(out: &Path, cues: &[NarrationCue]) -> Result<(), String> {
+    if cues.is_empty() {
+        return Ok(());
+    }
+    write_subtitles(&out.with_extension("srt"), &srt_text(cues))?;
+    write_subtitles(&out.with_extension("vtt"), &vtt_text(cues))
+}
+
+/// A replay as GIF, made from the video without an audio track.
 #[allow(clippy::too_many_arguments)]
 pub fn gif(
     shot: &Shot,
@@ -414,11 +819,12 @@ pub fn gif(
     out: &Path,
     directory: &Path,
     flow: bool,
+    narration: Option<&Narration>,
 ) -> Result<(), String> {
     let name = Uuid::new_v4().simple().to_string();
     let video_path = directory.join(format!("render-{name}.mp4"));
     let part = directory.join(format!("render-{name}.gif"));
-    let result = video(
+    let result = encode_video(
         shot,
         seconds,
         speed,
@@ -427,6 +833,8 @@ pub fn gif(
         &video_path,
         directory,
         flow,
+        narration,
+        false,
     )
     .and_then(|()| mp4_to_gif(&video_path, &part, out));
     let _ = fs::remove_file(&video_path);
@@ -874,6 +1282,7 @@ mod tests {
             page_size: None,
             page_scale: None,
             flow: true,
+            narration: None,
         };
         let root = scratch("chrome-svg");
         let error = export(&shot, &request, &root.join("out.svg"), &root).unwrap_err();
@@ -1229,5 +1638,272 @@ mod mine_tests {
         let parsed: HandProfile = serde_json::from_str(&with[at + 1]).expect("JSON profile");
         assert_eq!(parsed, taught);
         assert!(!picture_args(None).iter().any(|a| a == "--hand-json"));
+    }
+}
+
+#[cfg(test)]
+mod narration_tests {
+    use super::*;
+
+    fn scratch(label: &str) -> PathBuf {
+        let dir = crate::test_folders::visible_root("render-narration")
+            .join(format!("{label}-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_clip(path: &Path, samples: &[i16]) {
+        let mut bytes = Vec::new();
+        let data_bytes = (samples.len() * 2) as u32;
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&NARRATION_RATE.to_le_bytes());
+        bytes.extend_from_slice(&(NARRATION_RATE * 2).to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_bytes.to_le_bytes());
+        for sample in samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn the_audio_track_places_each_clip_at_its_scene_start() {
+        let dir = scratch("track");
+        let clip = dir.join("clip.wav");
+        write_clip(&clip, &vec![1234i16; 240]); // 5 ms
+        let track = dir.join("track.wav");
+        build_audio_track(&track, 0.5, &[(0.2, clip.clone())]).unwrap();
+        let samples = read_wav_mono_48k(&track).unwrap();
+        assert_eq!(samples.len(), 24_000);
+        let offset = (0.2 * NARRATION_RATE as f32).round() as usize;
+        assert!(samples[..offset].iter().all(|s| *s == 0));
+        assert!(samples[offset..offset + 240].iter().all(|s| *s == 1234));
+        assert!(samples[offset + 240..].iter().all(|s| *s == 0));
+        // A clip running past the end is clamped, never panics.
+        let late = dir.join("late.wav");
+        build_audio_track(&late, 0.25, &[(0.24, clip)]).unwrap();
+        let clamped = read_wav_mono_48k(&late).unwrap();
+        assert_eq!(clamped.len(), 12_000);
+        assert!(clamped[..11_520].iter().all(|s| *s == 0));
+        assert!(clamped[11_520..11_760].iter().all(|s| *s == 1234));
+        assert!(clamped[11_760..].iter().all(|s| *s == 0));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subtitle_cues_write_srt_and_vtt_timestamps() {
+        let cues = vec![
+            NarrationCue {
+                start: 0.4,
+                end: 2.25,
+                text: "First line.\nSecond line.".into(),
+            },
+            NarrationCue {
+                start: 62.5,
+                end: 65.0,
+                text: "Later.".into(),
+            },
+        ];
+        let srt = srt_text(&cues);
+        assert!(
+            srt.contains("1\n00:00:00,400 --> 00:00:02,250\nFirst line.\nSecond line."),
+            "{srt}"
+        );
+        assert!(
+            srt.contains("2\n00:01:02,500 --> 00:01:05,000\nLater."),
+            "{srt}"
+        );
+        let vtt = vtt_text(&cues);
+        assert!(vtt.starts_with("WEBVTT\n\n"));
+        assert!(vtt.contains("00:00:00.400 --> 00:00:02.250"), "{vtt}");
+        assert!(vtt.contains("00:01:02.500 --> 00:01:05.000"), "{vtt}");
+    }
+
+    #[test]
+    fn narration_muxes_an_audio_and_subtitle_stream_and_writes_subtitle_files() {
+        let dir = scratch("mux");
+        let part = dir.join("part.mp4");
+        let video = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=64x48:d=1:r=10",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&part)
+            .status()
+            .expect("ffmpeg runs");
+        assert!(video.success(), "a test video was made");
+        let clip = dir.join("clip.wav");
+        write_clip(&clip, &vec![9000i16; 4800]); // 0.1 s
+        let out = dir.join("out.mp4");
+        let prepared = PreparedNarration {
+            timing_path: dir.join("unused.json"),
+            timing: NarrationTiming {
+                scenes: [("s1".to_owned(), 0.6)].into_iter().collect(),
+                cues: vec![NarrationCue {
+                    start: 0.2,
+                    end: 0.4,
+                    text: "Hello there.".into(),
+                }],
+                burned: false,
+            },
+            clips: vec![(0.2, clip)],
+            duration: 1.0,
+            files: true,
+            track: true,
+        };
+        finish_narration(&part, &out, Some(&prepared), true).unwrap();
+        assert_eq!(
+            fs::read_to_string(out.with_extension("srt")).unwrap(),
+            "1\n00:00:00,200 --> 00:00:00,400\nHello there.\n\n"
+        );
+        assert!(
+            fs::read_to_string(out.with_extension("vtt"))
+                .unwrap()
+                .starts_with("WEBVTT")
+        );
+        let streams = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,codec_name",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&part)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&streams.stdout);
+        assert!(text.contains("h264"), "{text}");
+        assert!(text.contains("aac"), "{text}");
+        assert!(text.contains("mov_text"), "{text}");
+        // Decode the audio and confirm the first non-silent sample is at the cue start, within
+        // one video frame at 10 fps.
+        let audio = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&part)
+            .args(["-map", "0:a", "-f", "s16le", "-"])
+            .output()
+            .unwrap();
+        assert!(
+            audio.status.success(),
+            "{}",
+            String::from_utf8_lossy(&audio.stderr)
+        );
+        let samples: Vec<i16> = audio
+            .stdout
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| i16::from_le_bytes(*p))
+            .collect();
+        let first = samples
+            .iter()
+            .position(|s| s.unsigned_abs() > 500)
+            .expect("non-silent audio");
+        let seconds = first as f32 / NARRATION_RATE as f32;
+        assert!(
+            (seconds - 0.2).abs() < 0.1,
+            "first sound at {seconds}s, not within a frame of 0.2 s"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prepare_narration_writes_the_child_timing_and_stretches_the_plan() {
+        let dir = scratch("prepare");
+        let mut document = Document::default();
+        for (index, id) in ["s1", "s2"].into_iter().enumerate() {
+            let mut scene = crate::scene::Element::new("scene", index as f32 * 1000.0, 0.0);
+            scene.id = id.into();
+            (scene.w, scene.h) = (400.0, 300.0);
+            scene.scene = Some(crate::scene::SceneSettings {
+                order: index as u32 + 1,
+                narration: Some("Hello world. This is a test.".into()),
+                ..Default::default()
+            });
+            let mut boxed = crate::scene::Element::new("rect", index as f32 * 1000.0 + 50.0, 50.0);
+            boxed.id = format!("b{index}");
+            (boxed.w, boxed.h) = (100.0, 80.0);
+            document.elements.push(scene);
+            document.elements.push(boxed);
+        }
+        let clip = dir.join("clip.wav");
+        write_clip(&clip, &vec![100i16; 48_000]);
+        let narration = Narration {
+            clips: vec![NarrationClip {
+                scene: "s1".into(),
+                path: clip.clone(),
+                seconds: 1.0,
+            }],
+            lead_in: 0.4,
+            tail: 0.6,
+            burn: true,
+            track: true,
+            files: false,
+        };
+        let shot = Shot {
+            document: &document,
+            assets: &[],
+            frame: Frame {
+                world: [0.0, 0.0, 2000.0, 1000.0],
+                px: [640, 320],
+                scale: 1.0,
+            },
+            dark: false,
+            paper: None,
+            plain: true,
+            grid: false,
+            only: &[],
+            mine: None,
+        };
+        let part = dir.join("part.mp4");
+        let motion = Motion {
+            scenes: true,
+            ..Default::default()
+        };
+        let staged_document = staged(&shot);
+        let (prepared, duration) = prepare_narration(
+            &shot,
+            &staged_document,
+            motion,
+            None,
+            1.0,
+            Some(&narration),
+            &part,
+        )
+        .unwrap();
+        let prepared = prepared.expect("narration timing");
+        assert!(
+            duration >= 2.0,
+            "scene one needs lead + 1 s + tail: {duration}"
+        );
+        let timing: NarrationTiming =
+            serde_json::from_str(&fs::read_to_string(&prepared.timing_path).unwrap()).unwrap();
+        assert_eq!(timing.scenes.get("s1"), Some(&2.0));
+        assert!(timing.burned);
+        assert!(!timing.cues.is_empty());
+        assert!(timing.cues[0].text.contains("Hello world"));
+        assert!(
+            (timing.cues[0].start - 0.4).abs() < 1e-4,
+            "{:?}",
+            timing.cues[0]
+        );
     }
 }
