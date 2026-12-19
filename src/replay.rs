@@ -1355,6 +1355,9 @@ pub struct ReplayPlan {
     solid: Vec<Option<Solid>>,
     /// Per part: the flat colour its pass covers, in document coordinates (solid fills only).
     covered: Vec<Vec<Vec<Point>>>,
+    /// Per connector id: the time its last reveal part finishes (0.0 when it has no timed parts).
+    /// Connector flow starts after this moment in a document replay.
+    drawn_at: HashMap<String, f32>,
 }
 
 impl ReplayPlan {
@@ -1477,6 +1480,21 @@ impl ReplayPlan {
             })
             .collect();
         let (solid, covered) = solid_reveals(document, &parts, &by_source);
+        let mut drawn_at: HashMap<String, f32> = document
+            .elements
+            .iter()
+            .filter(|e| geometry::is_connector(e))
+            .map(|e| (e.id.clone(), 0.0_f32))
+            .collect();
+        for (i, part) in parts.iter().enumerate() {
+            if let Some((_, end)) = line.stroke(i)
+                && let Some(element) = document.elements.get(part.source)
+                && geometry::is_connector(element)
+            {
+                let entry = drawn_at.entry(element.id.clone()).or_insert(0.0);
+                *entry = entry.max(end);
+            }
+        }
         Self {
             parts,
             line,
@@ -1485,7 +1503,14 @@ impl ReplayPlan {
             complete,
             solid,
             covered,
+            drawn_at,
         }
+    }
+
+    /// When each connector's pen reveal finishes in this plan, by connector id. Connector flow
+    /// waits for this moment before it starts.
+    pub fn drawn_at(&self) -> &HashMap<String, f32> {
+        &self.drawn_at
     }
 
     /// Seconds the whole ink takes at natural pace, and zero when there is none.
@@ -1819,3 +1844,69 @@ mod milestone_replay_tests;
 
 #[cfg(test)]
 mod chart_replay_tests;
+
+#[cfg(test)]
+mod flow_replay_tests {
+    use super::*;
+    use crate::flow::{FlowClock, flow_time_for};
+
+    fn arrow(id: &str, x: f32, flow: bool) -> Element {
+        let mut e = Element::new("arrow", x, 0.0);
+        e.id = id.into();
+        (e.x, e.y, e.w, e.h) = (x, 0.0, 100.0, 0.0);
+        e.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        if flow {
+            e.style.flow = Some(crate::scene::Flow {
+                delay: 0.5,
+                ..crate::scene::Flow::default()
+            });
+        }
+        e
+    }
+
+    #[test]
+    fn replay_records_when_each_connector_finishes_revealing() {
+        let mut doc = Document::default();
+        let mut box_a = Element::new("rect", 0.0, 0.0);
+        box_a.id = "a".into();
+        box_a.w = 60.0;
+        box_a.h = 40.0;
+        doc.elements.push(box_a);
+        doc.elements.push(arrow("first", 10.0, true));
+        doc.elements.push(arrow("second", 20.0, true));
+        let plan = ReplayPlan::new(&doc, Some(4.0), None);
+        let total = plan.schedule().map_or(0.0, |(duration, _)| duration);
+        let first = plan.drawn_at().get("first").copied().expect("first reveal");
+        let second = plan
+            .drawn_at()
+            .get("second")
+            .copied()
+            .expect("second reveal");
+        assert!(
+            first > 0.0 && first < total,
+            "first finishes at {first} of {total}"
+        );
+        assert!(
+            second > first,
+            "the second connector reveals after the first: {second} <= {first}"
+        );
+        assert!(
+            doc.elements
+                .iter()
+                .all(|e| !geometry::is_connector(e) || plan.drawn_at().contains_key(&e.id))
+        );
+        let clock = FlowClock::Replay {
+            drawn_at: plan.drawn_at(),
+        };
+        let flow = doc.elements[1].style.flow.as_ref().expect("flow");
+        assert_eq!(flow_time_for("first", flow, &clock, first + 0.49), None);
+        assert_eq!(flow_time_for("first", flow, &clock, first + 0.5), Some(0.0));
+        let local = flow_time_for("first", flow, &clock, first + 1.5).expect("running");
+        assert!((local - 1.0).abs() < 1e-4);
+        assert_eq!(
+            flow_time_for("second", flow, &clock, first + 1.0),
+            None,
+            "the later connector waits for its own reveal"
+        );
+    }
+}

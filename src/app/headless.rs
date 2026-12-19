@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 const PADDING: f32 = 24.0;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Headless {
     /// World rectangle `x, y, w, h` to show.
     pub view: Option<[f32; 4]>,
@@ -52,6 +52,39 @@ pub struct Headless {
     /// With `--pdf-scale`: pixels per unit for each page of a PDF with pages per scene. With
     /// `--size` as well, each scene is fitted into that size instead.
     pub pdf_scale: Option<f32>,
+    /// With `--replay`: animate connector flow particles. Default on; `--replay-flow off` turns
+    /// them off for a video export.
+    pub replay_flow: bool,
+}
+
+impl Default for Headless {
+    fn default() -> Self {
+        Self {
+            view: None,
+            fit: None,
+            paper: None,
+            plain: false,
+            grid_overlay: false,
+            only: None,
+            until: None,
+            assets: None,
+            export: None,
+            replay_from: None,
+            replay_scenes: false,
+            replay_captions: false,
+            replay_rest: crate::scene_plan::Rest::default(),
+            replay_speed: None,
+            replay_hold: None,
+            replay_style: crate::scene_plan::Style::default(),
+            size: None,
+            dark: false,
+            hand: None,
+            export_scale: None,
+            pdf_pages: false,
+            pdf_scale: None,
+            replay_flow: true,
+        }
+    }
 }
 
 impl Headless {
@@ -201,6 +234,15 @@ impl Headless {
                 }
                 "--theme" => {
                     out.dark = needed()? == "dark";
+                    i += 1;
+                }
+                "--replay-flow" => {
+                    let text = needed()?;
+                    out.replay_flow = match text.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(format!("--replay-flow is on or off: {text}")),
+                    };
                     i += 1;
                 }
                 "--replay-from" => {
@@ -415,6 +457,16 @@ mod tests {
             "--replay-hold 31",
             "--replay-hold nan",
         ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn replay_flow_is_on_by_default_and_off_when_asked() {
+        assert!(parse("--replay").unwrap().replay_flow);
+        assert!(!parse("--replay --replay-flow off").unwrap().replay_flow);
+        assert!(parse("--replay --replay-flow on").unwrap().replay_flow);
+        for bad in ["--replay-flow", "--replay-flow maybe", "--replay-flow 0"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }

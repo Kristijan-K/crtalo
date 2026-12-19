@@ -76,6 +76,81 @@ fn assert_drawn_png(path: &Path, width: u32, height: u32) {
     );
 }
 
+/// A small document with a red dotted flow along an arrow, for checking that replays animate
+/// connectors and that stills and `--replay-flow off` do not draw particles.
+fn flow_document(root: &Path) -> PathBuf {
+    let document = serde_json::json!({
+        "version": 2,
+        "meta": {"title": "flow"},
+        "viewport": {"pan_x": 0.0, "pan_y": 0.0, "zoom": 1.0},
+        "elements": [
+            {
+                "id": "a",
+                "kind": "rect",
+                "x": 30.0,
+                "y": 80.0,
+                "w": 60.0,
+                "h": 60.0,
+                "style": {"stroke": "#112233", "fill": "#e0e0e0", "stroke_width": 2.0}
+            },
+            {
+                "id": "b",
+                "kind": "rect",
+                "x": 230.0,
+                "y": 80.0,
+                "w": 60.0,
+                "h": 60.0,
+                "style": {"stroke": "#112233", "fill": "#e0e0e0", "stroke_width": 2.0}
+            },
+            {
+                "id": "rel",
+                "kind": "arrow",
+                "x": 90.0,
+                "y": 110.0,
+                "w": 140.0,
+                "h": 0.0,
+                "points": [[0.0, 0.0], [140.0, 0.0]],
+                "style": {
+                    "stroke": "#112233",
+                    "stroke_width": 3.0,
+                    "arrow_end": "arrow",
+                    "flow": {
+                        "look": "dots",
+                        "speed": 160.0,
+                        "spacing": 28.0,
+                        "color": "#ff0000",
+                        "size": 4.0,
+                        "delay": 0.0
+                    }
+                }
+            }
+        ]
+    });
+    let path = root.join("flow.json");
+    fs::write(&path, document.to_string()).unwrap();
+    path
+}
+
+/// Pixels of the flow's bright red particle colour.
+fn red_pixels(image: &image::RgbaImage) -> usize {
+    image
+        .pixels()
+        .filter(|p| p[0] > 180 && p[1] < 90 && p[2] < 90 && p[3] > 128)
+        .count()
+}
+
+fn red_difference(a: &image::RgbaImage, b: &image::RgbaImage) -> usize {
+    let is_red = |p: &image::Rgba<u8>| p[0] > 180 && p[1] < 90 && p[2] < 90;
+    a.pixels()
+        .zip(b.pixels())
+        .filter(|(p, q)| is_red(p) && p != q)
+        .count()
+        + a.pixels()
+            .zip(b.pixels())
+            .filter(|(p, q)| is_red(q) && p != q)
+            .count()
+}
+
 #[test]
 fn the_service_child_draws_a_document_png_without_a_display() {
     let root = workspace();
@@ -951,5 +1026,115 @@ fn an_obscured_picture_is_pixelated_in_the_replay_video() {
             < luma_variance(&source_region, [0, 0, 100, 100]),
         "the pixelated region of the video still has the original variance"
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn flow_particles_animate_in_replay_frames_and_stop_with_replay_flow_off() {
+    let root = workspace();
+    let document = flow_document(&root);
+    let on = root.join("flow-on");
+    let off = root.join("flow-off");
+    let (on_s, off_s) = (on.to_str().unwrap(), off.to_str().unwrap());
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&["--out", on_s, "--frames", "30", "--replay-speed", "10"]),
+    );
+    assert_succeeded(&output);
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&[
+            "--out",
+            off_s,
+            "--frames",
+            "30",
+            "--replay-speed",
+            "10",
+            "--replay-flow",
+            "off",
+        ]),
+    );
+    assert_succeeded(&output);
+
+    let frames: Vec<image::RgbaImage> = (0..30).map(|i| frame_pixels(&on, i)).collect();
+    let red: Vec<usize> = frames.iter().map(red_pixels).collect();
+    assert!(
+        red.iter().any(|&n| n > 0),
+        "the flowing connector never drew its red particles: {red:?}"
+    );
+    let moved = frames
+        .windows(2)
+        .filter(|pair| red_difference(&pair[0], &pair[1]) > 8)
+        .count();
+    assert!(
+        moved >= 5,
+        "the flow particles did not move across frames: only {moved} frame pairs changed red pixels"
+    );
+    for i in 0..30 {
+        let still = frame_pixels(&off, i);
+        assert_eq!(
+            red_pixels(&still),
+            0,
+            "frame {i} drew flow particles with --replay-flow off"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_flowing_video_segment_matches_the_whole_replay_across_the_boundary() {
+    const TOLERANCE: u8 = 2;
+    let root = workspace();
+    let document = flow_document(&root);
+    let whole = root.join("whole");
+    let second = root.join("second");
+    let (whole_s, second_s) = (whole.to_str().unwrap(), second.to_str().unwrap());
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&["--out", whole_s, "--frames", "30", "--replay-speed", "10"]),
+    );
+    assert_succeeded(&output);
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&[
+            "--out",
+            second_s,
+            "--frames",
+            "6",
+            "--start",
+            "0.8",
+            "--replay-from",
+            "0.8",
+            "--replay-speed",
+            "10",
+        ]),
+    );
+    assert_succeeded(&output);
+    let before = frame_pixels(&whole, 23);
+    let boundary = frame_pixels(&whole, 24);
+    assert!(
+        red_difference(&before, &boundary) > 8,
+        "the flow did not move across the segment boundary"
+    );
+    for frame in 24..30 {
+        let single = frame_pixels(&whole, frame);
+        let segment = frame_pixels(&second, frame - 24);
+        assert_eq!(single.dimensions(), segment.dimensions(), "frame {frame}");
+        let worst = single
+            .as_raw()
+            .iter()
+            .zip(segment.as_raw())
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            worst <= TOLERANCE,
+            "frame {frame} differs by {worst} levels between the whole replay and its second segment"
+        );
+    }
     let _ = fs::remove_dir_all(&root);
 }

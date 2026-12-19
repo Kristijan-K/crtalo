@@ -135,6 +135,7 @@ pub fn video(
     speed: Option<f32>,
     show_tip: bool,
     motion: crate::export::spec::Motion,
+    flow: bool,
     events: &[Value],
     out: &Path,
     directory: &Path,
@@ -169,6 +170,9 @@ pub fn video(
             .args(motion.arguments());
         if show_tip {
             command.arg("--replay-tip");
+        }
+        if !flow {
+            command.args(["--replay-flow", "off"]);
         }
         None
     } else {
