@@ -254,6 +254,7 @@ fn font_row(current: Mixed<Font>, p: &Palette) -> El {
                     font,
                     size: (15.0 * p.scale).max(12.0),
                     weight: 450.0,
+                    italic: false,
                 },
                 color,
                 Align::Center,

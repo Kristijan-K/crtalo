@@ -1143,6 +1143,9 @@ pub struct Style {
     pub font: Option<Font>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub bold: bool,
+    /// Italic text: the font's italic face, or a synthetic oblique when it has none.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1202,6 +1205,7 @@ impl Default for Style {
             arrow_size: None,
             font: None,
             bold: false,
+            italic: false,
             font_size: None,
             align: None,
             text_color: None,

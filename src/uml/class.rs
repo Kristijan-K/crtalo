@@ -66,20 +66,29 @@ pub fn new_member(data: &UmlClassData, text: impl Into<String>) -> Member {
     }
 }
 
-fn text_look(size: f32, weight: f32) -> Type {
+fn class_font(e: &Element) -> Font {
+    e.style.font.unwrap_or(Font::Sans)
+}
+
+fn text_look(font: Font, size: f32, weight: f32, italic: bool) -> Type {
     Type {
-        font: Font::Sans,
+        font,
         size,
         weight,
+        italic,
     }
 }
 
-fn header_look(_data: &UmlClassData) -> Type {
-    text_look(HEADER_SIZE, 700.0)
+fn stereo_look(font: Font) -> Type {
+    text_look(font, STEREO_SIZE, 550.0, false)
 }
 
-fn member_look() -> Type {
-    text_look(MEMBER_SIZE, 550.0)
+fn header_look(font: Font, data: &UmlClassData) -> Type {
+    text_look(font, HEADER_SIZE, 700.0, data.kind == ClassKind::Abstract)
+}
+
+fn member_look(font: Font, italic: bool) -> Type {
+    text_look(font, MEMBER_SIZE, 550.0, italic)
 }
 
 /// The stereotype words the box shows: the person's, then a `«kind»` derived from the class kind
@@ -141,6 +150,7 @@ struct TextLine {
     weight: f32,
     align: Align,
     bold: bool,
+    italic: bool,
 }
 
 #[derive(Clone)]
@@ -165,7 +175,7 @@ fn line_height(size: f32) -> f32 {
     size * text::LINE
 }
 
-fn layout_at(data: &UmlClassData, x: f32, y: f32, width: f32) -> ClassLayout {
+fn layout_at(data: &UmlClassData, x: f32, y: f32, width: f32, font: Font) -> ClassLayout {
     let width = width.max(1.0);
     let inner = (width - 2.0 * PAD_X).max(1.0);
     let mut y_cursor = y + PAD_Y;
@@ -174,7 +184,7 @@ fn layout_at(data: &UmlClassData, x: f32, y: f32, width: f32) -> ClassLayout {
     let mut stereotypes = Vec::new();
     for word in shown_stereotypes(data) {
         let full = styled_stereotype(&word);
-        let look = text_look(STEREO_SIZE, 550.0);
+        let look = stereo_look(font);
         let (display, cut) = clip_text(&full, look, inner);
         if cut {
             clipped.push(full.clone());
@@ -185,14 +195,15 @@ fn layout_at(data: &UmlClassData, x: f32, y: f32, width: f32) -> ClassLayout {
             text: display,
             rect,
             size: STEREO_SIZE,
-            weight: 400.0,
+            weight: 550.0,
             align: Align::Center,
             bold: false,
+            italic: false,
         });
         y_cursor += h;
     }
 
-    let name_look = header_look(data);
+    let name_look = header_look(font, data);
     let (name_text, name_clipped) = clip_text(&data.name, name_look, inner);
     if name_clipped {
         clipped.push(data.name.clone());
@@ -205,6 +216,7 @@ fn layout_at(data: &UmlClassData, x: f32, y: f32, width: f32) -> ClassLayout {
         weight: 700.0,
         align: Align::Center,
         bold: true,
+        italic: name_look.italic,
     };
     y_cursor += name_h;
     // Bottom padding of the name compartment.
@@ -220,7 +232,6 @@ fn layout_at(data: &UmlClassData, x: f32, y: f32, width: f32) -> ClassLayout {
     ];
     let mut rows = Vec::new();
     let mut dividers = Vec::new();
-    let look = member_look();
     let row_h = line_height(MEMBER_SIZE);
     for (members, applies) in sections {
         if !applies {
@@ -234,6 +245,7 @@ fn layout_at(data: &UmlClassData, x: f32, y: f32, width: f32) -> ClassLayout {
         y_cursor += 1.0;
         y_cursor += PAD_Y;
         for member in members {
+            let look = member_look(font, member.is_abstract);
             let (display, cut) = clip_text(&member.text, look, inner);
             if cut {
                 clipped.push(member.text.clone());
@@ -267,13 +279,18 @@ fn layout_at(data: &UmlClassData, x: f32, y: f32, width: f32) -> ClassLayout {
 
 /// The natural height of a class box at `width` for its current data.
 pub fn natural_height(data: &UmlClassData, width: f32) -> f32 {
-    layout_at(data, 0.0, 0.0, width).height
+    layout_at(data, 0.0, 0.0, width, Font::Sans).height
 }
 
 /// Updates a class box's height to its content, keeping its top-left corner fixed.
 pub fn sync_height(e: &mut Element) {
     if let Some(data) = e.uml_class.as_ref() {
-        e.h = natural_height(data, e.w);
+        let font = class_font(e);
+        e.h = if font == Font::Sans {
+            natural_height(data, e.w)
+        } else {
+            layout_at(data, 0.0, 0.0, e.w, font).height
+        };
     }
 }
 
@@ -283,15 +300,14 @@ pub fn needed_width(e: &Element) -> f32 {
         return e.w;
     };
     let mut widest = 0.0_f32;
+    let font = class_font(e);
+    let stereo = stereo_look(font);
     for word in shown_stereotypes(data) {
-        widest = widest.max(text::advance(
-            &styled_stereotype(&word),
-            text_look(STEREO_SIZE, 550.0),
-        ));
+        widest = widest.max(text::advance(&styled_stereotype(&word), stereo));
     }
-    widest = widest.max(text::advance(&data.name, header_look(data)));
-    let look = member_look();
+    widest = widest.max(text::advance(&data.name, header_look(font, data)));
     for member in data.members() {
+        let look = member_look(font, member.is_abstract);
         widest = widest.max(text::advance(&member.text, look));
     }
     (widest + 2.0 * PAD_X).ceil().clamp(60.0, 4_000.0)
@@ -302,13 +318,13 @@ pub fn clipped_labels(e: &Element) -> Vec<String> {
     let Some(data) = e.uml_class.as_ref() else {
         return Vec::new();
     };
-    layout_at(data, e.x, e.y, e.w).clipped
+    layout_at(data, e.x, e.y, e.w, class_font(e)).clipped
 }
 
 /// The world rectangle of a member's row, when the member exists.
 pub fn member_row(e: &Element, member_id: &str) -> Option<[f32; 4]> {
     let data = e.uml_class.as_ref()?;
-    layout_at(data, e.x, e.y, e.w)
+    layout_at(data, e.x, e.y, e.w, class_font(e))
         .rows
         .into_iter()
         .find(|r| r.id == member_id)
@@ -322,7 +338,7 @@ pub fn member_at(e: &Element, point: Point) -> Option<String> {
     }
     let local = geometry::rotate(point, geometry::centre(e), -e.rotation);
     let data = e.uml_class.as_ref()?;
-    layout_at(data, e.x, e.y, e.w)
+    layout_at(data, e.x, e.y, e.w, class_font(e))
         .rows
         .into_iter()
         .find(|row| {
@@ -344,6 +360,7 @@ fn text_style(color: Option<&str>, opacity: f32, look: Type, align: Align, bold:
         align: Some(align),
         text_color: color.map(str::to_owned),
         bold,
+        italic: look.italic,
         opacity,
         corner_radius: 0.0,
         ..Style::default()
@@ -374,9 +391,10 @@ fn make_text(e: &Element, id: String, line: &TextLine) -> Element {
         e.style.text_color.as_deref(),
         e.style.opacity,
         Type {
-            font: Font::Sans,
+            font: class_font(e),
             size: line.size,
             weight: line.weight,
+            italic: line.italic,
         },
         line.align,
         line.bold,
@@ -391,7 +409,8 @@ pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
     let Some(data) = e.uml_class.as_ref() else {
         return Err(SourceError::new("this class has no class data"));
     };
-    let layout = layout_at(data, e.x, e.y, e.w);
+    let font = class_font(e);
+    let layout = layout_at(data, e.x, e.y, e.w, font);
     let mut children = Vec::new();
 
     let mut box_child = Element::new("rect", 0.0, 0.0);
@@ -429,22 +448,18 @@ pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
         children.push(line);
     }
 
-    let look = member_look();
     for row in &layout.rows {
+        let look = member_look(font, row.is_abstract);
         let line = TextLine {
             text: row.text.clone(),
             rect: row.rect,
             size: MEMBER_SIZE,
-            weight: if row.is_abstract { 450.0 } else { 500.0 },
+            weight: 550.0,
             align: Align::Left,
             bold: false,
+            italic: row.is_abstract,
         };
-        let mut child = make_text(e, format!("{}/member/{}", e.id, row.id), &line);
-        // Abstract members are shown upright with a slightly lighter weight in the ordinary text
-        // pipeline; the flag is kept on the model for API/export and round trips.
-        if row.is_abstract {
-            child.style.font = Some(Font::Serif);
-        }
+        let child = make_text(e, format!("{}/member/{}", e.id, row.id), &line);
         children.push(child);
         if row.is_static {
             let used = text::advance(&row.text, look).min(row.rect[2]).max(1.0);
@@ -481,7 +496,7 @@ fn mark_side_point(e: &Element, row: &RowInfo, towards: Option<Point>) -> Point 
 
 fn mark_row(e: &Element, id: &str) -> Option<RowInfo> {
     let data = e.uml_class.as_ref()?;
-    layout_at(data, e.x, e.y, e.w)
+    layout_at(data, e.x, e.y, e.w, class_font(e))
         .rows
         .into_iter()
         .find(|row| row.id == id)
@@ -510,7 +525,7 @@ pub fn mark_toward(e: &Element, id: &str, towards: Point) -> Option<Point> {
 pub fn nearest_mark(e: &Element, at: Point, within: f32) -> Option<String> {
     let data = e.uml_class.as_ref()?;
     let local = geometry::rotate(at, geometry::centre(e), -e.rotation);
-    layout_at(data, e.x, e.y, e.w)
+    layout_at(data, e.x, e.y, e.w, class_font(e))
         .rows
         .into_iter()
         .filter_map(|row| {
@@ -1106,6 +1121,234 @@ mod tests {
         assert_eq!(loaded, doc);
         assert_eq!(loaded.elements[0].uml_class, Some(data));
         assert_eq!(loaded.elements[0].h, e.h);
+    }
+
+    #[test]
+    fn abstract_class_and_members_are_italic_in_their_regular_font() {
+        let data = UmlClassData {
+            name: "Repository".into(),
+            kind: ClassKind::Abstract,
+            stereotypes: vec!["service".into()],
+            attributes: vec![
+                Member {
+                    id: "m_aaaaaaa1".into(),
+                    text: "- id: Id".into(),
+                    is_static: false,
+                    is_abstract: false,
+                },
+                Member {
+                    id: "m_aaaaaaa2".into(),
+                    text: "- cache: Map".into(),
+                    is_static: true,
+                    is_abstract: true,
+                },
+            ],
+            operations: vec![Member {
+                id: "m_aaaaaaa3".into(),
+                text: "+ find(): T".into(),
+                is_static: false,
+                is_abstract: true,
+            }],
+            literals: Vec::new(),
+            hide_empty: true,
+        };
+        for font in [None, Some(Font::Mono), Some(Font::Serif)] {
+            let mut e = class_element("c1", data.clone());
+            e.style.font = font;
+            let children = expand(&e).unwrap();
+            let find = |id: &str| {
+                children
+                    .iter()
+                    .find(|child| child.id == id)
+                    .unwrap_or_else(|| panic!("{id}"))
+                    .clone()
+            };
+            let regular = find("c1/member/m_aaaaaaa1");
+            let abstract_attr = find("c1/member/m_aaaaaaa2");
+            let abstract_op = find("c1/member/m_aaaaaaa3");
+            let name = find("c1/name");
+            let stereotype = find("c1/stereotype/0");
+            let expected_font = font.unwrap_or(Font::Sans);
+            for child in [&regular, &abstract_attr, &abstract_op, &name] {
+                assert_eq!(child.style.font, Some(expected_font), "{}", child.id);
+            }
+            assert!(name.style.bold && name.style.italic, "abstract class name");
+            assert!(abstract_attr.style.italic, "abstract member");
+            assert!(abstract_op.style.italic, "abstract operation");
+            assert!(!regular.style.italic, "regular member stays upright");
+            assert!(!stereotype.style.italic, "stereotype stays upright");
+            assert!(text::place(&name).unwrap().look.italic);
+            assert!(text::place(&abstract_op).unwrap().look.italic);
+            assert!(!text::place(&regular).unwrap().look.italic);
+            assert!(text::place(&name).unwrap().look.at(1.0).italic);
+
+            let concrete = class_element(
+                "c2",
+                UmlClassData {
+                    kind: ClassKind::Class,
+                    ..data.clone()
+                },
+            );
+            let concrete_name = expand(&concrete)
+                .unwrap()
+                .into_iter()
+                .find(|c| c.id == "c2/name")
+                .unwrap();
+            assert!(!concrete_name.style.italic, "concrete class name");
+        }
+    }
+
+    #[test]
+    fn editor_kind_and_member_flags_drive_italic_and_keep_the_font() {
+        let mut data = sample_class();
+        data.kind = ClassKind::Abstract;
+        data.attributes[0].is_abstract = false;
+        data.attributes[1].is_abstract = true;
+        data.operations[0].is_abstract = true;
+        let mut e = class_element("c1", data);
+        e.style.font = Some(Font::Mono);
+        let mut doc = Document::default();
+        doc.elements.push(e);
+        let editor = editor_text(&doc.elements[0]).unwrap();
+        assert!(editor.contains("kind abstract"), "{editor}");
+        assert!(editor.contains("{abstract}"), "{editor}");
+        let changed = editor
+            .lines()
+            .map(|line| {
+                let line = line.replace("kind abstract", "kind class");
+                line.split(" {").next().unwrap_or(&line).to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        apply_editor(&mut doc, "c1", &changed).unwrap();
+        let children = expand(&doc.elements[0]).unwrap();
+        for child in &children {
+            if child.kind == "text" {
+                assert_eq!(child.style.font, Some(Font::Mono));
+                assert!(!child.style.italic, "{}", child.id);
+            }
+        }
+        apply_editor(&mut doc, "c1", &editor).unwrap();
+        let children = expand(&doc.elements[0]).unwrap();
+        let name = children.iter().find(|c| c.id == "c1/name").unwrap();
+        let op = children
+            .iter()
+            .find(|c| c.id == "c1/member/m_33333333")
+            .unwrap();
+        let attr = children
+            .iter()
+            .find(|c| c.id == "c1/member/m_11111111")
+            .unwrap();
+        let abstract_attr = children
+            .iter()
+            .find(|c| c.id == "c1/member/m_22222222")
+            .unwrap();
+        assert!(name.style.italic && name.style.font == Some(Font::Mono));
+        assert!(op.style.italic && op.style.font == Some(Font::Mono));
+        assert!(abstract_attr.style.italic && abstract_attr.style.font == Some(Font::Mono));
+        assert!(!attr.style.italic && attr.style.font == Some(Font::Mono));
+    }
+
+    #[test]
+    fn italic_survives_svg_and_pdf_exports_with_the_regular_family() {
+        let mut data = sample_class();
+        data.name = "Repository".into();
+        data.kind = ClassKind::Abstract;
+        data.operations[0].is_abstract = true;
+        let mut e = class_element("c1", data);
+        e.style.font = Some(Font::Mono);
+        let mut doc = Document::default();
+        doc.elements.push(e.clone());
+        let viewport = crate::scene::Viewport::default();
+        let svg = crate::export::svg(
+            &doc,
+            &crate::export::Options {
+                viewport: &viewport,
+                size: [900.0, 700.0],
+                dark: false,
+                paper: None,
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        let line_with = |needle: &str| {
+            svg.lines()
+                .find(|line| line.contains(needle))
+                .unwrap_or_else(|| panic!("SVG is missing {needle}:\n{svg}"))
+        };
+        let name = line_with(">Repository<");
+        let op = line_with(">+ place(): void<");
+        let attr = line_with(">- id: OrderId<");
+        for line in [name, op] {
+            assert!(line.contains("font-style='italic'"), "{line}");
+            assert!(line.contains("font-family='monospace'"), "{line}");
+        }
+        assert!(!attr.contains("font-style='italic'"), "{attr}");
+        assert!(attr.contains("font-family='monospace'"), "{attr}");
+
+        let pdf = crate::export::pdf::from_svg(&svg).unwrap();
+        let pdf = crate::export::pdf::inflated(&pdf);
+        let pdf_line = |needle: &str| {
+            pdf.lines()
+                .find(|line| line.contains(needle) && line.contains("Tj ET"))
+                .unwrap_or_else(|| panic!("PDF is missing {needle}:\n{pdf}"))
+        };
+        let name_line = pdf_line("(Repository)");
+        let op_line = pdf_line("(+ place\\(\\): void)");
+        let attr_line = pdf_line("(- id: OrderId)");
+        assert!(name_line.contains("/F12 "), "{name_line}");
+        assert!(op_line.contains("/F12 "), "{op_line}");
+        assert!(attr_line.contains("/F10 "), "{attr_line}");
+        assert!(
+            pdf.contains("/BaseFont /Courier-BoldOblique"),
+            "italic face resource"
+        );
+    }
+
+    #[test]
+    fn italic_text_outside_winansi_gets_synthetic_oblique_in_pdf() {
+        let export = |kind: ClassKind| {
+            let mut data = sample_class();
+            data.name = "Đakovo".into();
+            data.kind = kind;
+            let mut e = class_element("c1", data);
+            e.style.font = Some(Font::Sans);
+            let mut doc = Document::default();
+            doc.elements.push(e);
+            let viewport = crate::scene::Viewport::default();
+            let svg = crate::export::svg(
+                &doc,
+                &crate::export::Options {
+                    viewport: &viewport,
+                    size: [900.0, 700.0],
+                    dark: false,
+                    paper: None,
+                    only: None,
+                    assets: &[],
+                    mine: None,
+                },
+            );
+            let pdf = crate::export::pdf::from_svg(&svg).unwrap();
+            (svg, crate::export::pdf::inflated(&pdf))
+        };
+        let (svg, pdf) = export(ClassKind::Abstract);
+        assert!(
+            svg.lines()
+                .any(|line| line.contains(">Đakovo<") && line.contains("font-style='italic'")),
+            "{svg}"
+        );
+        assert!(
+            pdf.lines().any(|line| line.contains("/FE2 ")
+                && line.contains("1 0 0.21256 -1")
+                && line.contains("Tj ET")),
+            "{pdf}"
+        );
+        let (_, regular) = export(ClassKind::Class);
+        assert!(
+            !regular.contains("0.21256"),
+            "regular non-WinAnsi text stays upright"
+        );
     }
 
     #[test]

@@ -38,12 +38,18 @@ pub fn weight(e: &Element, base: f32) -> f32 {
     if e.style.bold { base.max(700.0) } else { base }
 }
 
+/// Whether a label is italic, from the element's style.
+pub fn italic(e: &Element) -> bool {
+    e.style.italic
+}
+
 /// How a run of text looks, independent of zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Type {
     pub font: Font,
     pub size: f32,
     pub weight: f32,
+    pub italic: bool,
 }
 
 impl Type {
@@ -57,16 +63,17 @@ impl Type {
             Font::Mono => Family::Mono,
             Font::Serif => Family::Named(SERIF),
         };
-        TextStyle::new(self.size * zoom, self.weight)
+        let style = TextStyle::new(self.size * zoom, self.weight)
             .family(family)
             .lh(self.size * LINE * zoom)
-            .optical_size(self.size)
+            .optical_size(self.size);
+        if self.italic { style.italic() } else { style }
     }
 }
 
 #[derive(Default)]
 struct WidthCache {
-    entries: HashMap<(String, u32, u32, u8), f32>,
+    entries: HashMap<(String, u32, u32, u8, bool), f32>,
     bytes: usize,
 }
 thread_local! {
@@ -83,6 +90,7 @@ pub fn advance(line: &str, look: Type) -> f32 {
         look.size.to_bits(),
         look.weight.to_bits(),
         look.font as u8,
+        look.italic,
     );
     WIDTHS.with_borrow_mut(|cache| {
         if let Some(width) = cache.entries.get(&key) {
@@ -503,11 +511,16 @@ pub fn hand_paths(content: &[String], look: Type, align: Align, width: f32) -> V
             Align::Right => width - used,
         };
         let top = number as f32 * line_height + drop;
+        let slant = if look.italic { look.size * 0.22 } else { 0.0 };
         for stroke in hand_line(line).iter() {
             out.push(
                 stroke
                     .iter()
-                    .map(|p| [left + p[0] * scale, top + p[1] * scale])
+                    .map(|p| {
+                        let y = p[1] * scale;
+                        let lean = slant * (1.0 - (y / look.size).clamp(0.0, 1.0));
+                        [left + p[0] * scale + lean, top + y]
+                    })
                     .collect(),
             );
         }
@@ -688,6 +701,7 @@ pub fn fit_new_text_box(e: &mut Element) {
         font: geometry::font(e),
         size: geometry::font_size(e),
         weight: weight(e, 550.0),
+        italic: italic(e),
     };
     let line_h = (look.size * LINE).max(1.0);
     let align = geometry::align(e);
@@ -747,6 +761,7 @@ pub fn fit_text_box(e: &mut Element) {
         font: geometry::font(e),
         size: geometry::font_size(e),
         weight: weight(e, 550.0),
+        italic: italic(e),
     };
     let line_h = (look.size * LINE).max(1.0);
     let align = geometry::align(e);
@@ -821,6 +836,7 @@ pub fn height_needed(e: &Element) -> Option<f32> {
         font: geometry::font(e),
         size,
         weight: weight(e, if e.kind == "sticky" { 450.0 } else { 550.0 }),
+        italic: italic(e),
     };
     let width = placed.as_ref().map_or(e.w, |p| p.width);
     let lines = wrap(content, look, width, MAX_LINES).lines.len().max(1) as f32;
@@ -843,6 +859,7 @@ pub fn place_text(e: &Element, content: &str) -> Option<Placed> {
         font: geometry::font(e),
         size: geometry::font_size(e),
         weight: weight(e, if e.kind == "sticky" { 450.0 } else { 550.0 }),
+        italic: italic(e),
     };
     let align = geometry::align(e);
     if e.kind == "text" {
@@ -903,6 +920,7 @@ pub fn place_on_line_text(e: &Element, content: &str, middle: Point) -> Option<P
         font: geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),
         weight: weight(e, 500.0),
+        italic: italic(e),
     };
     let wrapped = wrap(content, look, 180.0_f32.max(look.size * 8.0), 8);
     let width = wrapped
@@ -929,6 +947,7 @@ mod tests {
         font: Font::Sans,
         size: 14.0,
         weight: 550.0,
+        italic: false,
     };
 
     fn widest(lines: &[String], look: Type) -> f32 {
@@ -1176,6 +1195,7 @@ mod tests {
             font: geometry::font(&t),
             size: geometry::font_size(&t),
             weight: 550.0,
+            italic: italic(&t),
         };
         let expected_h = 2.0 * look.size * LINE;
         assert!((unrotated[3] - unrotated[1] - expected_h).abs() < 0.01);

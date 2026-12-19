@@ -1984,6 +1984,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         arrow_size,
         font,
         bold,
+        italic,
         font_size,
         align,
         text_color,
@@ -2032,6 +2033,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     (
         font,
         bold,
+        italic,
         align,
         text_color,
         bits(fill_angle),
