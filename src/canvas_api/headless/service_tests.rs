@@ -1124,3 +1124,92 @@ fn diagram_blocks_place_edit_query_and_convert_on_both_engines() {
     });
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn voices_and_narration_plan_are_service_functions_on_both_engines() {
+    let root = scratch("narration-api");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(
+            &s,
+            "return crtalo.open({title: 'Narrated plan', mode: 'diagram'})",
+        );
+        let id = opened["id"].as_str().expect("drawing id").to_owned();
+        let revision = opened["revision"].clone();
+        let (edit, error) = script(
+            &s,
+            json!({
+                "id": id,
+                "revision": revision,
+                "code": "canvas.shapes({shapes:[{id:'a',kind:'rect',at:[50,50],box:[180,100],label:'One'}]}); canvas.scenes({set:[{id:'s1',at:[0,0],box:[320,220],label:'One',show_for:3.0,narration:'Hello there.'},{id:'s2',at:[480,0],box:[320,220],label:'Two',show_for:3.0,transition:'cut',narration:'Goodbye now.'}]}); return canvas.ids()",
+            }),
+        );
+        assert!(!error && edit["ok"] == true, "{engine}: {edit}");
+
+        let plan = value_of(
+            &s,
+            &format!("return crtalo.narration_plan({{ id: '{id}' }})"),
+        );
+        assert_eq!(plan["count"], 2, "{engine}: {plan}");
+        assert_eq!(
+            plan["scenes"].as_array().unwrap().len(),
+            2,
+            "{engine}: {plan}"
+        );
+        assert_eq!(plan["scenes"][0]["id"], "s1", "{engine}: {plan}");
+        assert_eq!(plan["scenes"][0]["label"], "One", "{engine}: {plan}");
+        assert_eq!(plan["scenes"][0]["chars"], 12, "{engine}: {plan}");
+        assert!(
+            plan["scenes"][0]["seconds"].as_f64().unwrap() > 0.0,
+            "{engine}: {plan}"
+        );
+        assert!(plan["scenes"][0]["start"].is_number(), "{engine}: {plan}");
+        assert!(plan["starts"]["s1"].is_number(), "{engine}: {plan}");
+        assert!(plan["seconds"].as_f64().unwrap() > 0.0, "{engine}: {plan}");
+        assert!(plan["chars"].as_u64().unwrap() >= 24, "{engine}: {plan}");
+        assert!(plan["duration"].as_f64().unwrap() > 0.0, "{engine}: {plan}");
+
+        let voices = value_of(&s, "return crtalo.voices()");
+        assert!(voices["engine"].is_string(), "{engine}: {voices}");
+        assert!(voices["voices"].is_array(), "{engine}: {voices}");
+        assert!(voices.get("leaves_machine").is_some(), "{engine}: {voices}");
+        if voices["engine"] == "none" {
+            assert_eq!(voices["voices"], json!([]), "{engine}: {voices}");
+            assert!(voices["leaves_machine"].is_null(), "{engine}: {voices}");
+            // No engine: 15 chars/s estimate for the two 12-character sentences.
+            assert!(
+                (plan["scenes"][0]["seconds"].as_f64().unwrap() - 0.8).abs() < 0.01,
+                "{engine}: {plan}"
+            );
+            assert_eq!(plan["cached"], false, "{engine}: {plan}");
+        }
+
+        let message = value_of(
+            &s,
+            "try { crtalo.narration_plan({ id: 'missing' }); return 'ok' } catch (e) { return String(e.message ?? e) }",
+        );
+        assert!(
+            message
+                .as_str()
+                .unwrap_or_default()
+                .contains("Unknown drawing"),
+            "{engine}: {message}"
+        );
+        for (option, expected) in [
+            ("narration: true", "mp4 and gif"),
+            ("subtitles: ['burned']", "mp4 and gif"),
+        ] {
+            let refused = value_of(
+                &s,
+                &format!(
+                    "try {{ crtalo.export({{ id: '{id}', format: 'png', {option} }}); return 'ok' }} catch (e) {{ return String(e.message ?? e) }}"
+                ),
+            );
+            assert!(
+                refused.as_str().unwrap_or_default().contains(expected),
+                "{engine} {option}: {refused}"
+            );
+        }
+    });
+    let _ = fs::remove_dir_all(&root);
+}

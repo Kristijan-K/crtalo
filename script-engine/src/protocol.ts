@@ -30,7 +30,7 @@ export const TOOLS = [
 // The service functions a program may call as crtalo.<name>(args) (dotted names nest: "preview.apply" is
 // crtalo.preview.apply). Crtalo sends the registry's list with every run; a Rust test holds this fallback to it.
 export const SERVICES = [
-  "open", "list", "import_copy", "create_drawing", "job", "wait", "export", "open_in_editor",
+  "open", "list", "import_copy", "create_drawing", "job", "wait", "export", "voices", "narration_plan", "open_in_editor",
   "preview.apply", "preview.discard", "stamps", "stamp_add", "skill", "style", "styles.list", "styles.compile", "styles.create", "styles.open", "styles.set_default",
   "templates.list", "templates.create", "templates.open", "templates.delete",
   "documents.inspect", "documents.status", "documents.prepare", "documents.discard",

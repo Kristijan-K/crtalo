@@ -49,6 +49,8 @@ pub(super) fn session(
         SessionKind::Wait => wait(s, args),
         SessionKind::OpenInEditor => open_editor(s, args),
         SessionKind::Export => export(s, args),
+        SessionKind::Voices => super::export_orch::voices(s, args),
+        SessionKind::NarrationPlan => super::export_orch::narration_plan(s, args),
         SessionKind::ImportCopy => import_copy(s, args),
         SessionKind::ApplyPreview => preview::apply_preview_call(s, args),
         SessionKind::Workspace => super::workspace::direct(s, args),

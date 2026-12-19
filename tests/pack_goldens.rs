@@ -18,7 +18,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use uuid::Uuid;
 
-const PACKS: &[&str] = &["flowchart", "bpmn", "c4", "network", "cloud", "kubernetes"];
+const PACKS: &[&str] = &[
+    "flowchart",
+    "bpmn",
+    "c4",
+    "network",
+    "cloud",
+    "kubernetes",
+    "aws",
+    "azure",
+    "gcp",
+];
 const HANDS: &[&str] = &["clean", "careful", "sketch", "loose"];
 
 const PAPER: &str = "#fbfaf4";
@@ -75,6 +85,27 @@ fn config(id: &str) -> SheetConfig {
             max_h: 120.0,
         },
         "kubernetes" => SheetConfig {
+            columns: 5,
+            tile_w: 240,
+            tile_h: 190,
+            max_w: 90.0,
+            max_h: 90.0,
+        },
+        "aws" => SheetConfig {
+            columns: 5,
+            tile_w: 240,
+            tile_h: 190,
+            max_w: 90.0,
+            max_h: 90.0,
+        },
+        "azure" => SheetConfig {
+            columns: 5,
+            tile_w: 240,
+            tile_h: 190,
+            max_w: 90.0,
+            max_h: 90.0,
+        },
+        "gcp" => SheetConfig {
             columns: 5,
             tile_w: 240,
             tile_h: 190,
@@ -399,11 +430,27 @@ fn build_sheet(pack: &Value, hand: &str) -> BuiltSheet {
         let size = shape["size"].as_array().unwrap();
         let natural_w = size[0].as_f64().unwrap() as f32;
         let natural_h = size[1].as_f64().unwrap() as f32;
-        // Cloud boundary frames and the Kubernetes namespace are large containers:
-        // show them big enough that their titles fit.
+        // Cloud boundary frames, the Kubernetes namespace and the AWS/Azure/GCP boundary
+        // frames are large containers: show them big enough that their titles and emblems fit.
         let (fit_w, fit_h) = if id == "cloud" && shape_id.ends_with("-boundary") {
             (240.0_f32, 152.0_f32)
-        } else if id == "kubernetes" && shape_id == "namespace" {
+        } else if (id == "kubernetes" && shape_id == "namespace")
+            || (id == "aws"
+                && matches!(
+                    shape_id,
+                    "account" | "region" | "availability-zone" | "vpc" | "subnet"
+                ))
+            || (id == "azure"
+                && matches!(
+                    shape_id,
+                    "subscription" | "resource-group" | "region" | "vnet" | "subnet"
+                ))
+            || (id == "gcp"
+                && matches!(
+                    shape_id,
+                    "organization" | "project" | "region" | "zone" | "vpc"
+                ))
+        {
             (220.0_f32, 130.0_f32)
         } else {
             (cfg.max_w, cfg.max_h)
@@ -713,6 +760,21 @@ fn cloud_shapes_render_in_every_hand() {
 #[test]
 fn kubernetes_shapes_render_in_every_hand() {
     render_every_shape_in_every_hand("kubernetes");
+}
+
+#[test]
+fn aws_shapes_render_in_every_hand() {
+    render_every_shape_in_every_hand("aws");
+}
+
+#[test]
+fn azure_shapes_render_in_every_hand() {
+    render_every_shape_in_every_hand("azure");
+}
+
+#[test]
+fn gcp_shapes_render_in_every_hand() {
+    render_every_shape_in_every_hand("gcp");
 }
 
 #[test]
