@@ -82,6 +82,10 @@ mod tutorial_demo;
 pub mod tutorials;
 mod version;
 mod view;
+// Voice engines, normalization, cache and cues (NV2) are complete here; NV3–NV5 mount them in the UI,
+// export path and script API.
+#[allow(dead_code)]
+mod voice;
 
 use rune::AppSpec;
 

@@ -21,6 +21,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Connector flow foundation.** Connectors can save and validate animated flow settings (dots, dashes, comet or pulse, speed, spacing, direction, colour, size, scenes and delay), backed by a pure particle engine for the editor and replays.
 - **Connector flow script API.** `canvas.shapes` arrows and `canvas.revise` styles accept `flow`, `canvas.query` and `get_state` filter `has_flow` and report `flow`, and `crtalo.export` takes `flow: false` for MP4/GIF while still exports never draw particles.
 - **Scene narration data and editing.** Each scene can carry narration text (separate from private speaker notes) and the drawing can set narration voice, rate, lead-in and tail; editable in Presentation settings and via `canvas.scenes` (`set[].narration`, aliases `voiceover`/`voice_over`; `slides.narration`).
+- **Narration voice engines.** Each voice engine is local by default: a local program or an OpenAI-compatible speech server, with presets, 48 kHz mono WAV normalization, a 1 GiB least-recently-used clip cache and caption cue splitting; remote speech servers are opt-in per host and refuse narration text until allowed.
 - **Shape pack format and registry.** `crtalo pack validate|install|remove|list|build` validates, installs, lists and builds local shape packs from SVG folders; search ranks shapes across bundled and user packs.
 
 ### Changed
