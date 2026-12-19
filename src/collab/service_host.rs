@@ -245,6 +245,21 @@ impl Seat {
     }
 }
 
+/// The persisted policy behind a service room's `RoomIo`: the owner's window `SetAccess`
+/// goes through `ServiceHost::set_access` — the owner API's path — so the store write
+/// (epoch bump / credential rotation) always precedes the room change, and a persistence
+/// error leaves the room untouched (fail closed).
+struct PersistentRoomPolicy {
+    host: Arc<ServiceHost>,
+    link: String,
+}
+
+impl super::serve::RoomPolicy for PersistentRoomPolicy {
+    fn set_access(&self, access: AccessMode) -> Result<(), String> {
+        self.host.set_access(&self.link, access).map(|_| ())
+    }
+}
+
 impl Drop for Seat {
     fn drop(&mut self) {
         self.live.claims.fetch_sub(1, Ordering::SeqCst);
@@ -1193,6 +1208,12 @@ impl ServiceHost {
             events,
             waker: Arc::clone(&self.waker),
             closing: Arc::clone(&closing),
+            // The owner's window routes SetAccess through the same persisted policy path
+            // as the owner API (store epoch/rotation first, then room + broadcast).
+            policy: Some(Arc::new(PersistentRoomPolicy {
+                host: Arc::clone(self),
+                link: record.id.clone(),
+            })),
         };
         let persistence =
             Persistence::start_at_revision(drawing.clone(), bytes, 0, Arc::clone(&self.waker));

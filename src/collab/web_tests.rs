@@ -709,6 +709,209 @@ async fn a_downgraded_editor_never_regains_edit_on_that_socket_even_after_rerais
     host.stop(STOP_WITHIN).await;
 }
 
+fn owner_guest(host: &ServiceHost, record: &LinkRecord) -> GuestSession {
+    let dial = Dial {
+        addr: host.endpoint_addr().expect("the endpoint is bound"),
+        secret: [0; 16],
+        link: Some(record.id.clone()),
+        secret32: Some(record.secret),
+        owner_proof: Some(record.owner_secret),
+        persistent: true,
+    };
+    GuestSession::connect_dial(
+        dial,
+        "Owner".into(),
+        std::env::temp_dir(),
+        Arc::new(Mutex::new(None)),
+    )
+    .expect("the owner starts")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_window_set_access_persists_downgrades_and_rotates_on_reenable() {
+    let (fixture, record) = Fixture::new("ownerpolicy", AccessMode::ReadWrite, 8);
+    let host = fixture
+        .started_host(&record, WebAccess::CanEdit, None)
+        .await;
+    let old_secret = web_secret(&fixture, &record);
+    let before = fixture.store.get(&record.id).unwrap();
+
+    let (mut ws, welcome) = web_join(&fixture, &host, &record, "Bea").await;
+    assert_eq!(welcome["access"], "can_edit");
+    web_submit(&mut ws, "op-1", 0, "web-edit").await;
+    assert_eq!(recv_json(&mut ws).await["seq"], 1);
+
+    let mut owner = owner_guest(&host, &record);
+    let connected = native_connected(&owner).await;
+    let ClientEvent::Connected { access, .. } = connected else {
+        panic!("expected Connected, got {connected:?}");
+    };
+    assert_eq!(access, AccessMode::ReadWrite);
+
+    // Downgrade from the owner's window: persisted (epoch bumped), effective on the
+    // browser socket at once, and the next submit is refused.
+    owner.send(ControlMsg::SetAccess {
+        access: AccessMode::ReadOnly,
+    });
+    let changed = recv_json(&mut ws).await;
+    assert_eq!(changed["access"], "view_only", "{changed}");
+    let stored = fixture.store.get(&record.id).unwrap();
+    assert_eq!(
+        stored.access,
+        AccessMode::ReadOnly,
+        "the downgrade is persisted"
+    );
+    assert!(
+        stored.web_edit_epoch > before.web_edit_epoch,
+        "the epoch moved"
+    );
+    assert_eq!(
+        stored.web_generation, before.web_generation,
+        "no rotation on downgrade"
+    );
+    web_submit(&mut ws, "op-after-window-downgrade", 1, "web-edit").await;
+    assert_eq!(recv_json(&mut ws).await["type"], "OpReject");
+
+    // Re-enable from the window rotates the credential like the API path: the old
+    // socket is ended (never upgraded), the old URL is dead, a fresh one edits.
+    owner.send(ControlMsg::SetAccess {
+        access: AccessMode::ReadWrite,
+    });
+    let changed = recv_json(&mut ws).await;
+    assert_eq!(changed["access"], "view_only", "{changed}");
+    assert_eq!(recv_json(&mut ws).await["type"], "Ended");
+    let stored = fixture.store.get(&record.id).unwrap();
+    assert_eq!(stored.access, AccessMode::ReadWrite);
+    assert!(
+        stored.web_generation > before.web_generation,
+        "rotation persisted"
+    );
+    let refused = web_join_expect(&host, &record.id, &old_secret).await;
+    assert_eq!(refused["reason"], "Invalid share link secret", "{refused}");
+
+    let (mut ws, welcome) = web_join(&fixture, &host, &record, "Bea").await;
+    assert_eq!(welcome["access"], "can_edit", "{welcome}");
+    web_submit(
+        &mut ws,
+        "op-fresh",
+        welcome["seq"].as_u64().unwrap(),
+        "web-edit",
+    )
+    .await;
+    assert_eq!(recv_json(&mut ws).await["type"], "Commit");
+    owner.disconnect();
+    host.stop(STOP_WITHIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_window_downgrade_survives_restart() {
+    let (fixture, record) = Fixture::new("ownerrestart", AccessMode::ReadWrite, 8);
+    let host = fixture
+        .started_host(&record, WebAccess::CanEdit, None)
+        .await;
+    let mut owner = owner_guest(&host, &record);
+    let _ = native_connected(&owner).await;
+    owner.send(ControlMsg::SetAccess {
+        access: AccessMode::ReadOnly,
+    });
+    // Wait until the persisted record shows the downgrade.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while fixture.store.get(&record.id).unwrap().access != AccessMode::ReadOnly {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "downgrade never persisted"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    owner.disconnect();
+    host.stop(STOP_WITHIN).await;
+
+    // A fresh service over the same store loads the room view-only: neither transport
+    // starts editable, and the browser ceiling alone cannot raise it.
+    let host2 = fixture.host();
+    host2.start().await.unwrap();
+    let mut native = native_guest(&host2, &record, "Ana");
+    let connected = native_connected(&native).await;
+    let ClientEvent::Connected { access, .. } = connected else {
+        panic!("expected Connected, got {connected:?}");
+    };
+    assert_eq!(access, AccessMode::ReadOnly);
+    let (mut ws, welcome) = web_join(&fixture, &host2, &record, "Bea").await;
+    assert_eq!(welcome["access"], "view_only", "{welcome}");
+    web_submit(&mut ws, "op-after-restart", 0, "web-edit").await;
+    assert_eq!(recv_json(&mut ws).await["type"], "OpReject");
+    native.disconnect();
+    host2.stop(STOP_WITHIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_window_set_access_fails_closed_when_persistence_fails() {
+    let (fixture, record) = Fixture::new("ownerfail", AccessMode::ReadWrite, 8);
+    let host = fixture
+        .started_host(&record, WebAccess::CanEdit, None)
+        .await;
+    let (mut ws, welcome) = web_join(&fixture, &host, &record, "Bea").await;
+    assert_eq!(welcome["access"], "can_edit");
+    web_submit(&mut ws, "op-1", 0, "web-edit").await;
+    assert_eq!(recv_json(&mut ws).await["seq"], 1);
+
+    let native = native_guest(&host, &record, "Ana");
+    let _ = native_connected(&native).await;
+    let mut owner = owner_guest(&host, &record);
+    let _ = native_connected(&owner).await;
+    // The record vanishes: the next owner SetAccess cannot persist.
+    let path = fixture
+        .store
+        .root()
+        .join("share/links")
+        .join(format!("{}.json", record.id));
+    std::fs::remove_file(&path).unwrap();
+
+    owner.send(ControlMsg::SetAccess {
+        access: AccessMode::ReadOnly,
+    });
+    // Fail closed: the room is unchanged, and the requester is told the current access.
+    let echoed = native_event(&owner, Duration::from_secs(10), |e| {
+        matches!(e, ClientEvent::AccessChanged(AccessMode::ReadWrite))
+    })
+    .await;
+    assert!(echoed.is_some(), "the owner is told the unchanged access");
+    // The room itself is unchanged (a native guest still edits), while browser submits
+    // fail closed: with no record to verify the epoch against, they are refused.
+    native.send(ControlMsg::OpSubmit {
+        op_id: "native-op".into(),
+        base_seq: 1,
+        delta: edit_delta("native-edit"),
+    });
+    let committed = native_event(
+        &native,
+        Duration::from_secs(10),
+        |e| matches!(e, ClientEvent::OpCommit(op) if op.op_id == "native-op"),
+    )
+    .await;
+    assert!(
+        committed.is_some(),
+        "the room stayed editable: {committed:?}"
+    );
+    web_submit(&mut ws, "op-fail-closed", 2, "web-edit").await;
+    // Drain the native commit broadcast first, then expect our own refusal.
+    let mut rejected = None;
+    for _ in 0..6 {
+        let msg = recv_json(&mut ws).await;
+        if msg["type"] == "OpReject" && msg["op_id"] == "op-fail-closed" {
+            rejected = Some(msg);
+            break;
+        }
+    }
+    assert!(rejected.is_some(), "browser submit fails closed");
+    assert!(
+        fixture.store.get(&record.id).is_err(),
+        "nothing was persisted"
+    );
+    owner.disconnect();
+    host.stop(STOP_WITHIN).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stale_base_seq_is_refused_instead_of_overwriting_intervening_edits() {
     let (fixture, record) = Fixture::new("stale", AccessMode::ReadWrite, 8);
