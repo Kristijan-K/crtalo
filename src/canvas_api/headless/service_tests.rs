@@ -1126,6 +1126,46 @@ fn diagram_blocks_place_edit_query_and_convert_on_both_engines() {
 }
 
 #[test]
+fn headless_narration_refuses_a_fixed_camera_before_checking_the_engine() {
+    let root = scratch("narration-fixed-camera");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(
+            &s,
+            "return crtalo.open({title: 'Fixed camera narration', mode: 'diagram'})",
+        );
+        let id = opened["id"].as_str().expect("drawing id").to_owned();
+        let revision = opened["revision"].clone();
+        let (edit, error) = script(
+            &s,
+            json!({
+                "id": id,
+                "revision": revision,
+                "code": "canvas.shapes({shapes:[{id:'a',kind:'rect',at:[50,50],box:[180,100],label:'One'}]}); canvas.scenes({set:[{id:'s1',at:[0,0],box:[320,220],label:'One',show_for:3.0,narration:'Words for the fixed camera.'}]}); return canvas.ids()",
+            }),
+        );
+        assert!(!error && edit["ok"] == true, "{engine}: {edit}");
+        let refused = value_of(
+            &s,
+            &format!(
+                "try {{ crtalo.export({{ id: '{id}', format: 'mp4', camera: 'fixed', narration: true }}); return 'ok' }} catch (e) {{ return String(e.message ?? e) }}"
+            ),
+        );
+        let text = refused.as_str().unwrap_or_default();
+        assert!(
+            text.contains("Narration needs the camera on the scenes")
+                && text.contains("Choose camera Scenes"),
+            "{engine}: {refused}"
+        );
+        assert!(
+            !text.contains("Voice is off"),
+            "{engine}: the fixed camera is refused before the engine check: {refused}"
+        );
+    });
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn voices_and_narration_plan_are_service_functions_on_both_engines() {
     let root = scratch("narration-api");
     let s = service_in(&root);

@@ -1445,6 +1445,179 @@ fn a_narrated_mp4_has_an_audio_stream_aligned_to_its_scenes() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_fixed_camera_narration_export_is_refused_before_the_voice_program_runs() {
+    let root =
+        std::env::temp_dir().join(format!("crtalo-fixed-camera-{}", Uuid::new_v4().simple()));
+    fs::create_dir_all(&root).unwrap();
+    let marker = root.join("voice-ran");
+    let settings = json!({
+        "voice": {
+            "engine": "command",
+            "command": {
+                "program": "touch",
+                "args": [marker.to_string_lossy(), "{out}"]
+            }
+        }
+    });
+    let service = start_service("fixed-camera-command", &settings);
+    let opened = script_call(
+        &service,
+        json!({"code": "return crtalo.open({title: 'Fixed camera narration', mode: 'diagram'})"}),
+    )["value"]
+        .clone();
+    let id = opened["id"].as_str().expect("drawing id").to_owned();
+    let revision = opened["revision"].clone();
+    let edit = json!({
+        "id": id,
+        "revision": revision,
+        "code": "canvas.shapes({shapes:[{id:'a',kind:'rect',at:[50,50],box:[180,100],label:'One'}]}); canvas.scenes({set:[{id:'s1',at:[0,0],box:[320,220],label:'One',show_for:3.0,narration:'Words for the fixed camera.'}]}); return canvas.ids()"
+    });
+    let edited = script_call(&service, edit);
+    assert_eq!(edited["ok"], true, "{edited}");
+    let refused = script_call(
+        &service,
+        json!({"code": format!(
+            "try {{ crtalo.export({{ id: '{id}', format: 'mp4', camera: 'fixed', narration: true, seconds: 2 }}); return 'exported' }} catch (e) {{ return String(e.message ?? e) }}"
+        )}),
+    )["value"]
+        .clone();
+    let message = refused.as_str().unwrap_or_default();
+    assert!(
+        message.contains("Narration needs the camera on the scenes")
+            && message.contains("Choose camera Scenes"),
+        "{refused}"
+    );
+    assert!(
+        !marker.exists(),
+        "the voice program ran despite the refusal: {}",
+        marker.display()
+    );
+    let cache = service.root.join("data-home/crtalo/voice-cache");
+    if cache.is_dir() {
+        let wavs: Vec<_> = fs::read_dir(&cache)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|e| e == "wav"))
+            .collect();
+        assert!(wavs.is_empty(), "a voice clip was synthesized: {wavs:?}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_fixed_camera_narration_export_does_not_contact_the_speech_server() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let settings = json!({
+        "voice": {
+            "engine": "http",
+            "http": {
+                "base_url": format!("http://127.0.0.1:{port}/v1"),
+                "model": "test-voice"
+            }
+        }
+    });
+    let service = start_service("fixed-camera-http", &settings);
+    let opened = script_call(
+        &service,
+        json!({"code": "return crtalo.open({title: 'Fixed camera narration', mode: 'diagram'})"}),
+    )["value"]
+        .clone();
+    let id = opened["id"].as_str().expect("drawing id").to_owned();
+    let revision = opened["revision"].clone();
+    let edit = json!({
+        "id": id,
+        "revision": revision,
+        "code": "canvas.shapes({shapes:[{id:'a',kind:'rect',at:[50,50],box:[180,100],label:'One'}]}); canvas.scenes({set:[{id:'s1',at:[0,0],box:[320,220],label:'One',show_for:3.0,narration:'Words for the fixed camera.'}]}); return canvas.ids()"
+    });
+    let edited = script_call(&service, edit);
+    assert_eq!(edited["ok"], true, "{edited}");
+    let refused = script_call(
+        &service,
+        json!({"code": format!(
+            "try {{ crtalo.export({{ id: '{id}', format: 'mp4', camera: 'fixed', narration: true, seconds: 2 }}); return 'exported' }} catch (e) {{ return String(e.message ?? e) }}"
+        )}),
+    )["value"]
+        .clone();
+    let message = refused.as_str().unwrap_or_default();
+    assert!(
+        message.contains("Narration needs the camera on the scenes"),
+        "{refused}"
+    );
+    match listener.accept() {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        Ok(_) => panic!("the service contacted the speech server despite the refusal"),
+        Err(error) => panic!("checking the speech server listener: {error}"),
+    }
+}
+
+#[test]
+fn a_narrated_export_longer_than_seconds_says_so_in_the_job_answer() {
+    let settings = json!({
+        "voice": {
+            "engine": "command",
+            "command": {
+                "program": "ffmpeg",
+                "args": [
+                    "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                    "sine=frequency=440:duration=2.0", "-y", "{out}"
+                ]
+            }
+        }
+    });
+    let service = start_service("audio-minimum-note", &settings);
+    let opened = script_call(
+        &service,
+        json!({"code": "return crtalo.open({title: 'Long narration', mode: 'diagram'})"}),
+    )["value"]
+        .clone();
+    let id = opened["id"].as_str().expect("drawing id").to_owned();
+    let revision = opened["revision"].clone();
+    let edit = json!({
+        "id": id,
+        "revision": revision,
+        "code": "canvas.shapes({shapes:[{id:'a',kind:'rect',at:[50,50],box:[180,100],label:'One'}]}); canvas.scenes({set:[{id:'s1',at:[0,0],box:[320,220],label:'One',show_for:0.5,narration:'This narration runs longer than the requested length.'}],slides:{narration:{lead_in:0.4,tail:0.4,rate:1.0}}}); return canvas.ids()"
+    });
+    let edited = script_call(&service, edit);
+    assert_eq!(edited["ok"], true, "{edited}");
+    let started = script_call(
+        &service,
+        json!({"code": format!("return crtalo.export({})", json!({
+            "id": id,
+            "format": "mp4",
+            "camera": "scenes",
+            "style": "slides",
+            "rest": "skip",
+            "seconds": 2,
+            "width": 160,
+            "height": 120,
+            "narration": true,
+            "subtitles": []
+        }))}),
+    )["value"]
+        .clone();
+    assert_eq!(started["status"], "running", "{started}");
+    let waited = script_call(
+        &service,
+        json!({"code": format!("return crtalo.wait({})", json!({"id": id, "seconds": 60}))}),
+    )["value"]
+        .clone();
+    assert_eq!(waited["status"], "succeeded", "{waited}");
+    let notes = waited["notes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{waited}"));
+    assert!(
+        notes.iter().any(|note| {
+            note.as_str()
+                .is_some_and(|text| text == "Narration needs 3 s; the video is 3 s, not 2 s.")
+        }),
+        "the job answer should explain the longer video: {waited}"
+    );
+}
+
 #[test]
 fn a_flowing_video_segment_matches_the_whole_replay_across_the_boundary() {
     const TOLERANCE: u8 = 2;
