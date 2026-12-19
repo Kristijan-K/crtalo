@@ -426,6 +426,17 @@ pub const ENTRIES: &[Entry] = &[
         legacy: false,
     },
     Entry {
+        name: "diagram_source",
+        schema: schema::diagram_source_tool,
+        profiles: HEADLESS_EDITOR_LIVE,
+        modes: MODE_ALL,
+        draft: Some(crate::diagram::print::diagram_source),
+        headless: HeadlessRoute::Draft,
+        revision: Revision::ReadOnly,
+        script: ScriptBinding::Tool,
+        legacy: false,
+    },
+    Entry {
         name: "timeline_edit",
         schema: schema::timeline_edit_tool,
         profiles: HEADLESS_EDITOR_LIVE,

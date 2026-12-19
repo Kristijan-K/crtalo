@@ -4,7 +4,7 @@ This is the detailed reference for the functions called inside the single `scrip
 
 Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. See `scripting.md` for how a program is written, and `functions.md` for every function's signature and a runnable example.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
 
 
 ## Rules for every call
@@ -479,6 +479,20 @@ Edits a chart's type, categories, series, options and data in place. Its id, box
 A chart linked to a table (`data_from`) takes its data from that table, so data steps are refused there. A data point that an arrow, callout or pin is attached to cannot be removed. Example: `canvas.chart_edit({element_id: 'c1', ops: [{op: 'set_value', series: '2026', category: 'Q2', value: 150}, {op: 'set_option', key: 'legend', value: 'bottom'}]})`
 
 Answer: as for `draw`, plus `chart` with the parsed type, categories, series, datum ids and the new `source`.
+
+### `canvas.diagram_source`
+
+Drawing run: `canvas.diagram_source(args)`, without `id` and `revision`.
+
+Prints the source text of a diagram block or loose shapes as Mermaid or D2 without changing the drawing. The drawing's revision does not advance and nothing is saved.
+
+| Argument | Meaning |
+|---|---|
+| `ids` | One or more element ids (or group names) of loose shapes or a single diagram block. Give `ids` or the single element argument, not both. |
+| `id`, `element_id` | One diagram block or loose shape. `element_id` is the element name inside a drawing run (`id` is the drawing id on a direct headless call; in-editor calls use `id`). |
+| `lang` | `mermaid` or `d2`. Omitted: a diagram block keeps its own language, and loose shapes print as Mermaid. |
+
+Answer: `text` (the printed source) and `warnings` (parse or extraction warnings, such as an unsupported Mermaid kind or a bound arrow whose ends are outside the selection). A diagram that does not parse is an error naming the line; the drawing is unchanged. Example: `canvas.diagram_source({ids: ['a', 'b'], lang: 'd2'})` prints two selected shapes as D2 source.
 
 ### `canvas.place`
 
