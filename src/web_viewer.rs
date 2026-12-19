@@ -191,12 +191,18 @@ mod wasm {
     use crate::camera::{fitted_viewport, zoom_about};
     use crate::geometry;
     use crate::render::RenderContext;
+    use crate::render::tiles::TileSource;
     use crate::scene::Viewport;
+    use crate::web_edit::{EditHistory, Tool, affected_ids, bindable_at, delete_elements, hit_at, is_resize_handle, move_set, new_arrow, new_freehand, new_shape, new_text, resize_to, screen_to_world, translate};
+    use crate::web_protocol::{LiveClient, LiveStatus, WebMsg, WebSyncDelta, parse_invitation};
     use rune::tok::{self, type_};
     use rune::{
-        App, AppHandle, AppSpec, ClipboardContent, Cursor, Cx, Drag, El, FileHandle, Live,
-        MagnifyEvent, Phase, Tx, WheelEvent, col, el, row, text,
+        App, AppHandle, AppSpec, ClipboardContent, Cursor, Cx, Drag, El, FileHandle, LineCap,
+        Live, MagnifyEvent, Phase, Shape, TextEdit, Tx, VirtualItems, WheelEvent, canvas, col,
+        el, row, text, text_input,
     };
+    use std::collections::HashSet;
+    use std::rc::Rc;
     use std::sync::OnceLock;
 
     /// Padding around the fitted content, matching the native headless `--fit` default.
@@ -209,7 +215,49 @@ mod wasm {
 
     static HANDLE: OnceLock<AppHandle<State>> = OnceLock::new();
 
+    /// One in-flight pointer gesture. Edit drags keep the committed document frozen;
+    /// the preview is drawn from `DragState` (active layer or shape overlay) and only
+    /// committed on Up, so a cancelled gesture costs nothing to undo.
+    enum DragState {
+        Pan { start: Viewport },
+        Move {
+            ids: Vec<String>,
+            affected: HashSet<String>,
+            start_world: [f32; 2],
+            cur_world: [f32; 2],
+        },
+        Resize {
+            id: String,
+            orig: [f32; 4],
+            cur_world: [f32; 2],
+        },
+        Create {
+            kind: Tool,
+            from: [f32; 2],
+            cur: [f32; 2],
+        },
+        Arrow {
+            from_id: String,
+            from: [f32; 2],
+            cur: [f32; 2],
+        },
+        Pen {
+            points: Vec<[f32; 2]>,
+        },
+        TapText {
+            at: [f32; 2],
+            screen: [f32; 2],
+        },
+    }
+
+    struct TextSheet {
+        target: Option<String>,
+        at: [f32; 2],
+        draft: TextEdit,
+    }
+
     pub struct State {
+        /// The visible document: the local file in local mode, the live fold otherwise.
         document: Document,
         assets: Assets,
         viewport: Viewport,
@@ -219,20 +267,32 @@ mod wasm {
         name: String,
         error: Option<String>,
         gpu_note: Option<String>,
-        drag_start: Option<Viewport>,
-        /// The camera the built document layer was rendered at: gestures move it with
-        /// `live_pan`/`live_scale` (the editor's live camera, minus its tiles) and a
-        /// settle rebuilds it here, so a pan frame never relayouts the drawing.
-        built_viewport: Viewport,
+        live: LiveClient,
+        was_live: bool,
+        /// Tiles are rasterized at this zoom; gestures move them with the live camera
+        /// (the editor's arrangement) and a settle re-rasterizes at the live zoom.
+        tile_zoom: f32,
+        tiles: Rc<TileSource>,
         live_pan: Live<[f32; 2]>,
         live_scale: Live<f32>,
         snap_at: Option<rune::time::Instant>,
+        tool: Tool,
+        selected: Option<String>,
+        drag: Option<DragState>,
+        drag_offset_live: Live<[f32; 2]>,
+        text_sheet: Option<TextSheet>,
+        history: EditHistory,
+        last_presence_at: Option<rune::time::Instant>,
         seq: u64,
         handle: AppHandle<State>,
     }
 
     impl State {
-        fn new(handle: AppHandle<State>) -> Self {
+        fn new(
+            handle: AppHandle<State>,
+            invitation: Option<crate::web_protocol::Invitation>,
+            guest_name: &str,
+        ) -> Self {
             let (document, images) = smoke_document();
             let assets = Assets::in_memory();
             for (name, bytes) in images {
@@ -247,11 +307,20 @@ mod wasm {
                 name: "Embedded smoke drawing".to_string(),
                 error: None,
                 gpu_note: None,
-                drag_start: None,
-                built_viewport: Viewport::default(),
+                live: LiveClient::new(invitation, guest_name),
+                was_live: false,
+                tile_zoom: 1.0,
+                tiles: TileSource::new(),
                 live_pan: Live::new([0.0, 0.0]),
                 live_scale: Live::new(1.0),
                 snap_at: None,
+                tool: Tool::Select,
+                selected: None,
+                drag: None,
+                drag_offset_live: Live::new([0.0, 0.0]),
+                text_sheet: None,
+                history: EditHistory::default(),
+                last_presence_at: None,
                 seq: 0,
                 handle,
             }
@@ -270,7 +339,10 @@ mod wasm {
                     self.document = document;
                     self.name = name.to_string();
                     self.error = None;
-                    self.drag_start = None;
+                    self.drag = None;
+                    self.selected = None;
+                    self.history.clear();
+                    self.tiles.clear();
                     self.fitted = false;
                     if self.size[0] > 0.0 {
                         self.fit();
@@ -297,38 +369,26 @@ mod wasm {
             }
         }
 
-        /// Push the live camera to the current viewport: the built layer (rendered at
-        /// `built_viewport`) lands exactly where `viewport` puts the world.
+        /// Push the live camera to the current viewport: screen = pan + world * zoom
+        /// through the tile layer rasterized at `tile_zoom`.
         fn apply_live(&mut self) {
-            let scale = self.viewport.zoom / self.built_viewport.zoom.max(1e-9);
-            self.live_scale.set(scale);
-            self.live_pan.set([
-                self.viewport.pan_x - self.built_viewport.pan_x * scale,
-                self.viewport.pan_y - self.built_viewport.pan_y * scale,
-            ]);
+            self.live_pan.set([self.viewport.pan_x, self.viewport.pan_y]);
+            self.live_scale.set(self.viewport.zoom / self.tile_zoom.max(1e-9));
         }
 
-        /// Rebuild the layer at the current viewport (the next committed frame does
-        /// the building) and reset the live camera to identity over it.
+        /// Re-rasterize tiles at the current zoom on the next committed frame and
+        /// reset the live scale to identity over them.
         fn snap_tiles(&mut self) {
-            self.built_viewport = self.viewport.clone();
+            self.tile_zoom = self.viewport.zoom.max(1e-9);
             self.snap_at = None;
-            self.live_pan.set([0.0, 0.0]);
+            self.live_pan.set([self.viewport.pan_x, self.viewport.pan_y]);
             self.live_scale.set(1.0);
         }
 
-        /// Whether the built layer no longer covers the view well enough to move live:
-        /// the live offset travelled past the overscan margin, or the live scale
-        /// stretched past the editor's crisp range.
+        /// Whether the live scale stretched past the editor's crisp range.
         fn needs_snap(&self) -> bool {
-            let scale = self.viewport.zoom / self.built_viewport.zoom.max(1e-9);
-            if !(0.7..=1.4).contains(&scale) {
-                return true;
-            }
-            let travel_x = (self.viewport.pan_x - self.built_viewport.pan_x * scale).abs();
-            let travel_y = (self.viewport.pan_y - self.built_viewport.pan_y * scale).abs();
-            travel_x > self.size[0] * 0.35 * scale.max(1.0)
-                || travel_y > self.size[1] * 0.35 * scale.max(1.0)
+            let scale = self.viewport.zoom / self.tile_zoom.max(1e-9);
+            !(0.7..=1.4).contains(&scale)
         }
 
         fn arm_snap(&mut self, tx: &mut Tx) {
@@ -356,35 +416,369 @@ mod wasm {
         }
 
         fn drag(&mut self, drag: &mut Drag, tx: &mut Tx) {
+            let screen = [drag.x, drag.y];
             match drag.phase {
-                Phase::Down => self.drag_start = Some(self.viewport.clone()),
-                Phase::Move => {
-                    if let Some(start) = &self.drag_start {
-                        self.viewport.pan_x = start.pan_x + drag.dx;
-                        self.viewport.pan_y = start.pan_y + drag.dy;
-                        if self.needs_snap() {
-                            self.snap_tiles();
-                        } else {
-                            self.apply_live();
-                            tx.live_only();
+                Phase::Down => self.drag_down(screen),
+                Phase::Move => self.drag_move(screen, drag, tx),
+                Phase::Up => self.drag_up(drag, tx),
+            }
+        }
+
+        fn drag_down(&mut self, screen: [f32; 2]) {
+            let world = screen_to_world(&self.viewport, screen);
+            if !self.live.can_edit_document() || self.tool == Tool::Pan {
+                self.drag = Some(DragState::Pan {
+                    start: self.viewport.clone(),
+                });
+                return;
+            }
+            match self.tool {
+                Tool::Pan => unreachable!("handled above"),
+                Tool::Select => {
+                    // Resize handle of the current selection wins over moving it.
+                    if let Some(id) = self.selected.clone()
+                        && let Some(bounds) = crate::web_edit::element_bounds(&self.document, &id)
+                        && is_resize_handle(bounds, self.viewport.zoom, world)
+                        && let Some(e) = self.document.elements.iter().find(|e| e.id == id)
+                    {
+                        let orig = [e.x, e.y, e.w, e.h];
+                        self.drag = Some(DragState::Resize {
+                            id,
+                            orig,
+                            cur_world: world,
+                        });
+                        return;
+                    }
+                    match hit_at(&self.document, &self.viewport, screen) {
+                        Some(id) => {
+                            self.selected = Some(id.clone());
+                            let ids = move_set(&self.document, &id);
+                            let affected = affected_ids(&self.document, &ids);
+                            self.drag_offset_live.set([0.0, 0.0]);
+                            self.drag = Some(DragState::Move {
+                                ids,
+                                affected,
+                                start_world: world,
+                                cur_world: world,
+                            });
+                        }
+                        None => {
+                            self.selected = None;
+                            self.drag = Some(DragState::Pan {
+                                start: self.viewport.clone(),
+                            });
                         }
                     }
                 }
-                Phase::Up => {
-                    // A cancelled gesture (focus loss, second finger taken by a pinch,
-                    // Escape) puts the camera back where the press found it.
-                    if drag.cancelled()
-                        && let Some(start) = self.drag_start.take()
+                Tool::Rect | Tool::Ellipse => {
+                    self.drag = Some(DragState::Create {
+                        kind: self.tool,
+                        from: world,
+                        cur: world,
+                    });
+                }
+                Tool::Arrow => {
+                    match bindable_at(&self.document, &self.viewport, screen)
+                        .or_else(|| hit_at(&self.document, &self.viewport, screen))
                     {
+                        Some(from_id) => {
+                            self.drag = Some(DragState::Arrow {
+                                from_id,
+                                from: world,
+                                cur: world,
+                            });
+                        }
+                        None => {
+                            self.drag = Some(DragState::Pan {
+                                start: self.viewport.clone(),
+                            });
+                        }
+                    }
+                }
+                Tool::Pen => {
+                    self.drag = Some(DragState::Pen {
+                        points: vec![world],
+                    });
+                }
+                Tool::Text => {
+                    self.drag = Some(DragState::TapText { at: world, screen });
+                }
+            }
+        }
+
+        fn drag_move(&mut self, screen: [f32; 2], drag: &mut Drag, tx: &mut Tx) {
+            let world = screen_to_world(&self.viewport, screen);
+            match &mut self.drag {
+                Some(DragState::Pan { start }) => {
+                    self.viewport.pan_x = start.pan_x + drag.dx;
+                    self.viewport.pan_y = start.pan_y + drag.dy;
+                    self.after_gesture(tx);
+                }
+                Some(DragState::Move {
+                    start_world,
+                    cur_world,
+                    ..
+                }) => {
+                    *cur_world = world;
+                    let delta = [world[0] - start_world[0], world[1] - start_world[1]];
+                    self.drag_offset_live
+                        .set([delta[0] * self.tile_zoom, delta[1] * self.tile_zoom]);
+                    tx.live_only();
+                }
+                Some(DragState::Resize { cur_world, .. }) => {
+                    *cur_world = world;
+                    // The preview doc changes size each step: a committed frame redraws it.
+                }
+                Some(DragState::Create { cur, .. }) => *cur = world,
+                Some(DragState::Arrow { cur, .. }) => *cur = world,
+                Some(DragState::Pen { points }) => {
+                    if points.last().is_some_and(|p| (p[0] - world[0]).powi(2) + (p[1] - world[1]).powi(2) > 4.0) {
+                        points.push(world);
+                    }
+                }
+                Some(DragState::TapText { .. }) | None => {}
+            }
+        }
+
+        fn drag_up(&mut self, drag: &mut Drag, tx: &mut Tx) {
+            let state = self.drag.take();
+            let cancelled = drag.cancelled();
+            match state {
+                Some(DragState::Pan { start }) => {
+                    if cancelled {
                         self.viewport = start;
                         self.apply_live();
                         tx.live_only();
                     } else {
-                        self.drag_start = None;
                         self.arm_snap(tx);
                     }
                 }
+                Some(DragState::Move {
+                    ids,
+                    start_world,
+                    cur_world,
+                    ..
+                }) => {
+                    self.drag_offset_live.set([0.0, 0.0]);
+                    if cancelled {
+                        tx.instant();
+                        return;
+                    }
+                    let travel_px = (drag.dx.powi(2) + drag.dy.powi(2)).sqrt();
+                    // A tap (not a drag) on a text element opens its editor.
+                    if travel_px < 8.0
+                        && ids.len() == 1
+                        && self
+                            .document
+                            .elements
+                            .iter()
+                            .find(|e| e.id == ids[0])
+                            .is_some_and(|e| e.kind == "text")
+                    {
+                        self.open_text_editor(Some(ids[0].clone()), cur_world);
+                        return;
+                    }
+                    let before = self.document.clone();
+                    let mut after = before.clone();
+                    translate(
+                        &mut after,
+                        &ids,
+                        [cur_world[0] - start_world[0], cur_world[1] - start_world[1]],
+                    );
+                    self.commit_edit(before, after);
+                }
+                Some(DragState::Resize {
+                    id,
+                    orig,
+                    cur_world,
+                }) => {
+                    if cancelled {
+                        tx.instant();
+                        return;
+                    }
+                    let before = self.document.clone();
+                    let mut after = before.clone();
+                    resize_to(&mut after, &id, orig, cur_world);
+                    self.commit_edit(before, after);
+                }
+                Some(DragState::Create { kind, from, cur }) => {
+                    if cancelled {
+                        return;
+                    }
+                    let before = self.document.clone();
+                    let mut after = before.clone();
+                    let element = if (cur[0] - from[0]).abs() < 4.0 / self.viewport.zoom.max(1e-9)
+                        && (cur[1] - from[1]).abs() < 4.0 / self.viewport.zoom.max(1e-9)
+                    {
+                        // A tap stamps a default-size shape.
+                        let kind_name = if kind == Tool::Ellipse { "ellipse" } else { "rect" };
+                        new_shape(kind_name, from, [from[0] + 160.0, from[1] + 100.0])
+                    } else {
+                        let kind_name = if kind == Tool::Ellipse { "ellipse" } else { "rect" };
+                        new_shape(kind_name, from, cur)
+                    };
+                    self.selected = Some(element.id.clone());
+                    after.elements.push(element);
+                    self.commit_edit(before, after);
+                }
+                Some(DragState::Arrow { from_id, from, cur }) => {
+                    if cancelled {
+                        return;
+                    }
+                    let screen = [
+                        cur[0] * self.viewport.zoom + self.viewport.pan_x,
+                        cur[1] * self.viewport.zoom + self.viewport.pan_y,
+                    ];
+                    if let Some(to_id) =
+                        bindable_at(&self.document, &self.viewport, screen)
+                            .or_else(|| hit_at(&self.document, &self.viewport, screen))
+                        && let Some(arrow) =
+                            new_arrow(&self.document, &from_id, &to_id, from, cur)
+                    {
+                        let before = self.document.clone();
+                        let mut after = before.clone();
+                        self.selected = Some(arrow.id.clone());
+                        after.elements.push(arrow);
+                        self.commit_edit(before, after);
+                    }
+                }
+                Some(DragState::Pen { points }) => {
+                    if cancelled || points.len() < 2 {
+                        return;
+                    }
+                    let before = self.document.clone();
+                    let mut after = before.clone();
+                    let stroke = new_freehand(&points);
+                    self.selected = Some(stroke.id.clone());
+                    after.elements.push(stroke);
+                    self.commit_edit(before, after);
+                    self.send_presence(None);
+                }
+                Some(DragState::TapText { at, screen }) => {
+                    if cancelled {
+                        return;
+                    }
+                    let existing = hit_at(&self.document, &self.viewport, screen)
+                        .filter(|id| {
+                            self.document
+                                .elements
+                                .iter()
+                                .find(|e| &e.id == id)
+                                .is_some_and(|e| e.kind == "text")
+                        });
+                    self.open_text_editor(existing, at);
+                }
+                None => {}
             }
+        }
+
+        fn open_text_editor(&mut self, target: Option<String>, at: [f32; 2]) {
+            let draft = target
+                .as_ref()
+                .and_then(|id| self.document.elements.iter().find(|e| &e.id == id))
+                .and_then(|e| e.label.clone())
+                .unwrap_or_default();
+            self.text_sheet = Some(TextSheet {
+                target,
+                at,
+                draft: TextEdit::new(draft),
+            });
+        }
+
+        fn confirm_text(&mut self) {
+            let Some(sheet) = self.text_sheet.take() else {
+                return;
+            };
+            let label = sheet.draft.text.clone();
+            if label.trim().is_empty() {
+                return;
+            }
+            let before = self.document.clone();
+            let mut after = before.clone();
+            match &sheet.target {
+                Some(id) => {
+                    if let Some(e) = after.elements.iter_mut().find(|e| &e.id == id) {
+                        e.label = Some(label);
+                    }
+                }
+                None => {
+                    let element = new_text(sheet.at, &label);
+                    self.selected = Some(element.id.clone());
+                    after.elements.push(element);
+                }
+            }
+            self.commit_edit(before, after);
+        }
+
+        /// Commits one local edit: records history and, when live and allowed,
+        /// submits it as a sequenced op. A failed submit (the room went view-only
+        /// mid-gesture) rolls the visible document back.
+        fn commit_edit(&mut self, before: Document, after: Document) {
+            if WebSyncDelta::between(&before, &after).is_empty() {
+                self.document = after;
+                return;
+            }
+            self.history.record(&before, &after);
+            self.document = after;
+            if self.live.is_live() {
+                match self.live.submit(crate::web_edit::fresh_id("op"), WebSyncDelta::between(&before, &self.document)) {
+                    Some(text) => {
+                        send_live_text(&text);
+                        self.refresh_document();
+                    }
+                    None => {
+                        self.document = before;
+                        self.error =
+                            Some("View only — the edit was not sent".to_string());
+                    }
+                }
+            }
+        }
+
+        fn undo(&mut self) {
+            if !self.live.can_edit_document() {
+                return;
+            }
+            let Some(delta) = self.history.pop_undo() else {
+                return;
+            };
+            match self.live.submit(crate::web_edit::fresh_id("op"), delta) {
+                Some(text) => {
+                    send_live_text(&text);
+                    self.refresh_document();
+                }
+                None => self.error = Some("View only — undo was not sent".to_string()),
+            }
+        }
+
+        fn redo(&mut self) {
+            if !self.live.can_edit_document() {
+                return;
+            }
+            let Some(delta) = self.history.pop_redo() else {
+                return;
+            };
+            match self.live.submit(crate::web_edit::fresh_id("op"), delta) {
+                Some(text) => {
+                    send_live_text(&text);
+                    self.refresh_document();
+                }
+                None => self.error = Some("View only — redo was not sent".to_string()),
+            }
+        }
+
+        fn delete_selected(&mut self) {
+            let Some(id) = self.selected.clone() else {
+                return;
+            };
+            if !self.live.can_edit_document() {
+                return;
+            }
+            let before = self.document.clone();
+            let mut after = before.clone();
+            delete_elements(&mut after, &[id]);
+            self.selected = None;
+            self.commit_edit(before, after);
         }
 
         fn wheel(&mut self, event: WheelEvent, tx: &mut Tx) -> bool {
@@ -405,16 +799,113 @@ mod wasm {
             true
         }
 
-        /// A gesture step: move the built layer live when it still covers the view,
-        /// else rebuild it (a committed frame), and arm the settle either way.
+        /// A navigation step: move the tiles live, remounting entering tiles when the
+        /// mounted range is crossed, and arm the settle either way.
         fn after_gesture(&mut self, tx: &mut Tx) {
             if self.needs_snap() {
                 self.snap_tiles();
             } else {
                 self.apply_live();
-                tx.live_only();
+                let remounted = self.tiles.would_cross_range(&self.viewport, self.size)
+                    && self.tiles.sync_viewport_only(&self.viewport, self.size);
+                if !remounted {
+                    tx.live_only();
+                }
             }
             self.arm_snap(tx);
+        }
+
+        /// Recompute the visible document from the live fold (a no-op locally) and
+        /// register any embedded images it carries.
+        fn refresh_document(&mut self) {
+            if let Some(visible) = self.live.visible_document() {
+                self.document = visible;
+            }
+            if let Some(id) = &self.selected
+                && !self.document.elements.iter().any(|e| &e.id == id)
+            {
+                self.selected = None;
+            }
+            let embedded: Vec<(String, String)> = self
+                .document
+                .embedded_assets
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            for (name, data) in embedded {
+                if let Ok(bytes) = STANDARD.decode(data.as_bytes())
+                    && crate::assets::matches_name(&name, &bytes)
+                {
+                    self.assets.put_memory(&name, bytes);
+                    self.live.note_asset(&name);
+                }
+            }
+        }
+
+        fn on_live_text(&mut self, text: &str) {
+            match WebMsg::parse(text) {
+                Ok(Some(WebMsg::Asset { name, data })) => {
+                    match STANDARD.decode(data.as_bytes()) {
+                        Ok(bytes) if crate::assets::matches_name(&name, &bytes) => {
+                            self.assets.put_memory(&name, bytes);
+                            self.live.note_asset(&name);
+                        }
+                        Ok(_) => self.error = Some(format!("Image {name} does not match its name")),
+                        Err(e) => self.error = Some(format!("Image {name} is damaged: {e}")),
+                    }
+                }
+                Ok(Some(msg)) => {
+                    let terminal = matches!(msg, WebMsg::Ended { .. } | WebMsg::Rejected { .. });
+                    let was_live = self.live.is_live();
+                    // A downgrade mid-gesture cancels the gesture safely.
+                    let sends = self.live.on_message(msg);
+                    for text in sends {
+                        if text == "\u{1}resync" {
+                            self.error = Some("Out of sync — reconnecting for a fresh snapshot".to_string());
+                            restart_live();
+                        } else {
+                            send_live_text(&text);
+                        }
+                    }
+                    if terminal {
+                        close_live();
+                    }
+                    if !self.live.can_edit_document() {
+                        self.drag = None;
+                        self.text_sheet = None;
+                        self.drag_offset_live.set([0.0, 0.0]);
+                    }
+                    self.refresh_document();
+                    if self.live.is_live() && !self.document.meta.title.is_empty() {
+                        self.name = self.document.meta.title.clone();
+                    }
+                    self.tiles.clear();
+                    if self.live.is_live() && !was_live {
+                        self.was_live = true;
+                        self.fitted = false;
+                        if self.size[0] > 0.0 {
+                            self.fit();
+                        }
+                    }
+                    self.request_assets();
+                }
+                Ok(None) => {}
+                Err(error) => self.error = Some(error),
+            }
+        }
+
+        fn request_assets(&mut self) {
+            for text in self.live.asset_requests() {
+                send_live_text(&text);
+            }
+        }
+
+        fn send_presence(&mut self, cursor_world: Option<[f32; 2]>) {
+            if !self.live.is_live() {
+                return;
+            }
+            let selected = self.selected.clone().into_iter().collect();
+            send_live_text(&LiveClient::presence_text(cursor_world, selected));
         }
 
         /// Load `?fixture=<name>` from `fixtures/<name>.crtalo.json` beside the page,
@@ -519,6 +1010,54 @@ mod wasm {
         export function recordFrame(zoom, elements, name) {
             window.__crtaloWeb = { frames: (window.__crtaloWeb?.frames || 0) + 1, zoom, elements, name };
         }
+        export function invitationFragment() { return location.hash || ''; }
+        export function queryName() { return new URLSearchParams(location.search).get('name') || ''; }
+        export function clearFragment() {
+            if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+        }
+        export function liveSocketUrl() {
+            const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            return scheme + '//' + location.host + '/v1/live';
+        }
+        const liveState = { ws: null, attempt: 0, stop: false, queue: [], url: '' };
+        function openLive() {
+            const ws = new WebSocket(liveState.url);
+            liveState.ws = ws;
+            ws.onopen = () => {
+                liveState.attempt = 0;
+                for (const text of liveState.queue.splice(0)) ws.send(text);
+                window.__crtaloLiveHandlers?.open?.();
+            };
+            ws.onmessage = (event) => { if (typeof event.data === 'string') window.__crtaloLiveHandlers?.message?.(event.data); };
+            ws.onerror = () => { try { ws.close(); } catch {} };
+            ws.onclose = () => {
+                if (liveState.ws === ws) liveState.ws = null;
+                window.__crtaloLiveHandlers?.close?.();
+                if (!liveState.stop) {
+                    const delay = Math.min(10000, 500 * Math.pow(2, liveState.attempt)) + Math.random() * 250;
+                    liveState.attempt++;
+                    setTimeout(() => { if (!liveState.stop) openLive(); }, delay);
+                }
+            };
+        }
+        export function connectLive(url) {
+            liveState.stop = false;
+            liveState.url = url;
+            if (liveState.ws) { try { liveState.ws.close(); } catch {} }
+            openLive();
+        }
+        export function sendLive(text) {
+            if (liveState.ws && liveState.ws.readyState === 1) liveState.ws.send(text);
+            else liveState.queue.push(text);
+        }
+        export function closeLive() {
+            liveState.stop = true;
+            liveState.queue.length = 0;
+            if (liveState.ws) { try { liveState.ws.close(); } catch {} liveState.ws = null; }
+        }
+        export function restartLive() {
+            if (liveState.ws) { try { liveState.ws.close(); } catch {} }
+        }
     ")]
     extern "C" {
         #[wasm_bindgen(js_name = fixtureName)]
@@ -529,6 +1068,59 @@ mod wasm {
         fn pick_file();
         #[wasm_bindgen(js_name = recordFrame)]
         fn record_frame(zoom: f32, elements: usize, name: &str);
+        #[wasm_bindgen(js_name = invitationFragment)]
+        fn invitation_fragment() -> String;
+        #[wasm_bindgen(js_name = queryName)]
+        fn query_name() -> String;
+        #[wasm_bindgen(js_name = clearFragment)]
+        fn clear_fragment();
+        #[wasm_bindgen(js_name = liveSocketUrl)]
+        fn live_socket_url() -> String;
+        #[wasm_bindgen(js_name = connectLive)]
+        fn connect_live(url: &str);
+        #[wasm_bindgen(js_name = sendLive)]
+        fn send_live_text(text: &str);
+        #[wasm_bindgen(js_name = closeLive)]
+        fn close_live();
+        #[wasm_bindgen(js_name = restartLive)]
+        fn restart_live();
+    }
+
+    /// The socket opened: tell the client machine, which sends its Join frame.
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    pub fn live_open() {
+        if let Some(handle) = HANDLE.get().cloned() {
+            handle.update(|s, tx| {
+                s.live.on_connected();
+                if let Some(join) = s.live.join_text() {
+                    send_live_text(&join);
+                }
+                tx.instant();
+            });
+        }
+    }
+
+    /// One text frame from the room.
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    pub fn live_message(text: String) {
+        if let Some(handle) = HANDLE.get().cloned() {
+            handle.update(move |s, tx| {
+                s.on_live_text(&text);
+                tx.instant();
+            });
+        }
+    }
+
+    /// The socket closed: the client machine decides whether to reconnect (the JS
+    /// bridge owns the backoff timer and stops for good once `closeLive` was called).
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    pub fn live_close() {
+        if let Some(handle) = HANDLE.get().cloned() {
+            handle.update(|s, tx| {
+                s.live.on_disconnected();
+                tx.instant();
+            });
+        }
     }
 
     /// `fixtures/<name>.crtalo.json` fetched as bytes; the JS helper throws on HTTP errors.
@@ -560,20 +1152,21 @@ mod wasm {
 
     fn button(
         key: &'static str,
-        label: &str,
+        label: impl Into<String>,
         color: rune::Color,
         on_press: impl Fn(&mut State) + 'static,
     ) -> El {
+        let label = label.into();
         el().key(key)
             .role("button")
-            .label(label.to_string())
+            .label(label.clone())
             .focusable(true)
             .cursor(Cursor::Pointer)
             .h(44.0)
             .px(14.0)
             .center()
             .radius(10.0)
-            .child(text(label.to_string()).font(type_::LABEL).color(color))
+            .child(text(label).font(type_::LABEL).color(color))
             .on_press(on_press)
     }
 
@@ -587,17 +1180,38 @@ mod wasm {
             [800.0, 600.0]
         };
         state.assets.begin_frame();
-        let mut context = RenderContext::new(&state.built_viewport, size, dark, &state.assets);
-        // The layer is built wider than the window so a live pan has margin to move in
-        // before the settle rebuilds it centred on the view.
-        context.overscan = true;
-        let built = crate::render::document(
-            el().key("document-layer")
-                .absolute(0.0, 0.0)
-                .size(size[0], size[1]),
+        let context = RenderContext::new(&state.viewport, size, dark, &state.assets);
+        // Tiles carry the static drawing; an edit drag excludes its elements and
+        // draws them (plus bound connectors) in the active layer instead.
+        let (exclude, preview) = edit_preview(state, &context);
+        state.tiles.sync_content(
             &state.document,
             &context,
+            state.tile_zoom,
+            cx.env().scale.max(0.25),
+            &exclude,
+            &state.viewport,
+            size,
         );
+        let mut world_children = vec![
+            el()
+                .key("tiles")
+                .absolute(0.0, 0.0)
+                .size(size[0], size[1])
+                .origin(0.0, 0.0)
+                .virtual_items(Rc::clone(&state.tiles) as Rc<dyn VirtualItems>),
+        ];
+        if let Some(layer) = preview {
+            world_children.push(layer);
+        }
+        if let Some(overlay) = overlay_shape(state) {
+            world_children.push(
+                canvas(overlay)
+                    .key("overlay")
+                    .size(size[0], size[1])
+                    .absolute(0.0, 0.0),
+            );
+        }
         let camera = el()
             .key("camera-viewport")
             .absolute(0.0, 0.0)
@@ -610,14 +1224,14 @@ mod wasm {
                     .origin(0.0, 0.0)
                     .live_offset(&state.live_pan)
                     .live_scale(&state.live_scale)
-                    .child(built),
+                    .children(world_children),
             );
-        let canvas = el()
+        let canvas_el = el()
             .key("canvas")
             .w_full()
             .grow(1.0)
             .shrink()
-            .cursor(if state.drag_start.is_some() {
+            .cursor(if state.drag.is_some() {
                 Cursor::Grabbing
             } else {
                 Cursor::Grab
@@ -630,7 +1244,6 @@ mod wasm {
                     if !s.fitted {
                         s.fit();
                     } else {
-                        // A new canvas size rebuilds the layer at this size.
                         s.snap_tiles();
                     }
                 }
@@ -638,6 +1251,17 @@ mod wasm {
             .on_drag(|s: &mut State, d, tx| s.drag(d, tx))
             .on_wheel(|s: &mut State, e, tx| s.wheel(e, tx))
             .on_magnify(|s: &mut State, e, tx| s.magnify(e, tx))
+            .on_pointer_move_local(|s: &mut State, p, _tx| {
+                let now = rune::time::Instant::now();
+                let due = s
+                    .last_presence_at
+                    .is_none_or(|at| now >= at + std::time::Duration::from_millis(120));
+                if due {
+                    s.last_presence_at = Some(now);
+                    let world = screen_to_world(&s.viewport, [p.window_x, p.window_y]);
+                    s.send_presence(Some(world));
+                }
+            })
             .on_drop_file_handles(|s: &mut State, files, _| {
                 if let Some(file) = files.first() {
                     s.load_handle(file);
@@ -645,40 +1269,135 @@ mod wasm {
             })
             .on_paste_content(|s: &mut State, content, _| s.load_web_file(content))
             .child(camera);
+        let canvas_el = canvas_el.clip_soft(0.0);
 
         let zoom_label = format!("{:.0}%", state.viewport.zoom * 100.0);
         let mut status = state.name.clone();
         if let Some(error) = &state.error {
             status = error.clone();
         } else if let Some(note) = &state.gpu_note {
-            status = format!("{} · {note}", state.name);
+            status = format!("{} \u{00b7} {note}", state.name);
+        } else {
+            status = match &state.live.status {
+                LiveStatus::Local => status,
+                LiveStatus::Connecting => "Connecting\u{2026}".to_string(),
+                LiveStatus::Live { access } => {
+                    let access_text = if access.can_edit() { "can edit" } else { "view only" };
+                    format!(
+                        "Live \u{00b7} {access_text} \u{00b7} seq {}",
+                        state.live.base_seq()
+                    )
+                }
+                LiveStatus::Reconnecting { attempt } => {
+                    format!("Reconnecting (attempt {attempt})\u{2026}")
+                }
+                LiveStatus::Ended { reason } => format!("Room ended: {reason}"),
+                LiveStatus::Rejected { reason } => format!("Not admitted: {reason}"),
+            };
+            if state.live.pending_count() > 0 && state.live.is_live() {
+                status = format!("{status} \u{00b7} {} unconfirmed", state.live.pending_count());
+            }
+            if let Some(reason) = state.live.last_reject() {
+                status = format!("{status} \u{00b7} last edit refused: {reason}");
+            }
         }
-        let toolbar = col()
+
+        let can_edit = state.live.can_edit_document();
+        let mut toolbar = col()
             .key("toolbar")
             .w_full()
-            .px(12.0 + left)
-            .pr(12.0 + right)
-            .pb(10.0 + bottom)
-            .pt(8.0)
+            .px(10.0 + left)
+            .pr(10.0 + right)
+            .pb(8.0 + bottom)
+            .pt(6.0)
             .gap(6.0)
-            .fill(theme.card)
-            .child(
-                row()
-                    .w_full()
-                    .gap(8.0)
-                    .center_y()
-                    .child(button("open", "Open…", theme.text, |_: &mut State| {
-                        pick_file()
-                    }))
-                    .child(button("fit", "Fit", theme.text, |s: &mut State| s.fit()))
-                    .child(button("zoom-out", "−", theme.text, |s: &mut State| {
-                        s.zoom_centre(1.0 / 1.25)
-                    }))
-                    .child(text(zoom_label).font(type_::LABEL).color(theme.text))
-                    .child(button("zoom-in", "+", theme.text, |s: &mut State| {
-                        s.zoom_centre(1.25)
-                    })),
+            .fill(theme.card);
+        if can_edit {
+            // Phones get two tool rows; the full row would overflow a 390pt canvas.
+            let narrow = size[0] < 600.0;
+            let mut tools = row().key("tools").w_full().gap(6.0).center_y();
+            let mut tools_row2 = row().key("tools2").w_full().gap(6.0).center_y();
+            for (index, tool) in Tool::ALL.iter().copied().enumerate() {
+                let active = state.tool == tool;
+                let btn = el()
+                    .key(format!("tool-{}", tool.label().to_lowercase()))
+                    .role("button")
+                    .label(tool.label().to_string())
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .h(40.0)
+                    .px(10.0)
+                    .center()
+                    .radius(9.0)
+                    .fill(if active { theme.control_off } else { theme.card })
+                    .child(
+                        text(tool.label().to_string())
+                            .font(type_::LABEL)
+                            .color(theme.text),
+                    )
+                    .on_press(move |s: &mut State| s.tool = tool);
+                if narrow && index >= 4 {
+                    tools_row2 = tools_row2.child(btn);
+                } else {
+                    tools = tools.child(btn);
+                }
+            }
+            let has_selection = state.selected.is_some();
+            let actions_row = if narrow { &mut tools_row2 } else { &mut tools };
+            *actions_row = std::mem::replace(
+                actions_row,
+                row().key("replaced").w_full().gap(6.0).center_y(),
             )
+            .child(tool_button("delete", "Delete", theme.text, has_selection, |s: &mut State| {
+                s.delete_selected()
+            }))
+            .child(tool_button("undo", "Undo", theme.text, state.history.can_undo(), |s: &mut State| {
+                s.undo()
+            }))
+            .child(tool_button("redo", "Redo", theme.text, state.history.can_redo(), |s: &mut State| {
+                s.redo()
+            }));
+            toolbar = toolbar.child(tools);
+            if narrow {
+                toolbar = toolbar.child(tools_row2);
+            }
+        }
+        let mut nav = row().key("nav").w_full().gap(6.0).center_y();
+        if !state.live.is_live() && matches!(state.live.status, LiveStatus::Local) {
+            nav = nav.child(button("open", "Open\u{2026}", theme.text, |_: &mut State| {
+                pick_file()
+            }));
+        }
+        nav = nav
+            .child(button("fit", "Fit", theme.text, |s: &mut State| s.fit()))
+            .child(button("zoom-out", "\u{2212}", theme.text, |s: &mut State| {
+                s.zoom_centre(1.0 / 1.25)
+            }))
+            .child(text(zoom_label).font(type_::LABEL).color(theme.text))
+            .child(button("zoom-in", "+", theme.text, |s: &mut State| {
+                s.zoom_centre(1.25)
+            }));
+        if state.live.needs_reconciliation() {
+            let count = state.live.pending_count();
+            nav = nav
+                .child(button(
+                    "resend",
+                    format!("Resend {count} edit(s)"),
+                    theme.text,
+                    |s: &mut State| {
+                        for text in s.live.resend_pending() {
+                            send_live_text(&text);
+                        }
+                        s.refresh_document();
+                    },
+                ))
+                .child(button("discard", "Discard", theme.text, |s: &mut State| {
+                    s.live.discard_pending();
+                    s.refresh_document();
+                }));
+        }
+        toolbar = toolbar
+            .child(nav)
             .child(
                 text(status)
                     .font(type_::LABEL)
@@ -695,7 +1414,7 @@ mod wasm {
                     .w_full(),
             );
 
-        col()
+        let mut root = col()
             .key("web-root")
             .w_full()
             .h_full()
@@ -704,12 +1423,190 @@ mod wasm {
             .pr(right)
             .gap(0.0)
             .fill(theme.bg)
-            .child(canvas)
-            .child(toolbar)
+            .child(canvas_el);
+        if let Some(sheet) = &state.text_sheet {
+            let _ = sheet;
+            root = root.child(
+                row()
+                    .key("text-sheet")
+                    .w_full()
+                    .gap(8.0)
+                    .center_y()
+                    .px(10.0 + left)
+                    .pr(10.0 + right)
+                    .py(8.0)
+                    .fill(theme.card)
+                    .child(
+                        text_input(&state.text_sheet.as_ref().expect("sheet").draft, type_::BODY)
+                            .key("text-draft")
+                            .label("Text")
+                            .placeholder("Type text", theme.text_secondary)
+                            .color(theme.text)
+                            .grow(1.0)
+                            .h(44.0)
+                            .padding(12.0)
+                            .radius(10.0)
+                            .fill(theme.bg)
+                            .on_edit(|s: &mut State| {
+                                &mut s.text_sheet.as_mut().expect("sheet").draft
+                            })
+                            .on_submit(|s: &mut State, _| s.confirm_text()),
+                    )
+                    .child(button("text-ok", "OK", theme.text, |s: &mut State| {
+                        s.confirm_text()
+                    }))
+                    .child(button("text-cancel", "Cancel", theme.text, |s: &mut State| {
+                        s.text_sheet = None;
+                    })),
+            );
+        }
+        root.child(toolbar)
+    }
+
+    fn tool_button(
+        key: &'static str,
+        label: &str,
+        color: rune::Color,
+        enabled: bool,
+        on_press: impl Fn(&mut State) + 'static,
+    ) -> El {
+        el().key(key)
+            .role("button")
+            .label(label.to_string())
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .disabled(!enabled)
+            .h(40.0)
+            .px(10.0)
+            .center()
+            .radius(9.0)
+            .child(text(label.to_string()).font(type_::LABEL).color(color))
+            .on_press(on_press)
+    }
+
+    /// The tile exclusion set and active-drag layer for the current edit gesture.
+    fn edit_preview(state: &State, context: &RenderContext) -> (HashSet<String>, Option<El>) {
+        match &state.drag {
+            Some(DragState::Move {
+                ids,
+                affected,
+                start_world,
+                cur_world,
+            }) => {
+                let layer = crate::render::tiles::active_layer(
+                    &state.document,
+                    context,
+                    state.tile_zoom,
+                    &ids.iter().cloned().collect(),
+                    &state.drag_offset_live,
+                );
+                let _ = (start_world, cur_world);
+                (affected.clone(), Some(layer))
+            }
+            Some(DragState::Resize { id, orig, cur_world }) => {
+                let mut preview_doc = state.document.clone();
+                resize_to(&mut preview_doc, id, *orig, *cur_world);
+                let zero = Live::new([0.0, 0.0]);
+                let layer = crate::render::tiles::active_layer(
+                    &preview_doc,
+                    context,
+                    state.tile_zoom,
+                    &HashSet::from([id.clone()]),
+                    &zero,
+                );
+                (HashSet::from([id.clone()]), Some(layer))
+            }
+            _ => (HashSet::new(), None),
+        }
+    }
+
+    /// Screen-space (camera-local) overlay shapes: selection, resize handle, and
+    /// in-progress creation previews. Coordinates are world * tile_zoom, matching
+    /// the camera-world layer they sit in.
+    fn overlay_shape(state: &State) -> Option<Shape> {
+        let tz = state.tile_zoom;
+        let accent = rune::Color {
+            r: 0.2,
+            g: 0.45,
+            b: 0.95,
+            a: 1.0,
+        };
+        let mut shape = Shape::new();
+        let mut drew = false;
+        if let Some(id) = &state.selected
+            && !matches!(state.drag, Some(DragState::Move { .. }))
+            && let Some(b) = crate::web_edit::element_bounds(&state.document, id)
+        {
+            let rect = [b[0] * tz, b[1] * tz, (b[2] - b[0]) * tz, (b[3] - b[1]) * tz];
+            for segment in [
+                ([rect[0], rect[1]], [rect[0] + rect[2], rect[1]]),
+                ([rect[0] + rect[2], rect[1]], [rect[0] + rect[2], rect[1] + rect[3]]),
+                ([rect[0] + rect[2], rect[1] + rect[3]], [rect[0], rect[1] + rect[3]]),
+                ([rect[0], rect[1] + rect[3]], [rect[0], rect[1]]),
+            ] {
+                shape = shape.line(segment.0, segment.1, 1.5, LineCap::Butt, accent);
+            }
+            let handle = 8.0;
+            shape = shape.rect(
+                [rect[0] + rect[2] - handle / 2.0, rect[1] + rect[3] - handle / 2.0, handle, handle],
+                accent,
+            );
+            drew = true;
+        }
+        match &state.drag {
+            Some(DragState::Create { from, cur, .. }) => {
+                let x = from[0].min(cur[0]) * tz;
+                let y = from[1].min(cur[1]) * tz;
+                let w = (from[0] - cur[0]).abs() * tz;
+                let h = (from[1] - cur[1]).abs() * tz;
+                shape = shape.rect([x, y, w.max(1.0), h.max(1.0)], accent.alpha(0.25));
+                drew = true;
+            }
+            Some(DragState::Arrow { from, cur, .. }) => {
+                shape = shape.line(
+                    [from[0] * tz, from[1] * tz],
+                    [cur[0] * tz, cur[1] * tz],
+                    2.0,
+                    LineCap::Round,
+                    accent,
+                );
+                drew = true;
+            }
+            Some(DragState::Pen { points }) => {
+                for pair in points.windows(2) {
+                    shape = shape.line(
+                        [pair[0][0] * tz, pair[0][1] * tz],
+                        [pair[1][0] * tz, pair[1][1] * tz],
+                        2.5,
+                        LineCap::Round,
+                        accent,
+                    );
+                }
+                drew = points.len() > 1;
+            }
+            _ => {}
+        }
+        drew.then_some(shape)
     }
 
     #[wasm_bindgen::prelude::wasm_bindgen(start)]
     pub fn start() {
+        // The invitation fragment is read once, then cleared from the URL so the
+        // secret never reaches logs, history or a reload.
+        let invitation = parse_invitation(&invitation_fragment());
+        let invited = invitation.is_some();
+        if invited {
+            clear_fragment();
+        }
+        let guest_name = {
+            let name = query_name();
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                "Web guest".to_string()
+            } else {
+                trimmed.chars().take(32).collect()
+            }
+        };
         let mut spec = AppSpec::new("Crtalo", (1024.0, 768.0), || unreachable!(), view);
         // Decode finishes on Rune's task pool; the waker is how a ready picture
         // reaches the screen (otherwise the placeholder stays until the next input).
@@ -727,12 +1624,16 @@ mod wasm {
         let _ = HANDLE.set(handle.clone());
         let init_handle = handle.clone();
         let gpu_handle = handle.clone();
-        app.init(move || State::new(init_handle.clone()))
+        app.init(move || State::new(init_handle.clone(), invitation.clone(), &guest_name))
             .on_ready(move |_| {
-                handle.update(|s, tx| {
-                    tx.instant();
-                    s.load_fixture();
-                })
+                if invited {
+                    connect_live(&live_socket_url());
+                } else {
+                    handle.update(|s, tx| {
+                        tx.instant();
+                        s.load_fixture();
+                    });
+                }
             })
             .on_gpu_fallback(move |fallback| {
                 let message = format!(
