@@ -17,7 +17,7 @@ mod openapi;
 pub(crate) mod preflight;
 pub(crate) mod route;
 mod sql;
-mod svg;
+pub(crate) mod svg;
 pub(crate) mod table;
 pub(crate) mod text;
 mod timeline;

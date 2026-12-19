@@ -64,6 +64,10 @@ pub enum SessionKind {
     ApplyPreview,
     /// The workspace operations (`op` names one); served by headless/workspace.rs.
     Workspace,
+    /// The configured narration voice engine, its voices and whether narration leaves this machine.
+    Voices,
+    /// A drawing's narration plan: per-scene text length, estimated or cached seconds and starts.
+    NarrationPlan,
 }
 
 /// Whether a program may call the tool as `canvas.<name>(args)`.
@@ -505,6 +509,28 @@ pub const ENTRIES: &[Entry] = &[
         legacy: false,
     },
     Entry {
+        name: "voices",
+        schema: schema::voices_tool,
+        profiles: HEADLESS,
+        modes: 0,
+        draft: None,
+        headless: HeadlessRoute::Session(SessionKind::Voices),
+        revision: Revision::Own,
+        script: ScriptBinding::NotScriptable,
+        legacy: false,
+    },
+    Entry {
+        name: "narration_plan",
+        schema: schema::narration_plan_tool,
+        profiles: HEADLESS,
+        modes: 0,
+        draft: None,
+        headless: HeadlessRoute::Session(SessionKind::NarrationPlan),
+        revision: Revision::Own,
+        script: ScriptBinding::NotScriptable,
+        legacy: false,
+    },
+    Entry {
         name: "workspace",
         schema: schema::workspace_tool,
         profiles: HEADLESS,
@@ -735,6 +761,18 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         js: "export",
         tool: "export",
         effect: Effect::Outside,
+    },
+    // Narration reads (docs/next/narrated-video.md section 8): the configured voice engine and
+    // the timing plan of a drawing's narration. Both read only; nothing is spoken or sent.
+    ServiceFn {
+        js: "voices",
+        tool: "voices",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "narration_plan",
+        tool: "narration_plan",
+        effect: Effect::ReadOnly,
     },
     ServiceFn {
         js: "open_in_editor",
