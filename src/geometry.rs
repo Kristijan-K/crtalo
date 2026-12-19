@@ -938,7 +938,11 @@ pub fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>)
         }
         Anchor::Mark(id) => {
             let ctx = crate::source_element::Ctx::new(None, false);
-            crate::source_element::of(e).and_then(|kind| kind.mark_point(e, &ctx, &id))
+            let kind = crate::source_element::of(e);
+            match towards {
+                Some(towards) => kind.and_then(|kind| kind.mark_toward(e, &ctx, &id, towards)),
+                None => kind.and_then(|kind| kind.mark_point(e, &ctx, &id)),
+            }
         }
         Anchor::Spot(spot) => Some(spot_point(e, spot)),
     }
@@ -2395,6 +2399,7 @@ fn ink_key(e: &Element) -> u64 {
         lane: _,
         timeline: _,
         chart: _,
+        diagram: _,
         source: _,
     } = e;
     let Style {

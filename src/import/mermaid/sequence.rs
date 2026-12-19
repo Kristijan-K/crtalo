@@ -12,6 +12,8 @@ const MAX_EVENTS: usize = 500;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Person {
+    /// The source identifier of the participant, for marks.
+    pub id: String,
     pub label: String,
     pub actor: bool,
     pub group: Option<usize>,
@@ -258,6 +260,7 @@ impl Parser {
             return None;
         }
         self.s.people.push(Person {
+            id: id.to_owned(),
             label: plain(id),
             actor: false,
             group: self.group,

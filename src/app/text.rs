@@ -7,7 +7,7 @@ impl AppState {
     /// The element an open text edit targets: a brand-new label (`draft_text`, positioned at
     /// the cursor) or an existing element's label (`edit_id`).
     pub fn editing_target(&self) -> Option<&Element> {
-        self.draft_text.as_ref().or_else(|| {
+        self.draft_text.as_deref().or_else(|| {
             self.edit_id
                 .as_ref()
                 .and_then(|id| self.store.document.elements.iter().find(|e| &e.id == id))

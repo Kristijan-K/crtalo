@@ -11,8 +11,8 @@
 //! so the renderer, hit-testing, selection, snapping and the wheel can share one build per frame.
 use crate::geometry::{self, Index};
 use crate::scene::{
-    Anchor, ChartData, CodeData, Document, Element, ImageData, LaneData, MarkdownData, Style,
-    TableData, TimelineData,
+    Anchor, ChartData, CodeData, DiagramData, Document, Element, ImageData, LaneData, MarkdownData,
+    Style, TableData, TimelineData,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -171,6 +171,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         source: _,
         timeline,
         chart,
+        diagram,
     } = e;
     f.string(id);
     f.string(kind);
@@ -425,6 +426,34 @@ fn hash_element(f: &mut Fp, e: &Element) {
         f.word(1);
         f.string(text);
         f.opt_f32(*reveal);
+    }
+    if let Some(DiagramData {
+        lang,
+        text,
+        placed,
+        direction,
+        reveal,
+    }) = diagram
+    {
+        f.word(1);
+        f.string(lang.name());
+        f.string(text);
+        f.word(placed.len() as u64);
+        for (id, at) in placed {
+            f.string(id);
+            f.f32(at[0]);
+            f.f32(at[1]);
+        }
+        match direction {
+            Some(direction) => {
+                f.word(1);
+                f.string(direction.name());
+            }
+            None => f.word(0),
+        }
+        f.opt_f32(*reveal);
+    } else {
+        f.word(0);
     }
 }
 

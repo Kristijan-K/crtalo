@@ -1,6 +1,6 @@
 //! Turns a laid-out graph into elements with bound arrows.
 use super::colour::{self, Swatch};
-use super::graph::{Edge, Graph, Node, Paint, Role, Shape};
+use super::graph::{Direction, Edge, Graph, Node, Paint, Role, Shape};
 use super::layout::{self, Group, Input, Item, Link};
 use super::route::{self, Outline};
 use super::text;
@@ -103,6 +103,7 @@ impl Canvas {
 }
 
 /// The box around world points, and the points relative to it.
+/// The axis-aligned box around world points, `[x, y, w, h]`.
 pub fn bounds(points: &[[f32; 2]]) -> ([f32; 4], Vec<[f32; 2]>) {
     let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for p in points {
@@ -325,23 +326,28 @@ fn outline_of(shape: Shape) -> Outline {
     }
 }
 
-/// Lays a graph out and draws it.
-pub fn build(graph: &Graph, hand: Hand) -> Canvas {
-    let mut canvas = Canvas::new(hand);
-    canvas.warnings = graph.warnings.clone();
-    let scale = canvas.scale();
-    let across = graph.direction.across();
-    let labels: Vec<Option<String>> = graph
+/// The text scale of a hand (matches [`Canvas::scale`]).
+pub fn scale_of(hand: Hand) -> f32 {
+    if hand == Hand::Clean { 1.0 } else { 1.12 }
+}
+
+fn labels_for(graph: &Graph, scale: f32) -> Vec<Option<String>> {
+    graph
         .edges
         .iter()
         .map(|e| {
             let label = e.label.as_deref().filter(|l| !l.trim().is_empty())?;
             Some(text::wrap(&text::clip(label, 400), text::SMALL * scale, 190.0).join("\n"))
         })
-        .collect();
+        .collect()
+}
+
+fn input_for(graph: &Graph, scale: f32) -> Input {
+    let across = graph.direction.across();
+    let labels = labels_for(graph, scale);
     let any_label = labels.iter().any(Option::is_some);
     let tables = graph.nodes.iter().any(|n| n.shape == Shape::Table);
-    let input = Input {
+    Input {
         items: graph
             .nodes
             .iter()
@@ -397,11 +403,46 @@ pub fn build(graph: &Graph, hand: Hand) -> Canvas {
             (true, ..) => 64.0,
             _ => 56.0,
         },
-    };
-    let placed = layout::layout(&input);
+    }
+}
+
+/// Lays a graph out at the default clean text scale, giving each node box and edge route.
+pub fn place(graph: &Graph) -> layout::Placed {
+    place_at(graph, 1.0)
+}
+
+/// Lays a graph out at the given text scale, giving each node box and each edge route.
+pub fn place_at(graph: &Graph, scale: f32) -> layout::Placed {
+    layout::layout(&input_for(graph, scale))
+}
+
+/// The elements drawn for a laid-out graph, with the ids and element ranges of its parts.
+pub struct Drawn {
+    pub elements: Vec<Element>,
+    /// The element id arrows bind to for each graph node.
+    pub node_ids: Vec<String>,
+    /// The elements made for each graph node, in order.
+    pub node_ranges: Vec<(usize, usize)>,
+    /// The box element id of each cluster that drew, if any.
+    pub cluster_ids: Vec<Option<String>>,
+    /// The elements made for each cluster box and its title.
+    pub cluster_ranges: Vec<(usize, usize)>,
+    /// The elements made for each edge, in order, when it drew.
+    pub edge_ranges: Vec<Option<(usize, usize)>>,
+    /// The title's elements, when the graph has one.
+    pub title_range: Option<(usize, usize)>,
+}
+
+/// Draws a laid-out graph. `scale` is `scale_of(hand)`, matching the placement.
+pub fn drawn(graph: &Graph, placed: &layout::Placed, hand: Hand) -> Drawn {
+    let mut canvas = Canvas::new(hand);
+    let scale = canvas.scale();
+    let labels = labels_for(graph, scale);
 
     // Clusters, outermost first.
     let mut cluster_ids: Vec<Option<(String, [f32; 4])>> = vec![None; graph.clusters.len()];
+    let mut cluster_ranges: Vec<(usize, usize)> = vec![(0, 0); graph.clusters.len()];
+    let mut cluster_element_ids: Vec<Option<String>> = vec![None; graph.clusters.len()];
     let mut order: Vec<usize> = (0..graph.clusters.len()).collect();
     order.sort_by_key(|&c| graph.chain(Some(c)).len());
     for c in order {
@@ -409,6 +450,7 @@ pub fn build(graph: &Graph, hand: Hand) -> Canvas {
         if r[2] <= 0.0 {
             continue;
         }
+        let first = canvas.elements.len();
         let cluster = &graph.clusters[c];
         let parent = cluster
             .parent
@@ -437,21 +479,34 @@ pub fn build(graph: &Graph, hand: Hand) -> Canvas {
             let t = canvas.text([r[0] + 14.0, r[1] + 9.0], &cluster.title, 13.0, &color);
             t.parent = Some(id.clone());
         }
-        cluster_ids[c] = Some((id, r));
+        cluster_ids[c] = Some((id.clone(), r));
+        cluster_element_ids[c] = Some(id);
+        cluster_ranges[c] = (first, canvas.elements.len());
     }
 
     let mut ids = Vec::with_capacity(graph.nodes.len());
+    let mut node_ranges = Vec::with_capacity(graph.nodes.len());
     for (node, r) in graph.nodes.iter().zip(&placed.items) {
         let parent = node
             .cluster
             .and_then(|c| cluster_ids.get(c)?.as_ref())
             .map(|p| p.0.clone());
+        let first = canvas.elements.len();
         ids.push(draw_node(&mut canvas, node, *r, parent));
+        node_ranges.push((first, canvas.elements.len()));
     }
-    for ((edge, label), points) in graph.edges.iter().zip(&labels).zip(&placed.routes) {
+    let mut edge_ranges: Vec<Option<(usize, usize)>> = vec![None; graph.edges.len()];
+    for (index, ((edge, label), points)) in graph
+        .edges
+        .iter()
+        .zip(&labels)
+        .zip(&placed.routes)
+        .enumerate()
+    {
         if edge.hidden || points.len() < 2 {
             continue;
         }
+        let first = canvas.elements.len();
         let end = |v: usize, row: Option<usize>, cluster: Option<usize>| match cluster
             .and_then(|c| cluster_ids.get(c)?.as_ref())
         {
@@ -467,11 +522,39 @@ pub fn build(graph: &Graph, hand: Hand) -> Canvas {
             end(edge.to, edge.to_row, edge.to_cluster),
         );
         draw_edge(&mut canvas, edge, label.as_deref(), points, a, b);
+        edge_ranges[index] = Some((first, canvas.elements.len()));
     }
+    let mut title_range = None;
     if let Some(title) = graph.title.as_deref().filter(|t| !t.is_empty()) {
+        let first = canvas.elements.len();
         add_title(&mut canvas, title);
+        title_range = Some((first, canvas.elements.len()));
     }
-    canvas
+    Drawn {
+        elements: canvas.elements,
+        node_ids: ids,
+        node_ranges,
+        cluster_ids: cluster_element_ids,
+        cluster_ranges,
+        edge_ranges,
+        title_range,
+    }
+}
+
+/// The ordinary elements a laid-out graph is drawn as.
+pub fn elements(graph: &Graph, placed: &layout::Placed, hand: Hand) -> Vec<Element> {
+    drawn(graph, placed, hand).elements
+}
+
+/// Lays a graph out and draws it.
+pub fn build(graph: &Graph, hand: Hand) -> Canvas {
+    let placed = place_at(graph, Canvas::new(hand).scale());
+    let drawn = drawn(graph, &placed, hand);
+    Canvas {
+        elements: drawn.elements,
+        hand,
+        warnings: graph.warnings.clone(),
+    }
 }
 
 type Target = (String, [f32; 4], Option<usize>);
@@ -573,6 +656,198 @@ pub fn add_title(canvas: &mut Canvas, title: &str) {
     };
     let r = [x, b[1] - 44.0, w, 28.0];
     canvas.text_in(r, title, size, "auto");
+}
+
+/// The span along the layout's rank axis (the screen's y for vertical directions, x for
+/// horizontal ones) before anything is moved, needed to map screen coordinates back to the
+/// router's [across, rank] axes for flipped directions.
+pub fn rank_span(graph: &Graph, placed: &layout::Placed) -> f32 {
+    let mut span = 0.0_f32;
+    for item in &placed.items {
+        let edge = if graph.direction.across() {
+            item[0] + item[2]
+        } else {
+            item[1] + item[3]
+        };
+        span = span.max(edge);
+    }
+    for route in &placed.routes {
+        for p in route {
+            span = span.max(if graph.direction.across() { p[0] } else { p[1] });
+        }
+    }
+    span
+}
+
+fn screen_to_layout(direction: Direction, p: [f32; 2], span: f32) -> [f32; 2] {
+    match direction {
+        Direction::Down => p,
+        Direction::Up => [p[0], span - p[1]],
+        Direction::Right => [p[1], p[0]],
+        Direction::Left => [p[1], span - p[0]],
+    }
+}
+
+fn layout_to_screen(direction: Direction, p: [f32; 2], span: f32) -> [f32; 2] {
+    match direction {
+        Direction::Down => p,
+        Direction::Up => [p[0], span - p[1]],
+        Direction::Right => [p[1], p[0]],
+        Direction::Left => [span - p[1], p[0]],
+    }
+}
+
+fn layout_rect(direction: Direction, r: [f32; 4], span: f32) -> [f32; 4] {
+    let a = screen_to_layout(direction, [r[0], r[1]], span);
+    let b = screen_to_layout(direction, [r[0] + r[2], r[1] + r[3]], span);
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+    ]
+}
+
+/// Re-routes the edges that touch a moved node, leaving every other route and node as laid out.
+/// `placed` already holds the moved node boxes in the same screen coordinates as [`place`].
+/// `span` is [`rank_span`] taken before the move.
+pub(crate) fn reroute(
+    graph: &Graph,
+    placed: &mut layout::Placed,
+    moved: &std::collections::BTreeSet<usize>,
+    span: f32,
+    scale: f32,
+) {
+    reroute_at_scale(graph, placed, moved, span, scale);
+}
+
+fn reroute_at_scale(
+    graph: &Graph,
+    placed: &mut layout::Placed,
+    moved: &std::collections::BTreeSet<usize>,
+    span: f32,
+    scale: f32,
+) {
+    let direction = graph.direction;
+    let rects: Vec<[f32; 4]> = placed
+        .items
+        .iter()
+        .map(|r| layout_rect(direction, *r, span))
+        .collect();
+    let frames: Vec<[f32; 4]> = placed
+        .groups
+        .iter()
+        .map(|r| layout_rect(direction, *r, span))
+        .collect();
+    let titles: Vec<[f32; 4]> = Vec::new();
+    let mut by_rank: std::collections::BTreeMap<i32, (f32, f32)> =
+        std::collections::BTreeMap::new();
+    for r in &rects {
+        if r[2] <= r[0] || r[3] <= r[1] {
+            continue;
+        }
+        let centre = (r[1] + r[3]) / 2.0;
+        let key = (centre * 10.0).round() as i32;
+        let entry = by_rank.entry(key).or_insert((r[1], r[3]));
+        entry.0 = entry.0.min(r[1]);
+        entry.1 = entry.1.max(r[3]);
+    }
+    let levels: Vec<route::Level> = by_rank
+        .into_values()
+        .map(|(top, bottom)| route::Level { top, bottom })
+        .collect();
+    let labels = labels_for(graph, scale);
+    let across = direction.across();
+    let outline = |v: usize| match (outline_of(graph.nodes[v].shape), across) {
+        (Outline::Pill, true) => Outline::Box,
+        (o, _) => o,
+    };
+    let row_at = |v: usize, row: Option<usize>| {
+        let rows = graph.nodes[v].rows.len();
+        row.filter(|r| *r < rows && across)
+            .map(|r| (r as f32 + 0.5) / rows as f32)
+    };
+    let mut indices = Vec::new();
+    let mut jobs = Vec::new();
+    for (i, (edge, label)) in graph.edges.iter().zip(&labels).enumerate() {
+        if edge.hidden || !(moved.contains(&edge.from) || moved.contains(&edge.to)) {
+            continue;
+        }
+        if edge.from >= graph.nodes.len() || edge.to >= graph.nodes.len() {
+            continue;
+        }
+        let frame = |cluster: Option<usize>| cluster.filter(|c| *c < frames.len());
+        jobs.push(route::Job {
+            from: route::End {
+                item: edge.from,
+                outline: outline(edge.from),
+                at: row_at(edge.from, edge.from_row),
+                frame: frame(edge.from_cluster),
+            },
+            to: route::End {
+                item: edge.to,
+                outline: outline(edge.to),
+                at: row_at(edge.to, edge.to_row),
+                frame: frame(edge.to_cluster),
+            },
+            label: label.as_ref().map(|l| {
+                let [w, h] = text::block(l, text::SMALL * scale, f32::MAX);
+                [w + 8.0, h + 2.0]
+            }),
+            reversed: false,
+            columns: Vec::new(),
+            hidden: false,
+        });
+        indices.push(i);
+    }
+    if jobs.is_empty() {
+        return;
+    }
+    let paths = route::routes(
+        &route::Scene {
+            rects: &rects,
+            frames: &frames,
+            titles: &titles,
+            levels: &levels,
+        },
+        &jobs,
+    );
+    for (index, path) in indices.into_iter().zip(paths) {
+        placed.routes[index] = path
+            .into_iter()
+            .map(|p| layout_to_screen(direction, p, span))
+            .collect();
+    }
+}
+
+/// Replaces an arrow's drawn route and anchors after a moved node has been re-routed.
+/// `points` are world coordinates of the graph's natural layout.
+pub(crate) fn set_edge_route(
+    e: &mut Element,
+    points: &[[f32; 2]],
+    start_rect: [f32; 4],
+    end_rect: [f32; 4],
+) {
+    if points.len() < 2 {
+        return;
+    }
+    let (r, local) = bounds(points);
+    e.x = r[0];
+    e.y = r[1];
+    e.w = r[2];
+    e.h = r[3];
+    e.points = local;
+    if let Some(b) = e.bindings.as_mut() {
+        let plain = points.len() == 2 && b.start_anchor.is_none() && b.end_anchor.is_none();
+        if !plain {
+            if !matches!(b.start_anchor, Some(Anchor::Row(_) | Anchor::Line(_))) {
+                b.start_anchor = Some(fraction(start_rect, points[0]));
+            }
+            if !matches!(b.end_anchor, Some(Anchor::Row(_) | Anchor::Line(_))) {
+                b.end_anchor = Some(fraction(end_rect, points[points.len() - 1]));
+            }
+        }
+    }
 }
 
 /// The box around elements, `[x, y, w, h]`.

@@ -376,7 +376,7 @@ impl AppState {
         let mut e = self.defaults.element("text", x, y);
         e.author = Some(Author::User);
         self.edit_id = None;
-        self.draft_text = Some(e);
+        self.draft_text = Some(Box::new(e));
         self.edit = TextEdit::new("");
         self.edit.focused = true;
         self.modal = Modal::Text;
@@ -398,10 +398,10 @@ impl AppState {
             if let Some(mut e) = draft.filter(|_| !value.is_empty()) {
                 e.label = Some(value.clone());
                 if e.kind == "text" {
-                    crate::render::text::fit_new_text_box(&mut e);
+                    crate::render::text::fit_new_text_box(e.as_mut());
                 }
                 let id = e.id.clone();
-                next.elements.push(e);
+                next.elements.push(*e);
                 super::annotate::adopt(&mut next, std::slice::from_ref(&id));
                 crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
             } else if let Some(id) = id {
@@ -447,16 +447,32 @@ impl AppState {
                     self.error = None;
                 } else if let Some(kind) = source_kind {
                     // A source that does not parse keeps its editor open, showing why.
-                    let Some(target) = next.elements.iter_mut().find(|e| e.id == id) else {
+                    let Some(at) = next.elements.iter().position(|e| e.id == id) else {
                         self.error = Some(
                             "The edited element no longer exists; copy the text before cancelling."
                                 .into(),
                         );
                         return;
                     };
-                    if let Err(error) = kind.set_source(target, source.clone()) {
+                    let before_marks = (kind.kind() == "diagram").then(|| {
+                        let ctx = crate::source_element::Ctx::new(Some(&next), false);
+                        kind.mark_ids(&next.elements[at], &ctx)
+                    });
+                    if let Err(error) = kind.set_source(&mut next.elements[at], source.clone()) {
                         self.error = Some(error.full());
                         return;
+                    }
+                    if let Some(before) = before_marks {
+                        let after = {
+                            let ctx = crate::source_element::Ctx::new(Some(&next), false);
+                            kind.mark_ids(&next.elements[at], &ctx)
+                        };
+                        if let Err(error) =
+                            crate::diagram::check_removed_marks(&next, &id, &before, &after)
+                        {
+                            self.error = Some(error);
+                            return;
+                        }
                     }
                     self.error = None;
                 } else if erd {

@@ -266,7 +266,7 @@ pub struct AppState {
     pub table_edit: table::TableEditor,
     /// The auto-layout panel, its captured scope and its canvas preview. Window state only: never saved or undone. See layoutui.rs.
     pub layoutui: layoutui::LayoutUi,
-    draft_text: Option<Element>,
+    draft_text: Option<Box<Element>>,
     /// The one small dropdown open at a time (file menu, brush flyout, ...).
     pub popover: Option<Popover>,
     /// Where the last secondary press landed, while the context menu it opened is shown.

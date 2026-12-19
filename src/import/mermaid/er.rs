@@ -215,6 +215,7 @@ pub fn parse(source: &Source) -> Graph {
         g.nodes[v] = entity(label, columns);
     }
     for (id, &v) in &ids {
+        g.nodes[v].id = id.clone();
         g.nodes[v].paint = sheet.get(id);
     }
     // A foreign key named after the entity it points at ties its row to that entity's key.

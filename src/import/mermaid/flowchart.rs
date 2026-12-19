@@ -300,6 +300,7 @@ impl Parser {
             Some(&v) => v,
             None => {
                 let v = self.g.node(Node {
+                    id: n.id.to_owned(),
                     label: n.id.to_owned(),
                     cluster,
                     ..Node::default()
