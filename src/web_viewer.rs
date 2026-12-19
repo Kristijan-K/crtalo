@@ -193,15 +193,19 @@ mod wasm {
     use crate::render::RenderContext;
     use crate::render::tiles::TileSource;
     use crate::scene::Viewport;
-    use crate::web_edit::{EditHistory, Tool, affected_ids, bindable_at, delete_elements, hit_at, is_resize_handle, move_set, new_arrow, new_freehand, new_shape, new_text, resize_to, screen_to_world, translate};
+    use crate::web_edit::{
+        EditHistory, Tool, affected_ids, bindable_at, delete_elements, hit_at, is_resize_handle,
+        move_set, new_arrow, new_freehand, new_shape, new_text, resize_to, screen_to_world,
+        translate,
+    };
     use crate::web_protocol::{LiveClient, LiveStatus, WebMsg, WebSyncDelta, parse_invitation};
     use rune::tok::{self, type_};
     use rune::{
-        App, AppHandle, AppSpec, ClipboardContent, Cursor, Cx, Drag, El, FileHandle, LineCap,
-        Live, MagnifyEvent, Phase, Shape, TextEdit, Tx, VirtualItems, WheelEvent, canvas, col,
-        el, row, text, text_input,
+        App, AppHandle, AppSpec, ClipboardContent, Cursor, Cx, Drag, El, FileHandle, LineCap, Live,
+        MagnifyEvent, Phase, Shape, TextEdit, Tx, VirtualItems, WheelEvent, canvas, col, el, row,
+        text, text_input,
     };
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::rc::Rc;
     use std::sync::OnceLock;
 
@@ -219,7 +223,9 @@ mod wasm {
     /// the preview is drawn from `DragState` (active layer or shape overlay) and only
     /// committed on Up, so a cancelled gesture costs nothing to undo.
     enum DragState {
-        Pan { start: Viewport },
+        Pan {
+            start: Viewport,
+        },
         Move {
             ids: Vec<String>,
             affected: HashSet<String>,
@@ -283,6 +289,8 @@ mod wasm {
         text_sheet: Option<TextSheet>,
         history: EditHistory,
         last_presence_at: Option<rune::time::Instant>,
+        /// Remote guests' latest presence by peer id, with receipt time for staleness.
+        remote: HashMap<String, (Option<[f32; 2]>, Vec<String>, rune::time::Instant)>,
         seq: u64,
         handle: AppHandle<State>,
     }
@@ -321,6 +329,7 @@ mod wasm {
                 text_sheet: None,
                 history: EditHistory::default(),
                 last_presence_at: None,
+                remote: HashMap::new(),
                 seq: 0,
                 handle,
             }
@@ -372,8 +381,10 @@ mod wasm {
         /// Push the live camera to the current viewport: screen = pan + world * zoom
         /// through the tile layer rasterized at `tile_zoom`.
         fn apply_live(&mut self) {
-            self.live_pan.set([self.viewport.pan_x, self.viewport.pan_y]);
-            self.live_scale.set(self.viewport.zoom / self.tile_zoom.max(1e-9));
+            self.live_pan
+                .set([self.viewport.pan_x, self.viewport.pan_y]);
+            self.live_scale
+                .set(self.viewport.zoom / self.tile_zoom.max(1e-9));
         }
 
         /// Re-rasterize tiles at the current zoom on the next committed frame and
@@ -381,7 +392,8 @@ mod wasm {
         fn snap_tiles(&mut self) {
             self.tile_zoom = self.viewport.zoom.max(1e-9);
             self.snap_at = None;
-            self.live_pan.set([self.viewport.pan_x, self.viewport.pan_y]);
+            self.live_pan
+                .set([self.viewport.pan_x, self.viewport.pan_y]);
             self.live_scale.set(1.0);
         }
 
@@ -532,7 +544,9 @@ mod wasm {
                 Some(DragState::Create { cur, .. }) => *cur = world,
                 Some(DragState::Arrow { cur, .. }) => *cur = world,
                 Some(DragState::Pen { points }) => {
-                    if points.last().is_some_and(|p| (p[0] - world[0]).powi(2) + (p[1] - world[1]).powi(2) > 4.0) {
+                    if points.last().is_some_and(|p| {
+                        (p[0] - world[0]).powi(2) + (p[1] - world[1]).powi(2) > 4.0
+                    }) {
                         points.push(world);
                     }
                 }
@@ -611,10 +625,18 @@ mod wasm {
                         && (cur[1] - from[1]).abs() < 4.0 / self.viewport.zoom.max(1e-9)
                     {
                         // A tap stamps a default-size shape.
-                        let kind_name = if kind == Tool::Ellipse { "ellipse" } else { "rect" };
+                        let kind_name = if kind == Tool::Ellipse {
+                            "ellipse"
+                        } else {
+                            "rect"
+                        };
                         new_shape(kind_name, from, [from[0] + 160.0, from[1] + 100.0])
                     } else {
-                        let kind_name = if kind == Tool::Ellipse { "ellipse" } else { "rect" };
+                        let kind_name = if kind == Tool::Ellipse {
+                            "ellipse"
+                        } else {
+                            "rect"
+                        };
                         new_shape(kind_name, from, cur)
                     };
                     self.selected = Some(element.id.clone());
@@ -629,11 +651,9 @@ mod wasm {
                         cur[0] * self.viewport.zoom + self.viewport.pan_x,
                         cur[1] * self.viewport.zoom + self.viewport.pan_y,
                     ];
-                    if let Some(to_id) =
-                        bindable_at(&self.document, &self.viewport, screen)
-                            .or_else(|| hit_at(&self.document, &self.viewport, screen))
-                        && let Some(arrow) =
-                            new_arrow(&self.document, &from_id, &to_id, from, cur)
+                    if let Some(to_id) = bindable_at(&self.document, &self.viewport, screen)
+                        .or_else(|| hit_at(&self.document, &self.viewport, screen))
+                        && let Some(arrow) = new_arrow(&self.document, &from_id, &to_id, from, cur)
                     {
                         let before = self.document.clone();
                         let mut after = before.clone();
@@ -658,14 +678,13 @@ mod wasm {
                     if cancelled {
                         return;
                     }
-                    let existing = hit_at(&self.document, &self.viewport, screen)
-                        .filter(|id| {
-                            self.document
-                                .elements
-                                .iter()
-                                .find(|e| &e.id == id)
-                                .is_some_and(|e| e.kind == "text")
-                        });
+                    let existing = hit_at(&self.document, &self.viewport, screen).filter(|id| {
+                        self.document
+                            .elements
+                            .iter()
+                            .find(|e| &e.id == id)
+                            .is_some_and(|e| e.kind == "text")
+                    });
                     self.open_text_editor(existing, at);
                 }
                 None => {}
@@ -721,15 +740,17 @@ mod wasm {
             self.history.record(&before, &after);
             self.document = after;
             if self.live.is_live() {
-                match self.live.submit(crate::web_edit::fresh_id("op"), WebSyncDelta::between(&before, &self.document)) {
+                match self.live.submit(
+                    crate::web_edit::fresh_id("op"),
+                    WebSyncDelta::between(&before, &self.document),
+                ) {
                     Some(text) => {
                         send_live_text(&text);
                         self.refresh_document();
                     }
                     None => {
                         self.document = before;
-                        self.error =
-                            Some("View only — the edit was not sent".to_string());
+                        self.error = Some("View only — the edit was not sent".to_string());
                     }
                 }
             }
@@ -843,17 +864,33 @@ mod wasm {
         }
 
         fn on_live_text(&mut self, text: &str) {
+            // Remote presence is rendered from the shell's timestamped copy (frames
+            // are small; the double parse is presence-only).
+            if text.contains("\"Presence\"")
+                && let Ok(Some(WebMsg::Presence {
+                    peer_id: Some(peer),
+                    cursor,
+                    selected,
+                })) = WebMsg::parse(text)
+            {
+                self.remote
+                    .insert(peer, (cursor, selected, rune::time::Instant::now()));
+            }
+            let now = rune::time::Instant::now();
+            self.remote.retain(|_, (_, _, at)| {
+                now.duration_since(*at) < std::time::Duration::from_secs(10)
+            });
+            let fresh: HashSet<String> = self.remote.keys().cloned().collect();
+            self.live.prune_peers(&fresh);
             match WebMsg::parse(text) {
-                Ok(Some(WebMsg::Asset { name, data })) => {
-                    match STANDARD.decode(data.as_bytes()) {
-                        Ok(bytes) if crate::assets::matches_name(&name, &bytes) => {
-                            self.assets.put_memory(&name, bytes);
-                            self.live.note_asset(&name);
-                        }
-                        Ok(_) => self.error = Some(format!("Image {name} does not match its name")),
-                        Err(e) => self.error = Some(format!("Image {name} is damaged: {e}")),
+                Ok(Some(WebMsg::Asset { name, data })) => match STANDARD.decode(data.as_bytes()) {
+                    Ok(bytes) if crate::assets::matches_name(&name, &bytes) => {
+                        self.assets.put_memory(&name, bytes);
+                        self.live.note_asset(&name);
                     }
-                }
+                    Ok(_) => self.error = Some(format!("Image {name} does not match its name")),
+                    Err(e) => self.error = Some(format!("Image {name} is damaged: {e}")),
+                },
                 Ok(Some(msg)) => {
                     let terminal = matches!(msg, WebMsg::Ended { .. } | WebMsg::Rejected { .. });
                     let was_live = self.live.is_live();
@@ -861,7 +898,8 @@ mod wasm {
                     let sends = self.live.on_message(msg);
                     for text in sends {
                         if text == "\u{1}resync" {
-                            self.error = Some("Out of sync — reconnecting for a fresh snapshot".to_string());
+                            self.error =
+                                Some("Out of sync — reconnecting for a fresh snapshot".to_string());
                             restart_live();
                         } else {
                             send_live_text(&text);
@@ -1194,8 +1232,7 @@ mod wasm {
             size,
         );
         let mut world_children = vec![
-            el()
-                .key("tiles")
+            el().key("tiles")
                 .absolute(0.0, 0.0)
                 .size(size[0], size[1])
                 .origin(0.0, 0.0)
@@ -1282,7 +1319,11 @@ mod wasm {
                 LiveStatus::Local => status,
                 LiveStatus::Connecting => "Connecting\u{2026}".to_string(),
                 LiveStatus::Live { access } => {
-                    let access_text = if access.can_edit() { "can edit" } else { "view only" };
+                    let access_text = if access.can_edit() {
+                        "can edit"
+                    } else {
+                        "view only"
+                    };
                     format!(
                         "Live \u{00b7} {access_text} \u{00b7} seq {}",
                         state.live.base_seq()
@@ -1295,7 +1336,10 @@ mod wasm {
                 LiveStatus::Rejected { reason } => format!("Not admitted: {reason}"),
             };
             if state.live.pending_count() > 0 && state.live.is_live() {
-                status = format!("{status} \u{00b7} {} unconfirmed", state.live.pending_count());
+                status = format!(
+                    "{status} \u{00b7} {} unconfirmed",
+                    state.live.pending_count()
+                );
             }
             if let Some(reason) = state.live.last_reject() {
                 status = format!("{status} \u{00b7} last edit refused: {reason}");
@@ -1329,7 +1373,11 @@ mod wasm {
                     .px(10.0)
                     .center()
                     .radius(9.0)
-                    .fill(if active { theme.control_off } else { theme.card })
+                    .fill(if active {
+                        theme.control_off
+                    } else {
+                        theme.card
+                    })
                     .child(
                         text(tool.label().to_string())
                             .font(type_::LABEL)
@@ -1348,15 +1396,27 @@ mod wasm {
                 actions_row,
                 row().key("replaced").w_full().gap(6.0).center_y(),
             )
-            .child(tool_button("delete", "Delete", theme.text, has_selection, |s: &mut State| {
-                s.delete_selected()
-            }))
-            .child(tool_button("undo", "Undo", theme.text, state.history.can_undo(), |s: &mut State| {
-                s.undo()
-            }))
-            .child(tool_button("redo", "Redo", theme.text, state.history.can_redo(), |s: &mut State| {
-                s.redo()
-            }));
+            .child(tool_button(
+                "delete",
+                "Delete",
+                theme.text,
+                has_selection,
+                |s: &mut State| s.delete_selected(),
+            ))
+            .child(tool_button(
+                "undo",
+                "Undo",
+                theme.text,
+                state.history.can_undo(),
+                |s: &mut State| s.undo(),
+            ))
+            .child(tool_button(
+                "redo",
+                "Redo",
+                theme.text,
+                state.history.can_redo(),
+                |s: &mut State| s.redo(),
+            ));
             toolbar = toolbar.child(tools);
             if narrow {
                 toolbar = toolbar.child(tools_row2);
@@ -1364,15 +1424,21 @@ mod wasm {
         }
         let mut nav = row().key("nav").w_full().gap(6.0).center_y();
         if !state.live.is_live() && matches!(state.live.status, LiveStatus::Local) {
-            nav = nav.child(button("open", "Open\u{2026}", theme.text, |_: &mut State| {
-                pick_file()
-            }));
+            nav = nav.child(button(
+                "open",
+                "Open\u{2026}",
+                theme.text,
+                |_: &mut State| pick_file(),
+            ));
         }
         nav = nav
             .child(button("fit", "Fit", theme.text, |s: &mut State| s.fit()))
-            .child(button("zoom-out", "\u{2212}", theme.text, |s: &mut State| {
-                s.zoom_centre(1.0 / 1.25)
-            }))
+            .child(button(
+                "zoom-out",
+                "\u{2212}",
+                theme.text,
+                |s: &mut State| s.zoom_centre(1.0 / 1.25),
+            ))
             .child(text(zoom_label).font(type_::LABEL).color(theme.text))
             .child(button("zoom-in", "+", theme.text, |s: &mut State| {
                 s.zoom_centre(1.25)
@@ -1396,23 +1462,21 @@ mod wasm {
                     s.refresh_document();
                 }));
         }
-        toolbar = toolbar
-            .child(nav)
-            .child(
-                text(status)
-                    .font(type_::LABEL)
-                    .color(if state.error.is_some() {
-                        rune::Color {
-                            r: 0.85,
-                            g: 0.25,
-                            b: 0.2,
-                            a: 1.0,
-                        }
-                    } else {
-                        theme.text_secondary
-                    })
-                    .w_full(),
-            );
+        toolbar = toolbar.child(nav).child(
+            text(status)
+                .font(type_::LABEL)
+                .color(if state.error.is_some() {
+                    rune::Color {
+                        r: 0.85,
+                        g: 0.25,
+                        b: 0.2,
+                        a: 1.0,
+                    }
+                } else {
+                    theme.text_secondary
+                })
+                .w_full(),
+        );
 
         let mut root = col()
             .key("web-root")
@@ -1437,27 +1501,33 @@ mod wasm {
                     .py(8.0)
                     .fill(theme.card)
                     .child(
-                        text_input(&state.text_sheet.as_ref().expect("sheet").draft, type_::BODY)
-                            .key("text-draft")
-                            .label("Text")
-                            .placeholder("Type text", theme.text_secondary)
-                            .color(theme.text)
-                            .grow(1.0)
-                            .h(44.0)
-                            .padding(12.0)
-                            .radius(10.0)
-                            .fill(theme.bg)
-                            .on_edit(|s: &mut State| {
-                                &mut s.text_sheet.as_mut().expect("sheet").draft
-                            })
-                            .on_submit(|s: &mut State, _| s.confirm_text()),
+                        text_input(
+                            &state.text_sheet.as_ref().expect("sheet").draft,
+                            type_::BODY,
+                        )
+                        .key("text-draft")
+                        .label("Text")
+                        .placeholder("Type text", theme.text_secondary)
+                        .color(theme.text)
+                        .grow(1.0)
+                        .h(44.0)
+                        .padding(12.0)
+                        .radius(10.0)
+                        .fill(theme.bg)
+                        .on_edit(|s: &mut State| &mut s.text_sheet.as_mut().expect("sheet").draft)
+                        .on_submit(|s: &mut State, _| s.confirm_text()),
                     )
                     .child(button("text-ok", "OK", theme.text, |s: &mut State| {
                         s.confirm_text()
                     }))
-                    .child(button("text-cancel", "Cancel", theme.text, |s: &mut State| {
-                        s.text_sheet = None;
-                    })),
+                    .child(button(
+                        "text-cancel",
+                        "Cancel",
+                        theme.text,
+                        |s: &mut State| {
+                            s.text_sheet = None;
+                        },
+                    )),
             );
         }
         root.child(toolbar)
@@ -1503,7 +1573,11 @@ mod wasm {
                 let _ = (start_world, cur_world);
                 (affected.clone(), Some(layer))
             }
-            Some(DragState::Resize { id, orig, cur_world }) => {
+            Some(DragState::Resize {
+                id,
+                orig,
+                cur_world,
+            }) => {
                 let mut preview_doc = state.document.clone();
                 resize_to(&mut preview_doc, id, *orig, *cur_world);
                 let zero = Live::new([0.0, 0.0]);
@@ -1518,6 +1592,57 @@ mod wasm {
             }
             _ => (HashSet::new(), None),
         }
+    }
+
+    fn peer_color(peer: &str) -> rune::Color {
+        const PALETTE: [(f32, f32, f32); 5] = [
+            (0.92, 0.45, 0.12),
+            (0.05, 0.6, 0.55),
+            (0.8, 0.25, 0.6),
+            (0.25, 0.65, 0.3),
+            (0.5, 0.35, 0.9),
+        ];
+        let slot: usize = peer.bytes().map(|b| b as usize).sum();
+        let (r, g, b) = PALETTE[slot % PALETTE.len()];
+        rune::Color { r, g, b, a: 1.0 }
+    }
+
+    fn district_peer_colors(state: &State, mut shape: Shape, tz: f32) -> Shape {
+        let now = rune::time::Instant::now();
+        for (peer, (cursor, selected, at)) in &state.remote {
+            if now.duration_since(*at) >= std::time::Duration::from_secs(10) {
+                continue;
+            }
+            let color = peer_color(peer);
+            if let Some(world) = cursor {
+                let x = world[0] * tz;
+                let y = world[1] * tz;
+                shape = shape.line([x - 7.0, y], [x + 7.0, y], 2.0, LineCap::Round, color);
+                shape = shape.line([x, y - 7.0], [x, y + 7.0], 2.0, LineCap::Round, color);
+                shape = shape.rect([x - 2.0, y - 2.0, 4.0, 4.0], color);
+            }
+            for id in selected {
+                if let Some(b) = crate::web_edit::element_bounds(&state.document, id) {
+                    let rect = [b[0] * tz, b[1] * tz, (b[2] - b[0]) * tz, (b[3] - b[1]) * tz];
+                    for segment in [
+                        ([rect[0], rect[1]], [rect[0] + rect[2], rect[1]]),
+                        (
+                            [rect[0] + rect[2], rect[1]],
+                            [rect[0] + rect[2], rect[1] + rect[3]],
+                        ),
+                        (
+                            [rect[0] + rect[2], rect[1] + rect[3]],
+                            [rect[0], rect[1] + rect[3]],
+                        ),
+                        ([rect[0], rect[1] + rect[3]], [rect[0], rect[1]]),
+                    ] {
+                        shape =
+                            shape.line(segment.0, segment.1, 1.5, LineCap::Butt, color.alpha(0.8));
+                    }
+                }
+            }
+        }
+        shape
     }
 
     /// Screen-space (camera-local) overlay shapes: selection, resize handle, and
@@ -1540,18 +1665,38 @@ mod wasm {
             let rect = [b[0] * tz, b[1] * tz, (b[2] - b[0]) * tz, (b[3] - b[1]) * tz];
             for segment in [
                 ([rect[0], rect[1]], [rect[0] + rect[2], rect[1]]),
-                ([rect[0] + rect[2], rect[1]], [rect[0] + rect[2], rect[1] + rect[3]]),
-                ([rect[0] + rect[2], rect[1] + rect[3]], [rect[0], rect[1] + rect[3]]),
+                (
+                    [rect[0] + rect[2], rect[1]],
+                    [rect[0] + rect[2], rect[1] + rect[3]],
+                ),
+                (
+                    [rect[0] + rect[2], rect[1] + rect[3]],
+                    [rect[0], rect[1] + rect[3]],
+                ),
                 ([rect[0], rect[1] + rect[3]], [rect[0], rect[1]]),
             ] {
                 shape = shape.line(segment.0, segment.1, 1.5, LineCap::Butt, accent);
             }
             let handle = 8.0;
             shape = shape.rect(
-                [rect[0] + rect[2] - handle / 2.0, rect[1] + rect[3] - handle / 2.0, handle, handle],
+                [
+                    rect[0] + rect[2] - handle / 2.0,
+                    rect[1] + rect[3] - handle / 2.0,
+                    handle,
+                    handle,
+                ],
                 accent,
             );
             drew = true;
+        }
+        // Remote guests: cursor cross + their selection outlines, in a per-peer colour.
+        {
+            shape = district_peer_colors(state, shape, tz);
+            drew = drew
+                || state
+                    .remote
+                    .values()
+                    .any(|(c, s, _)| c.is_some() || !s.is_empty());
         }
         match &state.drag {
             Some(DragState::Create { from, cur, .. }) => {
