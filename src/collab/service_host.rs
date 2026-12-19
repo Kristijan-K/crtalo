@@ -647,6 +647,16 @@ impl ServiceHost {
         self.refresh().await
     }
 
+    /// The running tunnel attachment's public origin, when published. The browser
+    /// listener treats it as the exact allowed public origin (see `web::origin_allowed`).
+    pub fn tunnel_origin(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|inner| inner.provider_session.clone())
+            .map(|session| session.origin())
+    }
+
     /// The loopback address of the browser listener, when bound.
     pub fn web_addr(&self) -> Option<std::net::SocketAddr> {
         self.inner.lock().ok().and_then(|inner| inner.web_addr)

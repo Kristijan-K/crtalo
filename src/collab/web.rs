@@ -323,30 +323,38 @@ fn is_loopback_authority(authority: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
 }
 
-/// Whether a request may use the browser listener: loopback always; anything else only
-/// when it matches the configured public origin exactly (both `Origin` and `Host`).
-pub fn origin_allowed(headers: &HeaderMap, config: &WebConfig) -> bool {
-    let allowed = config
-        .allowed_origin
-        .as_deref()
+/// Whether a request may use the browser listener.
+///
+/// Local mode (loopback `Host`, or none): loopback origins always work; a foreign origin
+/// only when it is the configured public origin. Public mode (any other `Host` — a tunnel
+/// or proxy presented it): **no loopback bypass** — the `Origin` must equal the effective
+/// public origin exactly (the tunnel session's origin when published, else the configured
+/// `allowed_origin`) and the `Host` must be that origin's host. Forwarding headers are
+/// never consulted; the provider contract is to preserve the browser's `Host`/`Origin`.
+pub fn origin_allowed(
+    headers: &HeaderMap,
+    config: &WebConfig,
+    tunnel_origin: Option<&str>,
+) -> bool {
+    let effective = tunnel_origin
+        .or(config.allowed_origin.as_deref())
         .map(|origin| origin.trim_end_matches('/'));
-    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-        let origin = origin.trim_end_matches('/');
-        if is_loopback_authority(host_part(origin)) {
-            // fall through to the host check
-        } else if allowed == Some(origin) {
-            // fall through
-        } else {
-            return false;
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim_end_matches('/'));
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    match host {
+        Some(host) if !is_loopback_authority(host) => {
+            // Public mode: exact Origin and Host, nothing else.
+            matches!((origin, effective), (Some(o), Some(e)) if o == e && host_part(e) == host)
         }
+        _ => match origin {
+            None => true,
+            Some(origin) if is_loopback_authority(host_part(origin)) => true,
+            Some(origin) => effective.is_some_and(|allowed| allowed == origin),
+        },
     }
-    if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
-        if is_loopback_authority(host) {
-            return true;
-        }
-        return allowed.is_some_and(|origin| host_part(origin) == host);
-    }
-    true
 }
 
 type Host = Arc<super::service_host::ServiceHost>;
@@ -385,7 +393,8 @@ async fn ws_handler(
     ws: WebSocketUpgrade,
 ) -> Response {
     let config = host.web_config();
-    if !origin_allowed(&headers, &config) {
+    let tunnel_origin = host.tunnel_origin();
+    if !origin_allowed(&headers, &config, tunnel_origin.as_deref()) {
         return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
     }
     let global = ("*".to_owned(), remote.ip().to_string());

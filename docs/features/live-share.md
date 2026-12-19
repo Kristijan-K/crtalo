@@ -109,7 +109,7 @@ Isolated end-to-end setup (synthetic drawing, throwaway data folder; nothing tou
 ```sh
 cargo build --locked
 export WEBTEST=/tmp/crtalo-web-test
-mkdir -p $WEBTEST/{data,web}
+mkdir -p $WEBTEST/{data,web}; chmod 700 $WEBTEST/data   # the service refuses a non-private data dir
 cp /path/to/browser-build/* $WEBTEST/web/   # index.html, js, wasm, snippets, fonts
 printf 'change-me-change-me-change-me-change-me-1234567890' > $WEBTEST/token; chmod 600 $WEBTEST/token
 env XDG_DATA_HOME=$WEBTEST/data CRTALO_WEB_DIR=$WEBTEST/web CRTALO_WEB_PROVIDER=opentunnel \

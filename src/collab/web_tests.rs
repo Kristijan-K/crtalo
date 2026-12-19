@@ -41,33 +41,58 @@ fn loopback_origins_pass_and_foreign_ones_need_the_configured_origin() {
         }
         map
     };
-    assert!(origin_allowed(
-        &headers(Some("http://127.0.0.1:7333"), None),
-        &config
+    let allowed = |origin: Option<&str>, host: Option<&str>| {
+        origin_allowed(&headers(origin, host), &config, None)
+    };
+    assert!(allowed(Some("http://127.0.0.1:7333"), None));
+    assert!(allowed(Some("http://[::1]:7333"), None));
+    assert!(allowed(
+        Some("https://room.example.com"),
+        Some("room.example.com")
     ));
-    assert!(origin_allowed(
-        &headers(Some("http://[::1]:7333"), None),
-        &config
+    assert!(!allowed(
+        Some("https://evil.example.com"),
+        Some("room.example.com")
     ));
-    assert!(origin_allowed(
-        &headers(Some("https://room.example.com"), Some("room.example.com")),
-        &config
+    assert!(!allowed(None, Some("evil.example.com")));
+
+    // Public mode has no loopback bypass: a loopback Origin presented with the public
+    // Host is refused, as is the right origin with the wrong (or no) Host.
+    assert!(!allowed(
+        Some("http://127.0.0.1:7333"),
+        Some("room.example.com")
     ));
-    assert!(!origin_allowed(
-        &headers(Some("https://evil.example.com"), Some("room.example.com")),
-        &config
+    assert!(!allowed(
+        Some("https://room.example.com"),
+        Some("other.example.com")
     ));
-    assert!(!origin_allowed(
-        &headers(None, Some("evil.example.com")),
-        &config
+    assert!(allowed(Some("https://room.example.com"), None));
+    assert!(!allowed(None, Some("room.example.com")));
+
+    // A tunnel session's origin counts as the effective public origin.
+    let tunneled = |origin: Option<&str>, host: Option<&str>| {
+        origin_allowed(
+            &headers(origin, host),
+            &WebConfig::default(),
+            Some("https://room.example.com"),
+        )
+    };
+    assert!(tunneled(
+        Some("https://room.example.com"),
+        Some("room.example.com")
+    ));
+    assert!(!tunneled(
+        Some("http://localhost:7333"),
+        Some("room.example.com")
     ));
 
     let local_only = WebConfig::default();
     assert!(!origin_allowed(
         &headers(Some("https://room.example.com"), Some("room.example.com")),
-        &local_only
+        &local_only,
+        None
     ));
-    assert!(origin_allowed(&headers(None, None), &local_only));
+    assert!(origin_allowed(&headers(None, None), &local_only, None));
 }
 
 #[test]
@@ -745,6 +770,17 @@ async fn a_configured_public_origin_is_required_of_foreign_browsers() {
     let reply = http(
         addr,
         "GET /v1/live HTTP/1.1\r\nHost: room.example.com\r\nOrigin: https://evil.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+    );
+    assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+
+    // Public mode has no loopback bypass: a loopback Origin with the public Host is
+    // refused too, even though the same Origin passes against a loopback Host.
+    let reply = http(
+        addr,
+        &format!(
+            "GET /v1/live HTTP/1.1\r\nHost: room.example.com\r\nOrigin: http://127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            addr.port()
+        ),
     );
     assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
 

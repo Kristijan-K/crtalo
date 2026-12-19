@@ -2,8 +2,8 @@
 //! a small interface — start, readiness, origin, status, shutdown, profile teardown —
 //! with the real OpenTunnel SDK implementation and a fake one for tests.
 //!
-//! The provider attaches exactly one route, `web`, to the dedicated browser listener's
-//! loopback port. It never sees the service's MCP/API port, link secrets, or drawing
+//! The provider attaches exactly one route, the apex `@`, to the dedicated browser
+//! listener's loopback port. It never sees the service's MCP/API port, link secrets, or drawing
 //! content: TLS terminates in the SDK process, the relay forwards ciphertext, and the
 //! browser still authenticates with its own fragment secret (`web.rs`).
 //!
@@ -23,7 +23,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// The SDK profile Crtalo owns. Lowercase letters and hyphens only (the SDK requires it).
 pub const PROFILE: &str = "crtalo";
 /// The one route name the provider attaches, to the browser listener and nothing else.
-pub const ROUTE_NAME: &str = "web";
+/// `@` is the SDK's apex route: SNI `<hostname>` uses it, so the published origin is
+/// exactly `https://<hostname>` from SDK state (a named route would live at
+/// `<route>.<hostname>` instead, and the apex would have no route at all).
+pub const ROUTE_NAME: &str = "@";
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
