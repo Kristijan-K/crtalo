@@ -215,6 +215,7 @@ pub const KINDS: &[&dyn SourceKind] = &[
     &crate::diagram::KIND,
     &crate::shape::KIND,
     &crate::uml::class::KIND,
+    &crate::uml::sequence::KIND,
 ];
 
 /// The source kind of an element, by its `kind`.

@@ -3,12 +3,14 @@ use super::super::build::{self, Bound, Canvas};
 use super::super::colour::{self, Swatch};
 use super::super::graph::{MAX_DEPTH, Role};
 use super::super::text::{self, plain, unquote};
-use super::{Quiet, Source};
+use super::{Kind, Quiet, Source};
 use crate::scene::{Anchor, Arrowhead, Bindings, Dash, Hand};
 use std::collections::HashMap;
 
-const MAX_PEOPLE: usize = 40;
-const MAX_EVENTS: usize = 500;
+/// The most participants one sequence may declare (matches the native `uml_sequence` limit).
+pub const MAX_PEOPLE: usize = 100;
+/// The most steps one sequence may contain (messages, notes, fragments and activations).
+pub const MAX_EVENTS: usize = 2_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Person {
@@ -87,7 +89,17 @@ struct Parser {
     full: bool,
 }
 
+struct Parsed {
+    s: Sequence,
+    /// Raw source line ranges of the parsed messages, in order.
+    message_ranges: Vec<(usize, usize)>,
+}
+
 pub fn parse(source: &Source) -> Sequence {
+    parse_full(source, None).s
+}
+
+fn parse_full(source: &Source, ranges: Option<Vec<(usize, usize)>>) -> Parsed {
     let mut p = Parser {
         s: Sequence {
             title: source.title.clone(),
@@ -101,13 +113,23 @@ pub fn parse(source: &Source) -> Sequence {
         full: false,
     };
     let mut quiet = Quiet::new();
-    for line in std::iter::once(&source.header).chain(&source.body) {
+    let mut message_ranges = Vec::new();
+    for (index, line) in std::iter::once(&source.header)
+        .chain(&source.body)
+        .enumerate()
+    {
         let line = line.trim().trim_end_matches(';').trim();
         if line.is_empty() || quiet.skips(line) {
             continue;
         }
+        let before = p.s.events.len();
         if p.line(line).is_none() {
             p.skipped += 1;
+        } else if p.s.events.len() > before
+            && matches!(p.s.events.last(), Some(Event::Message(_)))
+            && let Some(range) = ranges.as_ref().and_then(|r| r.get(index))
+        {
+            message_ranges.push(*range);
         }
     }
     for _ in 0..p.depth {
@@ -122,7 +144,112 @@ pub fn parse(source: &Source) -> Sequence {
         p.s.warnings
             .push(format!("{} line{s} could not be read", p.skipped));
     }
-    p.s
+    Parsed {
+        s: p.s,
+        message_ranges,
+    }
+}
+
+fn clean_open(line: &str) -> bool {
+    line.matches('"').count() % 2 == 1 && ["[\"", "(\"", "{\""].iter().any(|t| line.contains(t))
+}
+
+/// Like `mermaid::open`, keeping the 0-based raw line range of each logical line so editors can
+/// map a parsed message back to the line of the saved source. The ranges parallel
+/// `once(header).chain(body)` (the header shares its raw line with the first content line).
+fn open_with_ranges(text: &str) -> Option<(Source, Vec<(usize, usize)>)> {
+    let raw: Vec<&str> = text
+        .trim_start_matches('\u{feff}')
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+    let mut i = 0usize;
+    while i < raw.len() && raw[i].trim().is_empty() {
+        i += 1;
+    }
+    let mut title = None;
+    if i < raw.len() && raw[i].trim() == "---" {
+        i += 1;
+        while i < raw.len() {
+            let line = raw[i].trim();
+            if line == "---" {
+                i += 1;
+                break;
+            }
+            if let Some(t) = line.strip_prefix("title:") {
+                title = Some(super::super::text::plain(super::super::text::unquote(t)))
+                    .filter(|t| !t.is_empty());
+            }
+            i += 1;
+        }
+    }
+    let mut clean: Vec<(String, usize, usize)> = Vec::new();
+    let mut directive = false;
+    let limit = raw.len().min(20_000);
+    while i < limit {
+        let line = raw[i].trim();
+        if directive || line.starts_with("%%{") {
+            directive = !line.contains("}%%");
+            i += 1;
+            continue;
+        }
+        if line.is_empty() || line.starts_with("%%") {
+            i += 1;
+            continue;
+        }
+        let line = match line.find(" %%") {
+            Some(at) if line[..at].matches('"').count().is_multiple_of(2) => line[..at].trim_end(),
+            _ => line,
+        };
+        if let Some(last) = clean.last_mut()
+            && clean_open(&last.0)
+            && last.0.len() < 4_000
+        {
+            last.0.push_str("<br/>");
+            last.0.push_str(line);
+            last.2 = i + 1;
+            i += 1;
+            continue;
+        }
+        clean.push((line.to_owned(), i, i + 1));
+        i += 1;
+    }
+    let mut iter = clean.into_iter();
+    let (first, first_start, first_end) = iter.next()?;
+    let first = first.trim_end_matches(';').trim().to_owned();
+    let (word, header) = match first.find(|c: char| c.is_whitespace() || c == ';') {
+        Some(at) => (&first[..at], first[at + 1..].trim()),
+        None => (first.as_str(), ""),
+    };
+    let kind = super::kind_of(word.trim_end_matches(':'))?;
+    let mut body = Vec::new();
+    let mut ranges = vec![(first_start, first_end)];
+    for (line, start, end) in iter {
+        body.push(line);
+        ranges.push((start, end));
+    }
+    Some((
+        Source {
+            kind,
+            title,
+            header: header.to_owned(),
+            body,
+        },
+        ranges,
+    ))
+}
+
+/// 0-based raw line ranges (`start`, exclusive `end`) of the message lines in a Mermaid sequence
+/// source, in parsed order. Used by the native `uml_sequence` editor to reorder a message or
+/// edit one message label without touching the rest of the source.
+pub fn source_message_ranges(text: &str) -> Vec<(usize, usize)> {
+    let Some((source, ranges)) = open_with_ranges(text) else {
+        return Vec::new();
+    };
+    if source.kind != Kind::Sequence {
+        return Vec::new();
+    }
+    parse_full(&source, Some(ranges)).message_ranges
 }
 
 impl Parser {
@@ -1009,5 +1136,20 @@ mod tests {
             assert!(c.elements.iter().any(|e| Some(&e.id) == b.end_id.as_ref()));
         }
         assert!(arrows.windows(2).all(|w| w[0].y < w[1].y));
+    }
+    #[test]
+    fn larger_native_limits_and_message_line_ranges_are_supported() {
+        let mut text = String::from("sequenceDiagram\n");
+        for i in 0..60 {
+            text.push_str(&format!("participant P{i} as Person {i}\n"));
+        }
+        text.push_str("P0->>P59: wide\n");
+        let s = parse(&open(&text).unwrap());
+        assert_eq!(s.people.len(), 60);
+        assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+
+        let source = "---\ntitle: Demo\n---\nsequenceDiagram\n%% comment\nparticipant A as Alice\nautonumber\nA->>B: one\nNote over A,B: note\nB-->>A: two\n";
+        assert_eq!(source_message_ranges(source), vec![(7, 8), (9, 10)]);
+        assert!(source_message_ranges("flowchart LR\nA-->B\n").is_empty());
     }
 }

@@ -44,6 +44,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Shift+M | Markdown note |
 | `G` (in the Insert menu) | Diagram (Mermaid/D2) block |
 | `Y`, then `C` (in the Insert menu) | UML class box |
+| `Y`, then `S` (in the Insert menu) | UML sequence diagram |
 | `` ` `` | Code card at the pointer (the backtick key) |
 | `I` | Image from a file: choose a PNG, JPEG, WebP or SVG and it lands centred on the pointer |
 | `U`, then `B` / `I` / `K` / `N` / `M` | UI button, input, card, navbar or modal |
@@ -57,7 +58,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Alt+C / Ctrl+Alt+V | Copy style / paste style |
 | Ctrl+Shift+C | Copy the selection (or the whole drawing) as PNG |
 | Ctrl+D | Duplicate |
-| Ctrl+E | Edit the selected ERD table's fields, timeline, chart, diagram block source, UML class or Markdown source (same as double-click) |
+| Ctrl+E | Edit the selected ERD table's fields, timeline, chart, diagram block source, UML class, UML sequence or Markdown source (same as double-click) |
 | Delete or Backspace | Delete the selection |
 | Ctrl+G / Ctrl+Shift+G | Group / ungroup |
 | Ctrl+Shift+L | Lock / unlock selection |

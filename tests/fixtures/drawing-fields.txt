@@ -189,3 +189,5 @@ elements[].uml_class.literals baseline
 elements[].uml_class.literals[].id baseline
 elements[].uml_class.literals[].text baseline
 elements[].uml_class.hide_empty baseline
+elements[].uml_sequence baseline
+elements[].uml_sequence.text baseline

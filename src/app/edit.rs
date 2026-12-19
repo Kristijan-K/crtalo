@@ -389,6 +389,10 @@ impl AppState {
             self.finish_uml_member_edit(cancel);
             return;
         }
+        if self.uml.inline_message.is_some() {
+            self.finish_sequence_label(cancel);
+            return;
+        }
         let id = self.edit_id.clone();
         let draft = self.draft_text.clone();
         // The charts linked to the edited element that read now; an edit must not stop them reading.
@@ -471,10 +475,11 @@ impl AppState {
                         );
                         return;
                     };
-                    let before_marks = (kind.kind() == "diagram").then(|| {
-                        let ctx = crate::source_element::Ctx::new(Some(&next), false);
-                        kind.mark_ids(&next.elements[at], &ctx)
-                    });
+                    let before_marks =
+                        matches!(kind.kind(), "diagram" | "uml_sequence").then(|| {
+                            let ctx = crate::source_element::Ctx::new(Some(&next), false);
+                            kind.mark_ids(&next.elements[at], &ctx)
+                        });
                     if let Err(error) = kind.set_source(&mut next.elements[at], source.clone()) {
                         self.error = Some(error.full());
                         return;
@@ -484,9 +489,12 @@ impl AppState {
                             let ctx = crate::source_element::Ctx::new(Some(&next), false);
                             kind.mark_ids(&next.elements[at], &ctx)
                         };
-                        if let Err(error) =
+                        let checked = if kind.kind() == "uml_sequence" {
+                            crate::uml::sequence::check_removed_marks(&next, &id, &before, &after)
+                        } else {
                             crate::diagram::check_removed_marks(&next, &id, &before, &after)
-                        {
+                        };
+                        if let Err(error) = checked {
                             self.error = Some(error);
                             return;
                         }
@@ -573,6 +581,7 @@ impl AppState {
         self.modal = Modal::None;
         self.edit.focused = false;
         self.diagram_source_closed();
+        self.uml_sequence_source_closed();
     }
 
     pub fn undo(&mut self, redo: bool) {
