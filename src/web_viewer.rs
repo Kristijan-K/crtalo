@@ -192,17 +192,16 @@ mod wasm {
     use crate::geometry;
     use crate::render::RenderContext;
     use crate::scene::Viewport;
-    use crate::web_protocol::{LiveClient, LiveStatus, WebMsg, WebSyncDelta, parse_invitation};
-    use rune::tok::{self, type_};
+    use crate::web_protocol::{LiveClient, LiveStatus, WebMsg, parse_invitation};
+    use rune::tok::type_;
     use rune::{
         App, AppHandle, AppSpec, ClipboardContent, Cursor, Cx, Drag, El, FileHandle, LineCap, Live,
         MagnifyEvent, Phase, Shape, Tx, WheelEvent, canvas, col, el, row, text,
     };
     use std::collections::{HashMap, HashSet};
-    use std::rc::Rc;
     use std::sync::OnceLock;
 
-    /// Window point to world at a viewport (presence only; pan uses drag deltas).
+    /// Canvas-local point to world at a viewport (presence only; pan uses drag deltas).
     fn screen_to_world(viewport: &Viewport, point: [f32; 2]) -> [f32; 2] {
         let zoom = viewport.zoom.max(1e-9);
         [
@@ -211,11 +210,21 @@ mod wasm {
         ]
     }
 
-    /// World bounds of one element (remote-presence selection outlines).
-    fn element_bounds(document: &Document, id: &str) -> Option<[f32; 4]> {
-        let index = crate::geometry::Index::new(document);
-        let element = document.elements.iter().find(|e| e.id == id)?;
-        Some(crate::geometry::bounds(&index, element))
+    /// How long before a silent remote peer's cursor and selection expire.
+    const PEER_STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// Accessible error text colour on `Chrome::crtalo(dark).panel` (>= 4.5:1 contrast).
+    fn danger_color(dark: bool) -> rune::Color {
+        let hex = if dark {
+            "#ff8787" // ~6.5:1 on #282530
+        } else {
+            "#c92a2a" // ~5.4:1 on #ffffff
+        };
+        rune::color::hex(hex).unwrap_or(if dark {
+            rune::Color::WHITE
+        } else {
+            rune::Color::BLACK
+        })
     }
 
     /// Padding around the fitted content, matching the native headless `--fit` default.
@@ -260,9 +269,13 @@ mod wasm {
         drag: Option<DragState>,
         last_presence_at: Option<rune::time::Instant>,
         view_runs: std::cell::Cell<u64>,
-        /// Bumped whenever the visible document changes; passed to the tile source
-        /// as its content key so a pan frame never re-fingerprints the drawing.
+        /// Bumped whenever the visible document or an in-memory live asset changes;
+        /// passed to the memoized layer so a pan frame never re-fingerprints the drawing.
         doc_version: u64,
+        /// Optional user override for light/dark polarity (`None` follows the browser).
+        theme_override: Option<bool>,
+        /// Content-addressed embedded asset names already decoded and verified in `assets`.
+        loaded_embedded: HashSet<String>,
         /// Remote guests' latest presence by peer id, with receipt time for staleness.
         remote: HashMap<String, (Option<[f32; 2]>, Vec<String>, rune::time::Instant)>,
         seq: u64,
@@ -277,8 +290,10 @@ mod wasm {
         ) -> Self {
             let (document, images) = smoke_document();
             let assets = Assets::in_memory();
+            let mut loaded_embedded = HashSet::new();
             for (name, bytes) in images {
                 assets.put_memory(&name, bytes);
+                loaded_embedded.insert(name);
             }
             Self {
                 document,
@@ -301,6 +316,8 @@ mod wasm {
                 remote: HashMap::new(),
                 view_runs: std::cell::Cell::new(0),
                 doc_version: 1,
+                theme_override: None,
+                loaded_embedded,
                 seq: 0,
                 handle,
             }
@@ -312,10 +329,13 @@ mod wasm {
                     // Keep the window waker the setup hook installed, so a picture
                     // that finishes decoding wakes a redraw with the real image.
                     let assets = Assets::in_memory().with_waker_of(&self.assets);
+                    let mut loaded_embedded = HashSet::new();
                     for (image_name, image_bytes) in images {
                         assets.put_memory(&image_name, image_bytes);
+                        loaded_embedded.insert(image_name);
                     }
                     self.assets = assets;
+                    self.loaded_embedded = loaded_embedded;
                     self.document = document;
                     self.name = name.to_string();
                     self.error = None;
@@ -477,61 +497,76 @@ mod wasm {
             self.arm_snap(tx);
         }
 
+        /// Drop remote peers silent for `PEER_STALE_AFTER`; returns whether any were removed.
+        fn prune_stale_peers(&mut self) -> bool {
+            let now = rune::time::Instant::now();
+            let before = self.remote.len();
+            self.remote
+                .retain(|_, (_, _, at)| now.duration_since(*at) < PEER_STALE_AFTER);
+            let removed = self.remote.len() != before;
+            if removed {
+                let fresh: HashSet<String> = self.remote.keys().cloned().collect();
+                self.live.prune_peers(&fresh);
+            }
+            removed
+        }
+
         /// Recompute the visible document from the live fold (a no-op locally) and
-        /// register any embedded images it carries.
+        /// register any embedded images it carries that were not already loaded.
         fn refresh_document(&mut self) {
             if let Some(visible) = self.live.visible_document() {
                 self.document = visible;
                 self.doc_version += 1;
             }
-            let embedded: Vec<(String, String)> = self
+            let pending: Vec<(String, String)> = self
                 .document
                 .embedded_assets
                 .iter()
+                .filter(|(k, _)| !self.loaded_embedded.contains(k.as_str()))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
-            for (name, data) in embedded {
+            for (name, data) in pending {
                 if let Ok(bytes) = STANDARD.decode(data.as_bytes())
                     && crate::assets::matches_name(&name, &bytes)
                 {
                     self.assets.put_memory(&name, bytes);
+                    self.loaded_embedded.insert(name.clone());
                     self.live.note_asset(&name);
                 }
             }
         }
 
-        fn on_live_text(&mut self, text: &str) {
-            // Remote presence is rendered from the shell's timestamped copy (frames
-            // are small; the double parse is presence-only).
-            if text.contains("\"Presence\"")
-                && let Ok(Some(WebMsg::Presence {
-                    peer_id: Some(peer),
-                    cursor,
-                    selected,
-                })) = WebMsg::parse(text)
-            {
-                self.remote
-                    .insert(peer, (cursor, selected, rune::time::Instant::now()));
-            }
-            let now = rune::time::Instant::now();
-            self.remote.retain(|_, (_, _, at)| {
-                now.duration_since(*at) < std::time::Duration::from_secs(10)
-            });
-            let fresh: HashSet<String> = self.remote.keys().cloned().collect();
-            self.live.prune_peers(&fresh);
-            match WebMsg::parse(text) {
+        fn on_live_text(&mut self, text: &str, tx: &mut Tx) {
+            let parsed = WebMsg::parse(text);
+            let _ = self.prune_stale_peers();
+            match parsed {
                 Ok(Some(WebMsg::Asset { name, data })) => match STANDARD.decode(data.as_bytes()) {
                     Ok(bytes) if crate::assets::matches_name(&name, &bytes) => {
                         self.assets.put_memory(&name, bytes);
+                        self.loaded_embedded.insert(name.clone());
                         self.live.note_asset(&name);
+                        self.doc_version += 1;
                     }
                     Ok(_) => self.error = Some(format!("Image {name} does not match its name")),
                     Err(e) => self.error = Some(format!("Image {name} is damaged: {e}")),
                 },
                 Ok(Some(msg)) => {
                     let terminal = matches!(msg, WebMsg::Ended { .. } | WebMsg::Rejected { .. });
+                    let doc_changed = matches!(msg, WebMsg::Welcome { .. } | WebMsg::Commit { .. });
                     let was_live = self.live.is_live();
-                    // A downgrade mid-gesture cancels the gesture safely.
+                    if let WebMsg::Presence {
+                        peer_id: Some(ref peer),
+                        cursor,
+                        ref selected,
+                    } = msg
+                    {
+                        self.remote.insert(
+                            peer.clone(),
+                            (cursor, selected.clone(), rune::time::Instant::now()),
+                        );
+                        tx.wake_after(PEER_STALE_AFTER);
+                    }
+                    // Handle one live frame; resync if the client signals a gap or invalid delta.
                     let sends = self.live.on_message(msg);
                     for text in sends {
                         if text == "\u{1}resync" {
@@ -545,18 +580,20 @@ mod wasm {
                     if terminal {
                         close_live();
                     }
-                    self.refresh_document();
-                    if self.live.is_live() && !self.document.meta.title.is_empty() {
-                        self.name = self.document.meta.title.clone();
-                    }
-                    if self.live.is_live() && !was_live {
-                        self.was_live = true;
-                        self.fitted = false;
-                        if self.size[0] > 0.0 {
-                            self.fit();
+                    if doc_changed {
+                        self.refresh_document();
+                        if self.live.is_live() && !self.document.meta.title.is_empty() {
+                            self.name = self.document.meta.title.clone();
                         }
+                        if self.live.is_live() && !was_live {
+                            self.was_live = true;
+                            self.fitted = false;
+                            if self.size[0] > 0.0 {
+                                self.fit();
+                            }
+                        }
+                        self.request_assets();
                     }
-                    self.request_assets();
                 }
                 Ok(None) => {}
                 Err(error) => self.error = Some(error),
@@ -773,7 +810,7 @@ mod wasm {
     pub fn live_message(text: String) {
         if let Some(handle) = HANDLE.get().cloned() {
             handle.update(move |s, tx| {
-                s.on_live_text(&text);
+                s.on_live_text(&text, tx);
                 tx.instant();
             });
         }
@@ -840,8 +877,8 @@ mod wasm {
 
     fn view(state: &State, cx: &mut Cx<State>) -> El {
         state.view_runs.set(state.view_runs.get() + 1);
-        let dark = cx.system_dark();
-        let theme = tok::theme(dark);
+        let dark = state.theme_override.unwrap_or_else(|| cx.system_dark());
+        let chrome = crate::themes::Chrome::crtalo(dark);
         let [top, right, bottom, left] = cx.safe_area();
         let size = if state.size[0] > 0.0 {
             state.size
@@ -850,6 +887,12 @@ mod wasm {
         };
         state.assets.begin_frame();
         let context = RenderContext::new(&state.built_viewport, size, dark, &state.assets);
+        let render_theme = crate::render::Theme::new(&state.document, &context);
+        let paper_bg = if render_theme.paper.a > 0.0 {
+            render_theme.paper
+        } else {
+            chrome.paper.color()
+        };
         let mut world_children = vec![built_layer(state, &context, size)];
         if let Some(overlay) = overlay_shape(state) {
             world_children.push(
@@ -905,7 +948,7 @@ mod wasm {
                     .is_none_or(|at| now >= at + std::time::Duration::from_millis(120));
                 if due {
                     s.last_presence_at = Some(now);
-                    let world = screen_to_world(&s.viewport, [p.window_x, p.window_y]);
+                    let world = screen_to_world(&s.viewport, [p.x, p.y]);
                     s.send_presence(Some(world));
                 }
                 // Hover only feeds presence: never recommit a frame for it (a committed
@@ -931,7 +974,7 @@ mod wasm {
             status = match &state.live.status {
                 LiveStatus::Local => status,
                 LiveStatus::Connecting => "Connecting\u{2026}".to_string(),
-                LiveStatus::Live { .. } => {
+                LiveStatus::Live => {
                     format!("Live \u{00b7} view only \u{00b7} seq {}", state.live.seq())
                 }
                 LiveStatus::Reconnecting { attempt } => {
@@ -942,6 +985,8 @@ mod wasm {
             };
         }
 
+        let ink = chrome.ink.color();
+        let muted = chrome.muted.color();
         let toolbar = col()
             .key("toolbar")
             .w_full()
@@ -950,45 +995,40 @@ mod wasm {
             .pb(8.0 + bottom)
             .pt(6.0)
             .gap(6.0)
-            .fill(theme.card);
+            .fill(chrome.panel.color());
         let mut nav = row().key("nav").w_full().gap(6.0).center_y();
         if !state.live.is_live() && matches!(state.live.status, LiveStatus::Local) {
-            nav = nav.child(button(
-                "open",
-                "Open\u{2026}",
-                theme.text,
-                |_: &mut State| pick_file(),
-            ));
+            nav = nav.child(button("open", "Open\u{2026}", ink, |_: &mut State| {
+                pick_file()
+            }));
         }
         nav = nav
-            .child(button("fit", "Fit", theme.text, |s: &mut State| s.fit()))
-            .child(button(
-                "zoom-out",
-                "\u{2212}",
-                theme.text,
-                |s: &mut State| s.zoom_centre(1.0 / 1.25),
-            ))
-            .child(text(zoom_label).font(type_::LABEL).color(theme.text))
-            .child(button("zoom-in", "+", theme.text, |s: &mut State| {
+            .child(button("fit", "Fit", ink, |s: &mut State| s.fit()))
+            .child(button("zoom-out", "\u{2212}", ink, |s: &mut State| {
+                s.zoom_centre(1.0 / 1.25)
+            }))
+            .child(text(zoom_label).font(type_::LABEL).color(ink))
+            .child(button("zoom-in", "+", ink, |s: &mut State| {
                 s.zoom_centre(1.25)
-            }));
+            }))
+            .child(button(
+                "theme-toggle",
+                if dark { "Light" } else { "Dark" },
+                ink,
+                move |s: &mut State| s.theme_override = Some(!dark),
+            ));
         let toolbar = toolbar.child(nav).child(
             text(status)
                 .font(type_::LABEL)
                 .color(if state.error.is_some() {
-                    rune::Color {
-                        r: 0.85,
-                        g: 0.25,
-                        b: 0.2,
-                        a: 1.0,
-                    }
+                    danger_color(dark)
                 } else {
-                    theme.text_secondary
+                    muted
                 })
                 .w_full(),
         );
 
-        let mut root = col()
+        let root = col()
             .key("web-root")
             .w_full()
             .h_full()
@@ -996,16 +1036,15 @@ mod wasm {
             .pl(left)
             .pr(right)
             .gap(0.0)
-            .fill(theme.bg)
+            .fill(paper_bg)
             .child(canvas_el);
         root.child(toolbar)
     }
 
-    /// A cheap fingerprint of picture readiness for the memo key: when a decode
-    /// finishes, the word changes and the memoized layer rebuilds with the image.
+    /// A cheap, read-only fingerprint of picture readiness for the memo key: when a
+    /// decode finishes or new in-memory bytes arrive, the word changes and the memoized
+    /// layer rebuilds with the image — without starting any decodes here.
     fn pictures_word(state: &State) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
         let mut names: Vec<&str> = Vec::new();
         for e in &state.document.elements {
             if let Some(image) = &e.image {
@@ -1021,15 +1060,7 @@ mod wasm {
         }
         names.sort_unstable();
         names.dedup();
-        for name in names {
-            name.hash(&mut hasher);
-            match state.assets.picture(name) {
-                crate::assets::Picture::Loading => 2u8.hash(&mut hasher),
-                crate::assets::Picture::Ready(_) => 1u8.hash(&mut hasher),
-                crate::assets::Picture::Broken(_) => 3u8.hash(&mut hasher),
-            }
-        }
-        hasher.finish()
+        state.assets.ready_fingerprint(&names)
     }
 
     /// The static document layer at the built viewport, memoized: a pan frame runs
@@ -1073,60 +1104,82 @@ mod wasm {
         rune::Color { r, g, b, a: 1.0 }
     }
 
-    fn district_peer_colors(state: &State, mut shape: Shape, tz: f32) -> Shape {
+    fn district_peer_colors(state: &State, mut shape: Shape, tz: f32) -> (Shape, bool) {
         let now = rune::time::Instant::now();
+        let pan_x = state.built_viewport.pan_x;
+        let pan_y = state.built_viewport.pan_y;
+        let mut drew = false;
+        let needs_index = state
+            .remote
+            .values()
+            .any(|(_, selected, at)| now.duration_since(*at) < PEER_STALE_AFTER && !selected.is_empty());
+        let index_and_elements = needs_index.then(|| {
+            let index = geometry::Index::new(&state.document);
+            let by_id: HashMap<&str, &Element> = state
+                .document
+                .elements
+                .iter()
+                .map(|e| (e.id.as_str(), e))
+                .collect();
+            (index, by_id)
+        });
         for (peer, (cursor, selected, at)) in &state.remote {
-            if now.duration_since(*at) >= std::time::Duration::from_secs(10) {
+            if now.duration_since(*at) >= PEER_STALE_AFTER {
                 continue;
             }
             let color = peer_color(peer);
             if let Some(world) = cursor {
-                let x = world[0] * tz;
-                let y = world[1] * tz;
+                let x = world[0] * tz + pan_x;
+                let y = world[1] * tz + pan_y;
                 shape = shape.line([x - 7.0, y], [x + 7.0, y], 2.0, LineCap::Round, color);
                 shape = shape.line([x, y - 7.0], [x, y + 7.0], 2.0, LineCap::Round, color);
                 shape = shape.rect([x - 2.0, y - 2.0, 4.0, 4.0], color);
+                drew = true;
             }
-            for id in selected {
-                if let Some(b) = element_bounds(&state.document, id) {
-                    let rect = [b[0] * tz, b[1] * tz, (b[2] - b[0]) * tz, (b[3] - b[1]) * tz];
-                    for segment in [
-                        ([rect[0], rect[1]], [rect[0] + rect[2], rect[1]]),
-                        (
-                            [rect[0] + rect[2], rect[1]],
-                            [rect[0] + rect[2], rect[1] + rect[3]],
-                        ),
-                        (
-                            [rect[0] + rect[2], rect[1] + rect[3]],
-                            [rect[0], rect[1] + rect[3]],
-                        ),
-                        ([rect[0], rect[1] + rect[3]], [rect[0], rect[1]]),
-                    ] {
-                        shape =
-                            shape.line(segment.0, segment.1, 1.5, LineCap::Butt, color.alpha(0.8));
+            if let Some((index, by_id)) = &index_and_elements {
+                for id in selected {
+                    if let Some(element) = by_id.get(id.as_str()) {
+                        let b = geometry::bounds(index, element);
+                        let rect = [
+                            b[0] * tz + pan_x,
+                            b[1] * tz + pan_y,
+                            (b[2] - b[0]) * tz,
+                            (b[3] - b[1]) * tz,
+                        ];
+                        for segment in [
+                            ([rect[0], rect[1]], [rect[0] + rect[2], rect[1]]),
+                            (
+                                [rect[0] + rect[2], rect[1]],
+                                [rect[0] + rect[2], rect[1] + rect[3]],
+                            ),
+                            (
+                                [rect[0] + rect[2], rect[1] + rect[3]],
+                                [rect[0], rect[1] + rect[3]],
+                            ),
+                            ([rect[0], rect[1] + rect[3]], [rect[0], rect[1]]),
+                        ] {
+                            shape = shape.line(
+                                segment.0,
+                                segment.1,
+                                1.5,
+                                LineCap::Butt,
+                                color.alpha(0.8),
+                            );
+                        }
+                        drew = true;
                     }
                 }
             }
         }
-        shape
+        (shape, drew)
     }
 
-    /// Screen-space (camera-local) overlay shapes: selection, resize handle, and
-    /// in-progress creation previews. Coordinates are world * tile_zoom, matching
-    /// the camera-world layer they sit in.
+    /// Camera-local overlay shapes for remote guests' cursors and selection outlines.
+    /// Coordinates are `world * tile_zoom + built_viewport.pan`, matching the
+    /// `camera-world` layer they sit in.
     fn overlay_shape(state: &State) -> Option<Shape> {
         let tz = state.tile_zoom;
-        let mut shape = Shape::new();
-        let mut drew = false;
-        // Remote guests: cursor cross + their selection outlines, in a per-peer colour.
-        {
-            shape = district_peer_colors(state, shape, tz);
-            drew = drew
-                || state
-                    .remote
-                    .values()
-                    .any(|(c, s, _)| c.is_some() || !s.is_empty());
-        }
+        let (shape, drew) = district_peer_colors(state, Shape::new(), tz);
         drew.then_some(shape)
     }
 
@@ -1153,7 +1206,20 @@ mod wasm {
         // reaches the screen (otherwise the placeholder stays until the next input).
         spec.setup = Some(|s: &mut State, waker| s.assets.set_waker(waker));
         spec.poll = Some(|s: &mut State, _, tx| {
-            if s.settle_if_due() {
+            let settled = s.settle_if_due();
+            let pruned = s.prune_stale_peers();
+            if let Some(next_expiry) = s
+                .remote
+                .values()
+                .map(|(_, _, at)| {
+                    PEER_STALE_AFTER.saturating_sub(rune::time::Instant::now().duration_since(*at))
+                })
+                .min()
+                && !next_expiry.is_zero()
+            {
+                tx.wake_after(next_expiry);
+            }
+            if settled || pruned {
                 tx.instant();
                 true
             } else {

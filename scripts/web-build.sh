@@ -46,9 +46,10 @@ if [[ $python_bin == python ]] && ! command -v python3 >/dev/null 2>&1; then
     export PATH="$shim_dir:$PATH"
 fi
 
-# A wasm-bindgen installed by the step below lands in ~/.cargo/bin.
-if [[ -d "$HOME/.cargo/bin" ]]; then
-    export PATH="$HOME/.cargo/bin:$PATH"
+# A wasm-bindgen installed by the step below lands in $CARGO_HOME/bin (default ~/.cargo/bin).
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+if [[ -d "$cargo_home/bin" ]]; then
+    export PATH="$cargo_home/bin:$PATH"
 fi
 
 setup=$(printenv CRTALO_WEB_BUILD_NO_SETUP || true)
@@ -99,7 +100,7 @@ if [[ $actual_bindgen != "$expected_bindgen" ]]; then
     echo "Installing wasm-bindgen-cli $expected_bindgen (takes a few minutes, once)..."
     cargo install wasm-bindgen-cli --version "$expected_bindgen" --locked
     if ! command -v wasm-bindgen >/dev/null 2>&1; then
-        echo "error: wasm-bindgen was installed but is still not on PATH (looked in ~/.cargo/bin)" >&2
+        echo "error: wasm-bindgen was installed but is still not on PATH (looked in $cargo_home/bin)" >&2
         exit 2
     fi
 fi
@@ -114,7 +115,7 @@ PY
 rev7=$(printf '%s' "$rev" | cut -c1-7)
 rune_dir=$(printenv RUNE_DIR || true)
 if [[ -z $rune_dir ]]; then
-    for candidate in "$HOME"/.cargo/git/checkouts/rune-*/*/; do
+    for candidate in "$cargo_home"/git/checkouts/rune-*/*/; do
         if [[ $(basename "$candidate") == "$rev7"* ]]; then
             rune_dir=$(printf '%s' "$candidate" | sed 's:/$::')
             break
@@ -122,12 +123,39 @@ if [[ -z $rune_dir ]]; then
     done
 fi
 if [[ -z $rune_dir || ! -x $rune_dir/scripts/web-build.sh ]]; then
-    echo "error: no Rune checkout at rev $rev under ~/.cargo/git/checkouts (set RUNE_DIR)" >&2
+    echo "error: no Rune checkout at rev $rev under $cargo_home/git/checkouts (set RUNE_DIR)" >&2
     exit 2
 fi
 
+is_dev=false
+has_size_flag=false
+has_opt_flag=false
+for arg in "$@"; do
+    case "$arg" in
+        --dev) is_dev=true ;;
+        --size|--split) has_size_flag=true ;;
+        --opt|--opt-level|--opt-level=*|--opt-by|--opt-by=*) has_opt_flag=true ;;
+    esac
+done
+
+extra_flags=()
+if ! $is_dev && ! $has_size_flag && ! $has_opt_flag; then
+    if command -v wasm-opt >/dev/null 2>&1; then
+        extra_flags+=(--opt)
+    else
+        echo "info: wasm-opt not found on PATH; skipping -Oz optimization (install binaryen for smaller output)" >&2
+    fi
+fi
+
 # The generated page is replaced below; --no-html keeps Rune's script from writing one.
-"$rune_dir/scripts/web-build.sh" crtalo --out target/web --no-html "$@"
+# Scope size profile settings strictly to this wasm32 build so native release builds are untouched.
+if ! $is_dev && ! $has_size_flag; then
+    CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-z}" \
+    CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}" \
+        "$rune_dir/scripts/web-build.sh" crtalo --out target/web --no-html "${extra_flags[@]}" "$@"
+else
+    "$rune_dir/scripts/web-build.sh" crtalo --out target/web --no-html "${extra_flags[@]}" "$@"
+fi
 cp web/index.html web/boot.js target/web/
 echo "Copied web/index.html -> target/web/index.html"
 

@@ -27,14 +27,26 @@ pub const MAX_CONTROL_BYTES: usize = 24 * 1024 * 1024;
 /// The largest asset (base64 inflates by a third, plus envelope headroom).
 pub const MAX_ASSET_BYTES: usize = (crate::assets::MAX_BYTES as usize) + 64 * 1024;
 
-/// The room access the service reports. The browser client is read-only either way;
-/// the value is carried for the status line only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The room access the service reports. The browser client is view-only; legacy
+/// `"can_edit"` payloads deserialize as `ViewOnly` so older peers never fail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum WebAccess {
+    #[default]
     #[serde(rename = "view_only")]
     ViewOnly,
-    #[serde(rename = "can_edit")]
-    CanEdit,
+}
+
+impl<'de> Deserialize<'de> for WebAccess {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let text = String::deserialize(deserializer)?;
+        match text.as_str() {
+            "view_only" | "can_edit" => Ok(WebAccess::ViewOnly),
+            other => Err(serde::de::Error::unknown_variant(other, &["view_only"])),
+        }
+    }
 }
 
 /// The element-level delta on the wire: JSON-identical to `collab::SyncDelta`.
@@ -281,9 +293,7 @@ pub enum LiveStatus {
     /// No invitation: the local-file viewer.
     Local,
     Connecting,
-    Live {
-        access: WebAccess,
-    },
+    Live,
     Reconnecting {
         attempt: u32,
     },
@@ -342,14 +352,7 @@ impl LiveClient {
     }
 
     pub fn is_live(&self) -> bool {
-        matches!(self.status, LiveStatus::Live { .. })
-    }
-
-    pub fn access(&self) -> Option<WebAccess> {
-        match self.status {
-            LiveStatus::Live { access } => Some(access),
-            _ => None,
-        }
+        matches!(self.status, LiveStatus::Live)
     }
 
     /// The current server sequence (0 before the first Welcome).
@@ -399,7 +402,7 @@ impl LiveClient {
                 };
                 true
             }
-            LiveStatus::Connecting | LiveStatus::Live { .. } => {
+            LiveStatus::Connecting | LiveStatus::Live => {
                 self.status = LiveStatus::Reconnecting { attempt: 1 };
                 true
             }
@@ -407,13 +410,13 @@ impl LiveClient {
     }
 
     /// Handles one server frame. Returns texts to send back (asset requests after a
-    /// document change, or the internal resync sentinel on a sequence gap).
+    /// document change, or the internal resync sentinel on a sequence gap or invalid delta).
     /// Unknown types never reach here (`WebMsg::parse` filters them).
     pub fn on_message(&mut self, msg: WebMsg) -> Vec<String> {
         match msg {
             WebMsg::Welcome {
                 peer_id,
-                access,
+                access: _,
                 seq,
                 instance,
                 snapshot,
@@ -422,7 +425,7 @@ impl LiveClient {
                 self.instance = Some(instance);
                 self.server_doc = Some(snapshot);
                 self.server_seq = seq;
-                self.status = LiveStatus::Live { access };
+                self.status = LiveStatus::Live;
                 self.asset_requests()
             }
             WebMsg::Commit { seq, .. } if seq != self.server_seq + 1 => {
@@ -434,20 +437,28 @@ impl LiveClient {
                 vec!["\u{1}resync".to_string()]
             }
             WebMsg::Commit { seq, delta, .. } => {
-                if let Some(doc) = &self.server_doc
-                    && let Ok(next) = delta.apply(doc, true)
-                {
-                    self.server_doc = Some(next);
-                    self.server_seq = seq;
+                let Some(doc) = &self.server_doc else {
+                    self.status = LiveStatus::Reconnecting { attempt: 1 };
+                    self.server_seq = 0;
+                    return vec!["\u{1}resync".to_string()];
+                };
+                match delta.apply(doc, true) {
+                    Ok(next) => {
+                        self.server_doc = Some(next);
+                        self.server_seq = seq;
+                        self.asset_requests()
+                    }
+                    Err(_) => {
+                        // A corrupt or incompatible delta leaves local state untrusted;
+                        // force a full-snapshot resync instead of freezing on stale state.
+                        self.status = LiveStatus::Reconnecting { attempt: 1 };
+                        self.server_doc = None;
+                        self.server_seq = 0;
+                        vec!["\u{1}resync".to_string()]
+                    }
                 }
-                self.asset_requests()
             }
-            WebMsg::AccessChanged { access } => {
-                if self.is_live() {
-                    self.status = LiveStatus::Live { access };
-                }
-                Vec::new()
-            }
+            WebMsg::AccessChanged { .. } => Vec::new(),
             WebMsg::Ended { reason } => {
                 self.status = LiveStatus::Ended { reason };
                 Vec::new()
@@ -592,13 +603,25 @@ mod tests {
         assert_eq!(value["link"], "lnk_1");
         assert_eq!(value["features"], serde_json::json!([]));
 
-        let w = welcome(3, WebAccess::CanEdit, doc(vec![rect("a", 0.0, "A")]));
+        let w = welcome(3, WebAccess::ViewOnly, doc(vec![rect("a", 0.0, "A")]));
         let text = w.to_text();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["type"], "Welcome");
-        assert_eq!(value["access"], "can_edit");
+        assert_eq!(value["access"], "view_only");
         assert_eq!(value["seq"], 3);
         assert!(value["snapshot"]["elements"].is_array());
+
+        // Legacy "can_edit" payloads still deserialize cleanly as ViewOnly.
+        let legacy = text.replace(r#""view_only""#, r#""can_edit""#);
+        let parsed_legacy = WebMsg::parse(&legacy).unwrap().expect("legacy known");
+        assert!(matches!(
+            parsed_legacy,
+            WebMsg::Welcome {
+                access: WebAccess::ViewOnly,
+                seq: 3,
+                ..
+            }
+        ));
 
         // Unknown message types parse to None (ignored), known ones round-trip.
         // The read-only client has no OpSubmit: that frame type is unknown to it.
@@ -701,19 +724,47 @@ mod tests {
     }
 
     #[test]
-    fn access_changes_are_status_only() {
+    fn invalid_commit_delta_forces_resync() {
         let inv = Invitation {
             link: "lnk_1".to_string(),
             secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
         };
         let mut client = LiveClient::new(Some(inv), "Guest");
         let base = doc(vec![rect("a", 0.0, "A")]);
-        client.on_message(welcome(1, WebAccess::CanEdit, base));
-        assert_eq!(client.access(), Some(WebAccess::CanEdit));
+        client.on_message(welcome(1, WebAccess::ViewOnly, base));
+
+        // An invalid element (negative width or duplicate id? Use unknown kind / bad rect)
+        // triggers `validate()` failure inside `WebSyncDelta::apply`.
+        let mut bad = rect("bad", 0.0, "Bad");
+        bad.w = -10.0;
+        let sends = client.on_message(WebMsg::Commit {
+            seq: 2,
+            author_id: "peer-2".to_string(),
+            op_id: "op-bad".to_string(),
+            delta: WebSyncDelta {
+                upserts: vec![bad],
+                ..Default::default()
+            },
+        });
+        assert_eq!(sends, vec!["\u{1}resync".to_string()]);
+        assert!(matches!(client.status, LiveStatus::Reconnecting { .. }));
+        assert!(client.visible_document().is_none());
+        assert_eq!(client.seq(), 0);
+    }
+
+    #[test]
+    fn access_changes_keep_session_view_only() {
+        let inv = Invitation {
+            link: "lnk_1".to_string(),
+            secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
+        };
+        let mut client = LiveClient::new(Some(inv), "Guest");
+        let base = doc(vec![rect("a", 0.0, "A")]);
+        client.on_message(welcome(1, WebAccess::ViewOnly, base));
+        assert!(client.is_live());
         client.on_message(WebMsg::AccessChanged {
             access: WebAccess::ViewOnly,
         });
-        assert_eq!(client.access(), Some(WebAccess::ViewOnly));
         assert!(client.is_live());
         client.on_message(WebMsg::Ended {
             reason: "rotated".to_string(),

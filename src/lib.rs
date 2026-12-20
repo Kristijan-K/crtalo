@@ -71,6 +71,7 @@ pub(crate) mod packs {
     /// The bundled packs, as `(id, JSON text)` — keep in sync with `packs/mod.rs`
     /// (the registry there stays native-only; shared import code parses these).
     pub const BUNDLED: &[(&str, &str)] = &[
+        #[cfg(test)]
         (
             "test",
             include_str!("../assets/packs/test.crtalo-pack.json"),
