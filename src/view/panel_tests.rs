@@ -3364,11 +3364,13 @@ fn the_replay_bar_fits_narrow_windows_in_both_styles_and_clears_the_view_control
 
 #[test]
 fn the_replay_bar_keeps_its_one_row_layout_on_a_wide_window() {
-    let mut rt = rt_sized(long_label_deck(), 1440.0, 900.0);
+    // Wide enough for the scenes bar (980) beside the bottom-left controls, projects button
+    // included (they end at 454); narrower windows take the stacked form instead.
+    let mut rt = rt_sized(long_label_deck(), 1560.0, 900.0);
     rt.state.open_replay();
     rt.frame(0.02);
     let [x, y, _, _] = rect_of(&rt, "replay-bar");
-    assert!(x >= 400.0, "the bar starts beside the view controls: {x}");
+    assert!(x >= 454.0, "the bar starts beside the view controls: {x}");
     assert!(
         (y - 804.0).abs() < 0.5,
         "the bar sits on its usual line: {y}"

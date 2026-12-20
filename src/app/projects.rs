@@ -193,6 +193,13 @@ impl ProjectIndex {
     }
 }
 
+/// The home folder itself is never a project root: its `.crtalo` is the app-data folder
+/// (recent list, project index, and the global drawings library), so counting it would make
+/// every folder under home look like it lives in a project rooted at home.
+fn is_home_dir(path: &Path) -> bool {
+    directories::UserDirs::new().is_some_and(|d| d.home_dir() == path)
+}
+
 /// `<root>/.crtalo/drawings`.
 pub fn drawings_folder(root: &Path) -> PathBuf {
     root.join(".crtalo").join("drawings")
@@ -215,7 +222,8 @@ pub fn project_root_for(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let crtalo = drawings.parent().filter(|p| named(p, ".crtalo"))?;
-    crtalo.parent().map(Path::to_path_buf)
+    let root = crtalo.parent().map(Path::to_path_buf)?;
+    if is_home_dir(&root) { None } else { Some(root) }
 }
 
 fn named(path: &Path, name: &str) -> bool {
@@ -229,9 +237,12 @@ pub fn project_root_for_folder(folder: &Path) -> Option<PathBuf> {
     let mut at = Some(folder);
     while let Some(dir) = at {
         if named(dir, "drawings") && dir.parent().is_some_and(|p| named(p, ".crtalo")) {
-            return dir.parent()?.parent().map(Path::to_path_buf);
-        }
-        if drawings_folder(dir).is_dir() {
+            if let Some(root) = dir.parent()?.parent().map(Path::to_path_buf)
+                && !is_home_dir(&root)
+            {
+                return Some(root);
+            }
+        } else if drawings_folder(dir).is_dir() && !is_home_dir(dir) {
             return Some(dir.to_path_buf());
         }
         at = dir.parent();
@@ -324,7 +335,7 @@ pub fn scan_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
             let name = item.file_name().to_string_lossy().into_owned();
             let path = item.path();
             if name == ".crtalo" {
-                if drawing_count(&path.join("drawings")) > 0 {
+                if drawing_count(&path.join("drawings")) > 0 && !is_home_dir(&dir) {
                     found.push(dir.clone());
                 }
                 continue;
@@ -744,6 +755,20 @@ mod tests {
         assert_eq!(project_root_for_folder(&dir), Some(dir.clone()));
         assert_eq!(project_stats(&dir).0, 1);
         std::fs::remove_dir_all(dir).unwrap();
+        // The home folder's own `.crtalo/drawings` is the global library, not a project:
+        // it must not make every folder under home a project folder.
+        let home = directories::UserDirs::new()
+            .unwrap()
+            .home_dir()
+            .to_path_buf();
+        assert_eq!(
+            project_root_for(&home.join(".crtalo/drawings/plan.rune-canvas.json")),
+            None
+        );
+        assert_eq!(
+            project_root_for_folder(&home.join(".crtalo/drawings")),
+            None
+        );
     }
 
     #[test]
