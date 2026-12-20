@@ -633,8 +633,12 @@ impl AppState {
     /// reloads the index when a scan finishes, and reports thumbnail progress in the grid.
     pub(super) fn projects_poll(&mut self) -> bool {
         let mut changed = false;
+        // Only a window with a persisted index auto-scans: without one (tests, snapshots)
+        // a scan finishing mid-interaction would surface as a spurious change, and there
+        // is nowhere to keep its results. The Scan now buttons still work anywhere.
         if !self.snapshot_only
             && !self.canvas_only
+            && self.projects_path.is_some()
             && self.settings.project_scan_enabled
             && !self.projects_scan_started
             && !self.projects_panel.scanning.load(Ordering::Acquire)
