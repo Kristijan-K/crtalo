@@ -53,6 +53,8 @@ fn service_in(root: &Path, import: &Path) -> Service {
         live_directory: Arc::new(root.join("live")),
         import_root: Some(Arc::new(import.to_path_buf())),
         leases: crate::file_lease::Registry::at(root.join("leases")),
+        share: None,
+        share_handle: None,
     }
 }
 
@@ -85,6 +87,8 @@ struct Sandbox {
     root: PathBuf,
     import: PathBuf,
     service: Service,
+    /// Kept alive while a share example runs: the runtime its share host's tasks live on.
+    share_runtime: Option<tokio::runtime::Runtime>,
 }
 
 impl Sandbox {
@@ -99,7 +103,33 @@ impl Sandbox {
             root,
             import,
             service,
+            share_runtime: None,
         }
+    }
+
+    /// Gives this sandbox a share host on its own runtime, with the fake tunnel provider:
+    /// a share example then publishes to a `*.test` origin on loopback, never to a real tunnel.
+    fn enable_share(&mut self) {
+        if self.service.share.is_some() {
+            return;
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let host = crate::collab::service_host::ServiceHost::new(
+            crate::collab::links::LinkStore::at(self.root.join("share-store")),
+            crate::file_lease::Registry::at(self.root.join("share-leases")),
+            Arc::default(),
+        );
+        let fake = Arc::new(crate::collab::web_provider::FakeProvider::new(
+            self.root.join("share-provider"),
+        ));
+        host.set_provider_for_test(fake);
+        runtime.block_on(async { host.start().await }).unwrap();
+        self.service.share = Some(host);
+        self.service.share_handle = Some(runtime.handle().clone());
+        self.share_runtime = Some(runtime);
     }
 
     /// A drawing with the two boxes `left` and `right`, the drawing the canvas examples run on.
@@ -223,7 +253,10 @@ fn check_pause(
 
 /// Runs one operation's example on one engine, as a `script` call, and asserts it succeeded.
 fn check_example(engine: &str, op: &Operation) -> Result<(), String> {
-    let sandbox = Sandbox::new();
+    let mut sandbox = Sandbox::new();
+    if op.js.starts_with("crtalo.share.") {
+        sandbox.enable_share();
+    }
     let mut code = op.example.to_owned();
     // A canvas, toolkit, shorthand or layout example runs in a drawing; a service example runs alone unless it
     // names a drawing, or needs one (an import copies a drawing file; a preview needs a drawing to preview on).

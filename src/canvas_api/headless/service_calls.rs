@@ -11,8 +11,8 @@ use super::super::Service;
 use super::dispatch::{drawing_call, session};
 use super::persistence::{failure, result};
 use super::{
-    document_stage, service_documents, service_jobs, service_recipes, service_styles,
-    service_templates,
+    document_stage, service_documents, service_jobs, service_recipes, service_share,
+    service_styles, service_templates,
 };
 use crate::canvas_api::doc_backend::PreparedImport;
 use crate::canvas_api::registry::SessionKind;
@@ -151,7 +151,7 @@ impl<H: Host> Host for WithServices<'_, H> {
         self.inner.generate_image(request)
     }
     fn service(&mut self, name: &str, args: &Value) -> Result<Value, String> {
-        let (result, pictures) = answer(self.service, name, args, self.client);
+        let (result, pictures) = answer(self.service, name, args, self.client, self.drawing);
         self.pictures.extend(pictures);
         if let Ok(value) = &result
             && crate::canvas_api::registry::service_fn(name).is_some_and(|function| {
@@ -262,6 +262,7 @@ fn answer(
     name: &str,
     args: &Value,
     client: &str,
+    drawing: Option<&str>,
 ) -> (Result<Value, String>, Vec<crate::canvas_api::Picture>) {
     match name {
         "open" => plain(open(s, args, client)),
@@ -302,6 +303,10 @@ fn answer(
         "workspace.list" => reply_parts(result(super::workspace::call(s, "list", args))),
         "workspace.status" => reply_parts(result(super::workspace::call(s, "status", args))),
         "merge.analyze" => plain(super::merge::analyze(s, args)),
+        "share.create" | "share.list" | "share.link" | "share.pause" | "share.resume"
+        | "share.revoke" | "share.disable_web" => {
+            plain(service_share::call(s, name, args, drawing))
+        }
         "help" => plain(crate::canvas_api::script_checks::help(args)),
         "progress" => plain(Ok(json!({"ok": true, "progress": false}))),
         "skill" => plain(script_service::skill(args)),

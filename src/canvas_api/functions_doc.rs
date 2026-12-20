@@ -230,6 +230,34 @@ const EXAMPLES: &[(&str, &str)] = &[
         "crtalo.merge.analyze",
         "return crtalo.merge.analyze({ ours: '<drawing>', theirs: '<drawing>' })",
     ),
+    (
+        "crtalo.share.create",
+        "const d = crtalo.open({ title: 'Share', size: [800, 600] }); return crtalo.share.create({ id: d.id, web: true, tunnel: true, wait_ms: 5000 })",
+    ),
+    (
+        "crtalo.share.list",
+        "const d = crtalo.open({ title: 'Share list', size: [800, 600] }); crtalo.share.create({ id: d.id }); return crtalo.share.list({ id: d.id })",
+    ),
+    (
+        "crtalo.share.link",
+        "const d = crtalo.open({ title: 'Share link', size: [800, 600] }); const made = crtalo.share.create({ id: d.id, web: true, tunnel: true, wait_ms: 5000 }); return crtalo.share.link({ id: d.id, link: made.link_id, wait_ms: 5000 })",
+    ),
+    (
+        "crtalo.share.pause",
+        "const d = crtalo.open({ title: 'Share pause', size: [800, 600] }); crtalo.share.create({ id: d.id }); return crtalo.share.pause({ id: d.id })",
+    ),
+    (
+        "crtalo.share.resume",
+        "const d = crtalo.open({ title: 'Share resume', size: [800, 600] }); crtalo.share.create({ id: d.id }); crtalo.share.pause({ id: d.id }); return crtalo.share.resume({ id: d.id })",
+    ),
+    (
+        "crtalo.share.revoke",
+        "const d = crtalo.open({ title: 'Share revoke', size: [800, 600] }); const made = crtalo.share.create({ id: d.id }); crtalo.share.revoke({ id: d.id, link: made.link_id }); return crtalo.share.list({ id: d.id })",
+    ),
+    (
+        "crtalo.share.disable_web",
+        "const d = crtalo.open({ title: 'Share web off', size: [800, 600] }); crtalo.share.create({ id: d.id, web: true }); return crtalo.share.disable_web({ id: d.id })",
+    ),
     // Validation toolkit.
     (
         "canvas.savepoint",
@@ -893,6 +921,19 @@ pub(crate) fn operations() -> Vec<Operation> {
             }
             _ if function.js == "recipes.run" => {
                 "`{name}` (string, required) and `id` and `revision`, with optional `params` and the other script arguments; the run is a background job".to_owned()
+            }
+            _ if function.js == "share.create" => {
+                "`id` (a drawing id, required) and optional `access` ('view_only' default, or 'can_edit'), `web` and `tunnel` (booleans; tunnel needs web), `lifetime` ('1d', '7d' or '30d'), `label`, `max_guests`, `reuse` (default true) and `wait_ms` (0 to 120000)"
+                    .to_owned()
+            }
+            _ if function.js == "share.list" => {
+                "`id` (a drawing id, required)".to_owned()
+            }
+            _ if function.js == "share.link" => {
+                "`id` (a drawing id, required), optional `link` (a link id of that drawing) and `wait_ms` (0 to 120000)".to_owned()
+            }
+            _ if function.js == "share.pause" || function.js == "share.resume" || function.js == "share.revoke" || function.js == "share.disable_web" => {
+                "`id` (a drawing id, required) and optional `link` (a link id of that drawing)".to_owned()
             }
             _ if function.js == "merge.analyze" => {
                 "`ours` and `theirs` (required), each a drawing id, or an absolute path to a `.rune-canvas.json` file in the import folder (paths need `--import-root`)".to_owned()

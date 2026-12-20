@@ -38,6 +38,8 @@ fn service_in(root: &Path, import: Option<&Path>) -> Service {
         live_directory: Arc::new(root.join("live")),
         import_root: import.map(|path| Arc::new(path.to_path_buf())),
         leases: crate::file_lease::Registry::at(root.join("leases")),
+        share: None,
+        share_handle: None,
     }
 }
 

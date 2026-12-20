@@ -2375,7 +2375,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "For a diagram, use canvas.shapes with lane, database, erd_table, shape-pack stencils (canvas.stencils) and native uml_class shapes, a sequence separately via canvas.place({uml_sequence: text, at}), or a Mermaid/D2 block with canvas.place.",
             "Arrows take smart_grid routing and flow; narrated exports take narration, subtitles and voice (crtalo.voices(), crtalo.narration_plan({id})).",
             "Finish with canvas.finish in a drawing run, and export with crtalo.export in a service-level run.",
-            "Headless chats draw editable art and export PNG previews: canvas.generate_image is editor Ask AI only, and there is no crtalo.share script function (share via the UI or crtalo share create). Pass the latest revision each run; a stale one reads but changes nothing.",
+            "Headless chats draw editable art and export PNG previews: canvas.generate_image is editor Ask AI only, and sharing a saved drawing is crtalo.share.create in a service-level run (view-only by default). Pass the latest revision each run; a stale one reads but changes nothing.",
         ],
         video: None,
     },

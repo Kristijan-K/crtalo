@@ -3415,7 +3415,7 @@ fn mcp_tools(id: &str) -> Document {
         60.0,
         340.0,
         540.0,
-        "Headless: editable art + PNG preview · no generate_image · no crtalo.share",
+        "Headless: editable art + PNG preview · no generate_image · chat-made share links",
         12.0,
     );
     d
@@ -5403,7 +5403,7 @@ mod tests {
                 &[
                     "script",
                     "packs · UML",
-                    "no generate_image · no crtalo.share",
+                    "no generate_image · chat-made share links",
                 ],
             ),
         ];

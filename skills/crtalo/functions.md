@@ -59,7 +59,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.packs`, `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze`, `crtalo.help`, `crtalo.progress` | see each function's section | see each function's section |
+| `script` | service | `crtalo.packs`, `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.share.create`, `crtalo.share.list`, `crtalo.share.link`, `crtalo.share.pause`, `crtalo.share.resume`, `crtalo.share.revoke`, `crtalo.share.disable_web`, `crtalo.merge.analyze`, `crtalo.help`, `crtalo.progress` | see each function's section | see each function's section |
 
 ## canvas: drawing tools
 
@@ -1317,6 +1317,90 @@ The paused runs still waiting, all of them or one drawing's with {id}.
 
 ```js
 return crtalo.runs.list({})
+```
+
+### `crtalo.share.create`
+
+Creates (or, by default, reuses the one active) persistent Live Share link for a saved drawing and answers it once: the native crtalo:// link and, when browser access was asked for, the web URL. Default access is view_only; can_edit only when access:'can_edit' is given explicitly, and never changed on a reused link. web:true turns on the always-view-only browser link; tunnel:true additionally publishes it through the service's configured tunnel provider (explicit opt-in). Answers link_id, drawing_id, access, web status, expiry and participants, plus link and web_url (null until a tunnel is ready).
+
+- Arguments: `id` (a drawing id, required) and optional `access` ('view_only' default, or 'can_edit'), `web` and `tunnel` (booleans; tunnel needs web), `lifetime` ('1d', '7d' or '30d'), `label`, `max_guests`, `reuse` (default true) and `wait_ms` (0 to 120000)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Share', size: [800, 600] }); return crtalo.share.create({ id: d.id, web: true, tunnel: true, wait_ms: 5000 })
+```
+
+### `crtalo.share.list`
+
+The persistent Live Share links of one drawing (by its id): status, access, web state and who is connected. Never carries a link, a web URL or any secret.
+
+- Arguments: `id` (a drawing id, required)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+const d = crtalo.open({ title: 'Share list', size: [800, 600] }); crtalo.share.create({ id: d.id }); return crtalo.share.list({ id: d.id })
+```
+
+### `crtalo.share.link`
+
+Retrieves the links of one existing Live Share link of a drawing: the native crtalo:// link and the web URL when it is concrete (a ready tunnel's https origin, a configured origin, or the loopback listener). With wait_ms it polls until a requested tunnel reports ready, then answers the web URL; until then web_url is null and web_status says why.
+
+- Arguments: `id` (a drawing id, required), optional `link` (a link id of that drawing) and `wait_ms` (0 to 120000)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Share link', size: [800, 600] }); const made = crtalo.share.create({ id: d.id, web: true, tunnel: true, wait_ms: 5000 }); return crtalo.share.link({ id: d.id, link: made.link_id, wait_ms: 5000 })
+```
+
+### `crtalo.share.pause`
+
+Pauses one Live Share link of a drawing (by link id, or the drawing's one active link): guests are refused until share.resume. The native link and any browser access stay configured.
+
+- Arguments: `id` (a drawing id, required) and optional `link` (a link id of that drawing)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Share pause', size: [800, 600] }); crtalo.share.create({ id: d.id }); return crtalo.share.pause({ id: d.id })
+```
+
+### `crtalo.share.resume`
+
+Resumes a paused Live Share link of a drawing (by link id, or the drawing's one paused link).
+
+- Arguments: `id` (a drawing id, required) and optional `link` (a link id of that drawing)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Share resume', size: [800, 600] }); crtalo.share.create({ id: d.id }); crtalo.share.pause({ id: d.id }); return crtalo.share.resume({ id: d.id })
+```
+
+### `crtalo.share.revoke`
+
+Revokes one Live Share link of a drawing (by link id, or its only link), deleting its record: the native link and the browser URL stop working at once. Other links of other drawings are untouched.
+
+- Arguments: `id` (a drawing id, required) and optional `link` (a link id of that drawing)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Share revoke', size: [800, 600] }); const made = crtalo.share.create({ id: d.id }); crtalo.share.revoke({ id: d.id, link: made.link_id }); return crtalo.share.list({ id: d.id })
+```
+
+### `crtalo.share.disable_web`
+
+Turns browser access off for one Live Share link of a drawing (by link id, or its one web-enabled link): the web URL stops working and its secret is forgotten; the native link is unaffected.
+
+- Arguments: `id` (a drawing id, required) and optional `link` (a link id of that drawing)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Share web off', size: [800, 600] }); crtalo.share.create({ id: d.id, web: true }); return crtalo.share.disable_web({ id: d.id })
 ```
 
 ### `crtalo.merge.analyze`
