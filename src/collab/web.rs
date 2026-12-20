@@ -108,6 +108,35 @@ impl Default for WebConfig {
     }
 }
 
+/// The ownership marker every shipped/installed viewer folder carries. Keep the name
+/// and text in sync with `VIEWER_MARKER` in `src/install/mod.rs` (and the copy
+/// `scripts/web-build.sh` stamps into `target/web`): the installer replaces or
+/// removes a viewer only when it carries this marker, and auto-discovery below
+/// requires it for the same reason.
+pub(crate) const VIEWER_MARKER: &str = ".crtalo-viewer";
+pub(crate) const VIEWER_MARKER_CONTENT: &str =
+    "Installed by Crtalo for the browser viewer. Safe for Crtalo to replace or remove.\n";
+
+/// Whether `dir` is a folder Crtalo itself installed as the browser viewer: a real
+/// folder (not a symlink) whose marker file (also not a symlink) carries the expected
+/// content, ignoring surrounding whitespace like the installer check does.
+fn has_viewer_marker(dir: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return false;
+    }
+    let marker = dir.join(VIEWER_MARKER);
+    let Ok(marker_meta) = std::fs::symlink_metadata(&marker) else {
+        return false;
+    };
+    if !marker_meta.is_file() || marker_meta.file_type().is_symlink() {
+        return false;
+    }
+    std::fs::read_to_string(&marker).is_ok_and(|text| text.trim() == VIEWER_MARKER_CONTENT.trim())
+}
+
 /// Whether `dir` is a built browser folder (not the repo's `web/` sources): the shell
 /// page plus at least one top-level `.wasm` from `scripts/web-build.sh`.
 pub(crate) fn is_build_dir(dir: &Path) -> bool {
@@ -126,14 +155,23 @@ pub(crate) fn is_build_dir(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether an auto-discovered location is Crtalo's own viewer build: a real build
+/// (see `is_build_dir`) in a real (non-symlink) folder carrying the ownership marker.
+/// An unrelated `web` folder that merely contains a page and some `.wasm` is not
+/// served as the viewer just because it sits beside the executable.
+fn is_auto_discovered_viewer(dir: &Path) -> bool {
+    has_viewer_marker(dir) && is_build_dir(dir)
+}
+
 /// Finds the browser build folder the service should serve, in order: the explicit
 /// `CRTALO_WEB_DIR`/`WebConfig` folder, then layouts relative to the running binary —
 /// `<exe>/web` and `<exe>/../web` (local `target/debug|release` builds find
 /// `target/web`), `<exe>/../share/crtalo/web` (installed layout; `bin/install` copies
 /// `target/web` there when present) and `<exe>/../Resources/web` (macOS bundle) — then
-/// `<cwd>/target/web` for `cargo run` from a checkout. The first folder that is
-/// actually a build (see `is_build_dir`) wins; an explicit folder that exists but is
-/// not a build is still honoured (the operator asked for it, errors will be plain 404s).
+/// `<cwd>/target/web` for `cargo run` from a checkout. The first auto-discovered
+/// folder that is Crtalo's own marked viewer build (see `is_auto_discovered_viewer`)
+/// wins; an explicit folder that exists is still honoured as-is, marker or not
+/// (the operator asked for it, errors will be plain 404s).
 pub fn resolve_static_dir(
     explicit: Option<PathBuf>,
     exe: Option<PathBuf>,
@@ -157,7 +195,7 @@ pub fn resolve_static_dir(
     candidates.push(cwd.join("target/web"));
     candidates
         .into_iter()
-        .find(|dir| is_build_dir(dir))
+        .find(|dir| is_auto_discovered_viewer(dir))
         .map(|dir| normalize_lexically(&dir))
 }
 

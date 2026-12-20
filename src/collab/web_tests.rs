@@ -105,6 +105,7 @@ fn static_dir_resolution_prefers_explicit_then_exe_layouts_then_cwd_build() {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("index.html"), "page").unwrap();
         std::fs::write(dir.join("app.wasm"), "wasm").unwrap();
+        std::fs::write(dir.join(VIEWER_MARKER), VIEWER_MARKER_CONTENT).unwrap();
     };
     let exe = root.join("bin/crtalo");
     let cwd = root.join("checkout");
@@ -142,6 +143,78 @@ fn static_dir_resolution_prefers_explicit_then_exe_layouts_then_cwd_build() {
 
     std::fs::remove_dir_all(&cwd).unwrap();
     assert_eq!(resolve_static_dir(None, Some(exe), &cwd), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn auto_discovery_requires_the_viewer_marker_on_a_real_folder() {
+    let root = std::env::temp_dir().join(format!(
+        "crtalo-web-marker-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let build = |dir: &Path, marker: Option<&str>| {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("index.html"), "page").unwrap();
+        std::fs::write(dir.join("app.wasm"), "wasm").unwrap();
+        if let Some(text) = marker {
+            std::fs::write(dir.join(VIEWER_MARKER), text).unwrap();
+        }
+    };
+    let exe = root.join("bin/crtalo");
+    let cwd = root.join("checkout");
+    let bin_web = root.join("bin/web");
+
+    // An unrelated folder with a page and a wasm, but no marker, is not the viewer.
+    build(&bin_web, None);
+    assert_eq!(resolve_static_dir(None, Some(exe.clone()), &cwd), None);
+    // A marker with someone else's text is not ours either.
+    std::fs::write(bin_web.join(VIEWER_MARKER), "someone else's web folder\n").unwrap();
+    assert_eq!(resolve_static_dir(None, Some(exe.clone()), &cwd), None);
+    // The matching marker (the installer's exact content) is discovered, and the
+    // match tolerates a missing trailing newline, like the installer check.
+    std::fs::write(bin_web.join(VIEWER_MARKER), VIEWER_MARKER_CONTENT).unwrap();
+    assert_eq!(
+        resolve_static_dir(None, Some(exe.clone()), &cwd),
+        Some(bin_web.clone())
+    );
+    std::fs::write(
+        bin_web.join(VIEWER_MARKER),
+        VIEWER_MARKER_CONTENT.trim_end(),
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_static_dir(None, Some(exe.clone()), &cwd),
+        Some(bin_web.clone())
+    );
+
+    // The explicit folder is still honoured exactly as before, marker or not.
+    let elsewhere = root.join("elsewhere");
+    build(&elsewhere, None);
+    assert_eq!(
+        resolve_static_dir(Some(elsewhere.clone()), Some(exe.clone()), &cwd),
+        Some(elsewhere)
+    );
+
+    #[cfg(unix)]
+    {
+        // A symlinked candidate folder is skipped even when its target is a marked
+        // viewer; the next marked candidate (the checkout's target/web) wins.
+        let real = root.join("real-web");
+        build(&real, Some(VIEWER_MARKER_CONTENT));
+        std::fs::remove_dir_all(&bin_web).unwrap();
+        std::os::unix::fs::symlink(&real, &bin_web).unwrap();
+        build(&cwd.join("target/web"), Some(VIEWER_MARKER_CONTENT));
+        assert_eq!(
+            resolve_static_dir(None, Some(exe.clone()), &cwd),
+            Some(cwd.join("target/web"))
+        );
+        // A symlinked marker file does not count as ours either.
+        std::fs::remove_file(&bin_web).unwrap();
+        build(&bin_web, None);
+        std::os::unix::fs::symlink(real.join(VIEWER_MARKER), bin_web.join(VIEWER_MARKER)).unwrap();
+        std::fs::remove_dir_all(&cwd).unwrap();
+        assert_eq!(resolve_static_dir(None, Some(exe.clone()), &cwd), None);
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
