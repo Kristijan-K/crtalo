@@ -12,7 +12,7 @@ use crate::assets::Assets;
 use crate::collab::AccessMode;
 use crate::collab::client::{Dial, GuestSession};
 use crate::collab::links::{
-    Lifetime, LinkRecord, LinkState, LinkStore, ServiceApi, WebAccess, running_service,
+    Lifetime, LinkRecord, LinkState, LinkStore, ServiceApi, running_service,
 };
 use crate::collab::service_host::access_name;
 use crate::collab::{JoinTicket, PeerInfo};
@@ -56,19 +56,12 @@ pub enum LinkOp {
     },
     Renew(String),
     Rotate(String),
-    /// Turns browser access on (view-only unless `can_edit`) and copies the web link.
+    /// Turns browser access on (always view-only) and copies the web link.
     EnableWeb {
         id: String,
-        can_edit: bool,
     },
     /// Copies the link's current browser URL.
     WebTicket(String),
-    /// Raises or lowers the browser permission ceiling; effective editing also needs the
-    /// room itself to be editable.
-    SetWebAccess {
-        id: String,
-        can_edit: bool,
-    },
     RotateWeb(String),
     DisableWeb(String),
     /// Publishes (or stops publishing) the web link through the tunnel provider.
@@ -175,9 +168,10 @@ impl LinkBackend for ServiceBackend {
             )),
             LinkOp::Renew(id) => done(self.api.expect("POST", &path(id, "/renew"), None)),
             LinkOp::Rotate(id) => done(self.api.expect("POST", &path(id, "/rotate"), None)),
-            LinkOp::EnableWeb { id, can_edit } => {
-                let body = json!({"access": if *can_edit { "can_edit" } else { "view_only" }});
-                let reply = self.api.expect("POST", &path(id, "/web"), Some(&body))?;
+            LinkOp::EnableWeb { id } => {
+                let reply = self
+                    .api
+                    .expect("POST", &path(id, "/web"), Some(&json!({})))?;
                 Ok(Some(
                     reply["web_url"]
                         .as_str()
@@ -194,11 +188,6 @@ impl LinkBackend for ServiceBackend {
                         .unwrap_or_default(),
                 ))
             }
-            LinkOp::SetWebAccess { id, can_edit } => done(self.api.expect(
-                "PATCH",
-                &path(id, ""),
-                Some(&json!({"web_access": if *can_edit { "can_edit" } else { "view_only" }})),
-            )),
             LinkOp::RotateWeb(id) => {
                 let reply = self.api.expect("POST", &path(id, "/web/rotate"), None)?;
                 Ok(Some(
@@ -292,10 +281,6 @@ impl LinkBackend for StoreBackend {
             // The browser listener lives in the service; offline a link can only be
             // reconfigured on disk (it takes effect when the service next runs).
             LinkOp::EnableWeb { .. } | LinkOp::WebTicket(_) => Err(SERVICE_NEEDED.into()),
-            LinkOp::SetWebAccess { id, can_edit } => self
-                .store
-                .set_web_access(id, web_access_of(*can_edit))
-                .map(|_| None),
             LinkOp::RotateWeb(id) => self.store.rotate_web(id).map(|_| None),
             LinkOp::DisableWeb(id) => self.store.disable_web(id).map(|_| None),
             LinkOp::SetWebTunnel { id, on } => self.store.set_web_tunnel(id, *on).map(|_| None),
@@ -313,14 +298,6 @@ impl LinkBackend for StoreBackend {
 
     fn join_log(&self, id: &str) -> Vec<String> {
         self.store.join_log(id)
-    }
-}
-
-fn web_access_of(can_edit: bool) -> WebAccess {
-    if can_edit {
-        WebAccess::CanEdit
-    } else {
-        WebAccess::ViewOnly
     }
 }
 
@@ -379,9 +356,6 @@ pub struct LinkRow {
     pub view_only: bool,
     /// Browser access is enabled for this link.
     pub web_enabled: bool,
-    /// The browser permission ceiling is `can_edit` (effective editing also needs the
-    /// room itself editable).
-    pub web_can_edit: bool,
     /// The owner opted in to publishing this link's web address through a tunnel.
     pub web_tunnel: bool,
     /// `off`, `loopback`, `starting`, `ready` or `unavailable`.
@@ -419,7 +393,6 @@ impl LinkRow {
             status: value["status"].as_str().unwrap_or("active").to_owned(),
             view_only: value["access"].as_str() == Some("view_only"),
             web_enabled: value["web_enabled"].as_bool().unwrap_or(false),
-            web_can_edit: value["web_access"].as_str() == Some("can_edit"),
             web_tunnel: value["web_tunnel"].as_bool().unwrap_or(false),
             web_status: value["web_status"].as_str().unwrap_or("off").to_owned(),
             expires_unix_ms: value["expires_unix_ms"].as_u64().unwrap_or(0),
@@ -783,10 +756,6 @@ fn done_text(op: &LinkOp) -> String {
         LinkOp::Rotate(_) => "Link rotated: the old link no longer works".into(),
         LinkOp::EnableWeb { .. } => "Browser access on: web link copied".into(),
         LinkOp::WebTicket(_) => "Web link copied".into(),
-        LinkOp::SetWebAccess { can_edit: true, .. } => {
-            "Browser guests may edit when the room allows it — a fresh web link was issued; copy it again".into()
-        }
-        LinkOp::SetWebAccess { .. } => "Browser guests are view only".into(),
         LinkOp::RotateWeb(_) => "Web link rotated: the old web link no longer works".into(),
         LinkOp::DisableWeb(_) => "Browser access turned off".into(),
         LinkOp::SetWebTunnel { on: true, .. } => {
@@ -1366,7 +1335,6 @@ mod tests {
             status: "active".into(),
             view_only: false,
             web_enabled: false,
-            web_can_edit: false,
             web_tunnel: false,
             web_status: "off".into(),
             expires_unix_ms: 0,

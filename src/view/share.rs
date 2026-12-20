@@ -137,36 +137,6 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                             }),
                     ),
             );
-            let can_edit = link_row.web_can_edit;
-            let id2 = link_row.id.clone();
-            let id2_ro = link_row.id.clone();
-            card = card.child(
-                row()
-                    .w_full()
-                    .gap(6.0)
-                    .items_center()
-                    .child(small(p, "Browser guests").grow(1.0))
-                    .child(
-                        button(p, "Can edit", can_edit)
-                            .key("share-web-rw")
-                            .on_press(move |s: &mut AppState| {
-                                s.share_links_run(crate::app::share_links::LinkOp::SetWebAccess {
-                                    id: id2.clone(),
-                                    can_edit: true,
-                                })
-                            }),
-                    )
-                    .child(
-                        button(p, "View only", !can_edit)
-                            .key("share-web-ro")
-                            .on_press(move |s: &mut AppState| {
-                                s.share_links_run(crate::app::share_links::LinkOp::SetWebAccess {
-                                    id: id2_ro.clone(),
-                                    can_edit: false,
-                                })
-                            }),
-                    ),
-            );
             let id3 = link_row.id.clone();
             let id3_off = link_row.id.clone();
             card = card.child(
@@ -243,7 +213,6 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                             .on_press(move |s: &mut AppState| {
                                 s.share_links_run(crate::app::share_links::LinkOp::EnableWeb {
                                     id: id.clone(),
-                                    can_edit: false,
                                 })
                             }),
                     ),

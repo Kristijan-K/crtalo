@@ -312,7 +312,10 @@ async fn the_share_api_manages_browser_access_without_putting_its_secret_in_list
     assert_eq!(status, 200, "{enabled}");
     let enabled: Value = serde_json::from_str(&enabled).unwrap();
     assert_eq!(enabled["web_enabled"], true);
-    assert_eq!(enabled["web_access"], "can_edit");
+    assert_eq!(
+        enabled["web_access"], "view_only",
+        "a can_edit access field creates no edit grant: {enabled}"
+    );
     let url = enabled["web_url"].as_str().unwrap().to_owned();
     assert!(url.contains(&format!("#v1.{id}.")), "{url}");
     let secret_part = url.rsplit('.').next().unwrap().to_owned();
@@ -344,14 +347,15 @@ async fn the_share_api_manages_browser_access_without_putting_its_secret_in_list
         "no web URL in a list: {listed}"
     );
 
-    // The ceiling patches without a new credential; rotate replaces it.
+    // There is no browser ceiling any more: a legacy web_access patch is ignored
+    // (still view-only, still 200) and rotate still replaces the credential.
     let (status, patched) = call(
         &api,
         "PATCH",
         format!("/share/links/{id}"),
         Some(TOKEN),
         false,
-        r#"{"web_access":"view_only"}"#.into(),
+        r#"{"web_access":"can_edit"}"#.into(),
     )
     .await;
     assert_eq!(status, 200, "{patched}");
