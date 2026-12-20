@@ -34,7 +34,7 @@ Environment variables:
 |---|---|
 | `crtalo merge OURS THEIRS... [--base FILE] [--out FILE] [--take ours\|theirs] [--separate] [--json]` | Merge other drawings into this one, in the order given: each THEIRS is merged into the result of the one before, so unrelated drawings land in a row beside OURS. THEIRS can be any drawing. When two share lineage (THEIRS was copied from OURS, or both from one drawing, and the copy recorded the state it came from), the merge combines changes to different parts of an element and asks only about the same part; otherwise elements that match by content merge two-way, and anything else is placed beside OURS as one framed group. Exit 0: merged (with `--take`, every conflict took that side). Exit 1: a conflict is left at one of the files; the merge stops there, nothing is written, and the summary lists the files not merged (`--json` for a script). Exit 2: a usage or file error, or a file that is not a drawing; every file is read before any merge starts. `--base` gives the state both started from when the copy carries none, and takes exactly two drawings. `--separate` places THEIRS beside OURS as one framed group instead of merging. With several THEIRS, `--json` prints `status`, one summary per file in `steps`, and `not_merged`. Without `--out` the summary is printed only |
 
-The window review (File → Merge drawing…, with several files at once) and the `canvas.merge` script functions are built; see [features/merge.md](features/merge.md). The command line is headless and always writes only with `--out`; it has no review. The non-blocking review with auto-apply, filters and the Choosing panel is unreleased after 0.14.0, and `crtalo merge --review` is not built yet.
+The window review (File → Merge drawing…, with several files at once) and the `canvas.merge` script functions are built; see [features/merge.md](features/merge.md). The command line is headless and always writes only with `--out`; it has no review. The non-blocking review with auto-apply, filters and the Choosing panel shipped in 0.15.0, and `crtalo merge --review` is not built yet.
 
 ## Recipes
 
@@ -56,7 +56,7 @@ A persistent link is a `crtalo://join/…` link for one drawing that anyone with
 
 | Command | Effect |
 |---|---|
-| `crtalo share create FILE [--label L] [--view-only\|--edit] [--lifetime 1d\|7d\|30d] [--max-guests N]` | Create a link for the drawing and print it. Defaults: **Can edit**, 30 days, 8 guests (the limit is 1 to 64). Links expire unless renewed; there is no "never" |
+| `crtalo share create FILE [--label L] [--view-only\|--edit] [--lifetime 1d\|7d\|30d] [--max-guests N]` | Create a native persistent link for the drawing and print it. Defaults: **Can edit**, 30 days, 8 guests (the limit is 1 to 64). Links expire unless renewed; there is no "never". `--view-only` sets the native guests' starting access; it does not create a browser link (see below) |
 | `crtalo share list [--json]` | List every link with its state, access, status, expiry and drawing. No secrets are printed |
 | `crtalo share link ID` | Print a link's `crtalo://join/…` text (the secret is in it, so treat the output as a password) |
 | `crtalo share pause ID` / `resume ID` | Stop or allow joins to one link |
@@ -64,6 +64,8 @@ A persistent link is a `crtalo://join/…` link for one drawing that anyone with
 | `crtalo share rotate ID` | Give the link a new secret. The old link stops working |
 | `crtalo share revoke ID` | Delete the link's record and join log |
 | `crtalo share stop-all` | Pause every link at once |
+
+There is no `crtalo.share` script function: create and manage persistent links from the Share UI (or `File → Live connections…`) or with these `crtalo share …` commands. Browser access is separate and has no CLI create command: in the persistent-share UI the owner chooses **Enable browser…**, which mints a separate web credential (`/#v1.<link>.<secret>`) served from the service's loopback listener by default; **Publish** through OpenTunnel is an explicit opt-in and attaches only to that browser listener. Browser guests are always view-only (including hidden layers); native guests keep the link's Can edit/View only switch. See [Live Share](features/live-share.md#browser-guests-and-the-tunnel-provider).
 
 Records live in `share/links/` under the Crtalo data folder, with owner-only permissions. The service serves active links from one endpoint key in `share/endpoint.key` (see [privacy](privacy.md)); it re-reads the link records every 15 seconds, so a change written directly to disk comes online without a restart. A record that is a symlink, is larger than 64 KiB, or is readable by other users is ignored and reported. Expired links stay on disk for 30 days so `crtalo share renew ID` can bring the same link back, then they are purged.
 

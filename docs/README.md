@@ -4,7 +4,7 @@
 
 Every Crtalo page in one place. If you are new, start with [Installing Crtalo](install.md), then the [feature tour](features.md).
 
-Pages describe the current build. Features added after the latest published release (0.14.0) are marked unreleased where the version matters; see [CHANGELOG.md](../CHANGELOG.md) for what is in each release and what is still Unreleased.
+Pages describe the current build. The latest published release is 0.16.2; features added after it (the Dec 19 shape-pack, UML, diagram-block, smart-grid/flow, narration, blur/pixelate, projects and browser-viewer work) are unreleased until the next tag and are listed under Unreleased in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Using
 

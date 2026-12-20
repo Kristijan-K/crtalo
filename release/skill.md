@@ -104,7 +104,7 @@ If selftest fails, it prints one next step. Do that step, then run selftest agai
 
 The Crtalo drawing tool, `script`, appears in a new chat (it is the only tool the service lists). In OpenCode, run /reload instead. Chats that were already open keep their old tool list, so tell the person this plainly.
 
-After that, the crtalo skill loads by itself for requests to draw, sketch, make a flowchart, swimlane or architecture diagram, an ERD, a chart, a timeline, an annotated screenshot, or a replay video.
+After that, the crtalo skill loads by itself for requests to draw, sketch, make a flowchart, swimlane or architecture diagram, a shape-pack diagram, a UML class/sequence diagram, a Mermaid/D2 diagram block, an ERD, a chart, a timeline, an annotated screenshot, or a replay video (including narrated MP4/GIF). External chats draw editable art and export PNG previews; they do not generate raster images directly (`canvas.generate_image` is editor Ask AI only).
 
 ## 6. Everyday commands
 
@@ -114,6 +114,8 @@ crtalo update                # install the newest release
 crtalo rollback              # go back to the version before the last update
 crtalo doctor                # check the installation
 crtalo share list            # persistent Live Share links (docs/cli.md)
+crtalo share create FILE --view-only  # native persistent link, view-only guests
+crtalo pack list             # installed shape packs (333 bundled shapes in 10 packs)
 crtalo service status        # also: restart, stop
 crtalo uninstall             # remove the program; keeps settings, never deletes drawings
 crtalo merge <ours> <theirs>... # merge copies back into their drawing, in turn; exit 1 when conflicts are left
@@ -124,6 +126,7 @@ crtalo merge <ours> <theirs>... # merge copies back into their drawing, in turn;
 - Linux is tested. macOS and Windows are built by CI, but they have had less testing.
 - No Linux arm64 build and no musl build (Alpine) yet.
 - The AI panel in the app is optional. Drawing works offline, with no model.
+- There is no `crtalo.share` script function. Browser (web) guests for a persistent link are enabled only from the persistent-share UI, are always view-only, and are served from the service's loopback listener unless the owner explicitly publishes that address through OpenTunnel.
 
 ## 8. Links
 

@@ -442,6 +442,8 @@ fn built_in(tutorial_id: &str) -> Document {
         "insert-shapes" => insert_shapes(tutorial_id),
         "connectors-bind" => connectors(tutorial_id),
         "connector-ends" => connector_ends(tutorial_id),
+        "shape-packs" => shape_packs(tutorial_id),
+        "smart-grid-flow" => smart_grid_flow(tutorial_id),
         "ui-components" => ui_components(tutorial_id),
         "align-distribute" => align_distribute(tutorial_id),
         "select-nudge" => select_nudge(tutorial_id),
@@ -455,6 +457,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "charts" => charts(tutorial_id),
         "code-cards" => code_cards(tutorial_id),
         "markdown-notes" => markdown_notes(tutorial_id),
+        "uml-diagrams" => uml_diagrams(tutorial_id),
         "paste-anything" => paste_anything(tutorial_id),
         "smart-import" => smart_import(tutorial_id),
         "import-ai-redraw" => import_ai_redraw(tutorial_id),
@@ -481,6 +484,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "replay-drawing" => replay_drawing(tutorial_id),
         "present" => present(tutorial_id),
         "frames-scenes" => frames_scenes(tutorial_id),
+        "narrated-video" => narrated_video(tutorial_id),
         "export-drawing" => export_drawing(tutorial_id),
         "export-replay" => export_replay(tutorial_id),
         "headless-export" => headless_export(tutorial_id),
@@ -489,6 +493,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "autosave-recovery" => autosave_recovery(tutorial_id),
         "live-share" => live_share(tutorial_id),
         "persistent-share" => persistent_share(tutorial_id),
+        "web-sharing" => web_sharing(tutorial_id),
         "live-connections" => live_connections(tutorial_id),
         "chat-mcp" => chat_mcp(tutorial_id),
         "live-window" => live_window(tutorial_id),
@@ -1040,6 +1045,189 @@ fn connector_ends(id: &str) -> Document {
     d
 }
 
+fn shape_packs(id: &str) -> Document {
+    let mut d = base("Shape packs & stencils");
+    ui_input(
+        &mut d,
+        &id_of(id, "search"),
+        60.0,
+        78.0,
+        520.0,
+        42.0,
+        "Search 333 shapes · 10 packs",
+    );
+    for (i, name) in ["Flowchart", "BPMN", "UML", "AWS", "GCP"]
+        .iter()
+        .enumerate()
+    {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("chip-{i}")),
+            60.0 + i as f32 * 104.0,
+            136.0,
+            92.0,
+            34.0,
+            "#f1f3f5",
+            "#adb5bd",
+            name,
+        );
+    }
+    diamond(
+        &mut d,
+        &id_of(id, "decision"),
+        70.0,
+        190.0,
+        150.0,
+        96.0,
+        "Decision",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "gateway"),
+        250.0,
+        200.0,
+        150.0,
+        76.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Gateway",
+    );
+    database(&mut d, &id_of(id, "pod"), 430.0, 200.0, 150.0, 76.0, "Pod");
+    boxed(
+        &mut d,
+        &id_of(id, "change-shape"),
+        60.0,
+        300.0,
+        320.0,
+        44.0,
+        "#e5dbff",
+        "#9775fa",
+        "Change shape… keeps bindings",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        60.0,
+        356.0,
+        520.0,
+        "Click or drag to place · Picture / Ink for icons",
+        13.0,
+    );
+    d
+}
+
+fn smart_grid_flow(id: &str) -> Document {
+    let mut d = base("Smart grid & flow");
+    boxed(
+        &mut d,
+        &id_of(id, "start"),
+        60.0,
+        120.0,
+        130.0,
+        80.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Start",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "obstacle"),
+        270.0,
+        110.0,
+        140.0,
+        100.0,
+        "#fff3bf",
+        "#f08c00",
+        "Box",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "end"),
+        490.0,
+        120.0,
+        110.0,
+        80.0,
+        "#d3f9d8",
+        "#2f9e44",
+        "End",
+    );
+    stroke(
+        &mut d,
+        &id_of(id, "route"),
+        &[
+            [190.0, 160.0],
+            [230.0, 160.0],
+            [230.0, 90.0],
+            [450.0, 90.0],
+            [450.0, 160.0],
+            [490.0, 160.0],
+        ],
+        Brush::Ink,
+        "#1971c2",
+        3.0,
+    );
+    for i in 0..5 {
+        ellipse(
+            &mut d,
+            &id_of(id, &format!("dot-{i}")),
+            250.0 + i as f32 * 36.0,
+            84.0,
+            12.0,
+            12.0,
+            "#1971c2",
+            "#1971c2",
+        );
+    }
+    arrow(
+        &mut d,
+        &id_of(id, "into-end"),
+        [450.0, 160.0],
+        [490.0, 160.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "smart-label"),
+        60.0,
+        228.0,
+        520.0,
+        "Smart grid · elbow around the box",
+        13.0,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "bridge"),
+        60.0,
+        262.0,
+        250.0,
+        40.0,
+        "#f1f3f5",
+        "#adb5bd",
+        "Bridge / Gap at crossings",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "stills"),
+        330.0,
+        262.0,
+        250.0,
+        40.0,
+        "#f1f3f5",
+        "#adb5bd",
+        "Stills: no particles",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        60.0,
+        322.0,
+        520.0,
+        "Flow: dots · dashes · comet · pulse in motion only",
+        13.0,
+    );
+    d
+}
+
 fn ui_components(id: &str) -> Document {
     let mut d = base("UI components");
     ui_card(
@@ -1267,6 +1455,141 @@ fn view_pan_zoom(id: &str) -> Document {
         336.0,
         500.0,
         "Space+drag pans · Ctrl+scroll zooms · F fits the page.",
+        13.0,
+    );
+    d
+}
+
+fn uml_diagrams(id: &str) -> Document {
+    let mut d = base("UML diagrams");
+    boxed(
+        &mut d,
+        &id_of(id, "customer"),
+        60.0,
+        80.0,
+        150.0,
+        44.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Customer",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "generalization"),
+        [135.0, 124.0],
+        [135.0, 168.0],
+        Arrowhead::TriangleOpen,
+    );
+    text(
+        &mut d,
+        &id_of(id, "gen-label"),
+        220.0,
+        118.0,
+        300.0,
+        "hollow triangle = generalization",
+        13.0,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "order-head"),
+        60.0,
+        170.0,
+        240.0,
+        40.0,
+        "#d0ebff",
+        "#1971c2",
+        "Order",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "order-attrs"),
+        60.0,
+        210.0,
+        240.0,
+        44.0,
+        "#ffffff",
+        "#adb5bd",
+        "- total: Money",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "order-ops"),
+        60.0,
+        254.0,
+        240.0,
+        44.0,
+        "#ffffff",
+        "#adb5bd",
+        "place(): Receipt",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "user"),
+        360.0,
+        80.0,
+        110.0,
+        36.0,
+        "#e7f5ff",
+        "#1971c2",
+        "User",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "system"),
+        500.0,
+        80.0,
+        110.0,
+        36.0,
+        "#fff3bf",
+        "#f08c00",
+        "System",
+    );
+    stroke(
+        &mut d,
+        &id_of(id, "lifeline-user"),
+        &[[415.0, 116.0], [415.0, 285.0]],
+        Brush::Pencil,
+        "#868e96",
+        2.0,
+    );
+    stroke(
+        &mut d,
+        &id_of(id, "lifeline-system"),
+        &[[555.0, 116.0], [555.0, 285.0]],
+        Brush::Pencil,
+        "#868e96",
+        2.0,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "message"),
+        [415.0, 150.0],
+        [555.0, 150.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "message-label"),
+        415.0,
+        162.0,
+        200.0,
+        "placeOrder()",
+        13.0,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "reply"),
+        [555.0, 200.0],
+        [415.0, 200.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "pack-hint"),
+        60.0,
+        330.0,
+        540.0,
+        "UML pack · use case / state / activity shapes + lanes",
         13.0,
     );
     d
@@ -1568,45 +1891,65 @@ fn smart_import(id: &str) -> Document {
 
 fn paste_diagrams(id: &str) -> Document {
     let mut d = base("Paste diagrams");
-    boxed(
+    code_card(
         &mut d,
-        &id_of(id, "a"),
+        &id_of(id, "mermaid"),
+        60.0,
         90.0,
+        240.0,
         120.0,
-        150.0,
-        80.0,
-        "#e7f5ff",
-        "#1971c2",
-        "Source",
-    );
-    boxed(
-        &mut d,
-        &id_of(id, "b"),
-        400.0,
-        120.0,
-        150.0,
-        80.0,
-        "#fff3bf",
-        "#f08c00",
-        "Diagram",
+        "flowchart.mmd",
+        "flowchart LR\n  A[Start] --> B[Done]\n",
+        "mermaid",
     );
     arrow(
         &mut d,
         &id_of(id, "link"),
-        [240.0, 160.0],
-        [400.0, 160.0],
+        [300.0, 150.0],
+        [340.0, 150.0],
         Arrowhead::Arrow,
     );
-    code_card(
+    boxed(
         &mut d,
-        &id_of(id, "mermaid"),
-        90.0,
+        &id_of(id, "block"),
+        340.0,
+        95.0,
         240.0,
-        460.0,
-        100.0,
-        "flowchart.mmd",
-        "flowchart LR\n  A[Source] --> B[Diagram]\n",
-        "mermaid",
+        70.0,
+        "#e5dbff",
+        "#6741d9",
+        "Diagram block · default",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "shapes"),
+        340.0,
+        185.0,
+        240.0,
+        60.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Shapes · explicit loose shapes",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        60.0,
+        275.0,
+        540.0,
+        "Default: one editable block · Shapes only when chosen",
+        13.0,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "uml"),
+        60.0,
+        320.0,
+        540.0,
+        40.0,
+        "#fff3bf",
+        "#f08c00",
+        "Also offered: UML classes · UML sequence",
     );
     d
 }
@@ -2050,6 +2393,15 @@ fn ai_panel(id: &str) -> Document {
         Arrowhead::Arrow,
     );
     sparkle(&mut d, &id_of(id, "spark"), 500.0, 70.0, 18.0);
+    text(
+        &mut d,
+        &id_of(id, "generate-note"),
+        70.0,
+        300.0,
+        500.0,
+        "Ask AI only: generate a picture when asked",
+        13.0,
+    );
     d
 }
 
@@ -2493,6 +2845,80 @@ fn frames_scenes(id: &str) -> Document {
     d
 }
 
+fn narrated_video(id: &str) -> Document {
+    let mut d = base("Narrate a video");
+    for (i, label) in ["Scene 1", "Scene 2", "Scene 3"].iter().enumerate() {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("scene-{i}")),
+            60.0 + i as f32 * 190.0,
+            100.0,
+            150.0,
+            70.0,
+            "#e7f5ff",
+            "#1971c2",
+            label,
+        );
+    }
+    arrow(
+        &mut d,
+        &id_of(id, "to-scene-2"),
+        [210.0, 135.0],
+        [250.0, 135.0],
+        Arrowhead::Arrow,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-scene-3"),
+        [400.0, 135.0],
+        [440.0, 135.0],
+        Arrowhead::Arrow,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "caption-cue"),
+        60.0,
+        200.0,
+        480.0,
+        44.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Caption cue · spoken narration",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "mp4"),
+        60.0,
+        262.0,
+        230.0,
+        44.0,
+        "#d3f9d8",
+        "#2f9e44",
+        "MP4 · audio + captions",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "files"),
+        310.0,
+        262.0,
+        230.0,
+        44.0,
+        "#d3f9d8",
+        "#2f9e44",
+        ".srt / .vtt files",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        60.0,
+        330.0,
+        540.0,
+        "GIF · burned captions only — notes never exported",
+        13.0,
+    );
+    d
+}
+
 fn export_drawing(id: &str) -> Document {
     let mut d = base("Export a drawing");
     boxed(
@@ -2566,8 +2992,19 @@ fn export_replay(id: &str) -> Document {
         80.0,
         280.0,
         500.0,
-        "Export a video of the replay, with the pen cursor.",
+        "Export a video of the replay — flow, narration and captions where set.",
         13.0,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "narration-captions"),
+        80.0,
+        322.0,
+        300.0,
+        40.0,
+        "#d3f9d8",
+        "#2f9e44",
+        "Narration · captions",
     );
     d
 }
@@ -2617,6 +3054,17 @@ fn file_dialog(id: &str) -> Document {
         42.0,
         "~/Drawings",
     );
+    boxed(
+        &mut d,
+        &id_of(id, "project-badge"),
+        140.0,
+        252.0,
+        220.0,
+        40.0,
+        "#e5dbff",
+        "#6741d9",
+        "Crtalo project · 12 drawings",
+    );
     ui_button(
         &mut d,
         &id_of(id, "open"),
@@ -2625,6 +3073,28 @@ fn file_dialog(id: &str) -> Document {
         120.0,
         40.0,
         "Open",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "open-drawings"),
+        140.0,
+        302.0,
+        180.0,
+        36.0,
+        "#ffffff",
+        "#adb5bd",
+        "Open drawings",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "projects"),
+        110.0,
+        358.0,
+        140.0,
+        34.0,
+        "#f1f3f5",
+        "#adb5bd",
+        "Projects",
     );
     d
 }
@@ -2902,22 +3372,31 @@ fn mcp_tools(id: &str) -> Document {
     boxed(
         &mut d,
         &id_of(id, "agent"),
-        70.0,
-        140.0,
-        160.0,
-        110.0,
+        60.0,
+        150.0,
+        150.0,
+        90.0,
         "#fff3bf",
         "#f08c00",
         "Agent",
     );
-    for (i, name) in ["draw", "revise", "look", "export"].iter().enumerate() {
+    for (i, name) in [
+        "script",
+        "packs · UML",
+        "smart grid · flow",
+        "look",
+        "export",
+    ]
+    .iter()
+    .enumerate()
+    {
         boxed(
             &mut d,
             &id_of(id, &format!("tool-{i}")),
-            360.0,
-            104.0 + i as f32 * 62.0,
-            170.0,
-            48.0,
+            330.0,
+            90.0 + i as f32 * 54.0,
+            200.0,
+            42.0,
             "#e7f5ff",
             "#1971c2",
             name,
@@ -2926,9 +3405,18 @@ fn mcp_tools(id: &str) -> Document {
     arrow(
         &mut d,
         &id_of(id, "call"),
-        [230.0, 195.0],
-        [360.0, 160.0],
+        [210.0, 195.0],
+        [330.0, 120.0],
         Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        60.0,
+        340.0,
+        540.0,
+        "Headless: editable art + PNG preview · no generate_image · no crtalo.share",
+        12.0,
     );
     d
 }
@@ -4431,6 +4919,109 @@ fn persistent_share(id: &str) -> Document {
     d
 }
 
+fn web_sharing(id: &str) -> Document {
+    let mut d = base("Share in a browser");
+    boxed(
+        &mut d,
+        &id_of(id, "drawing"),
+        60.0,
+        110.0,
+        150.0,
+        60.0,
+        "#f8f9fa",
+        "#adb5bd",
+        "Saved drawing",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-link"),
+        [210.0, 140.0],
+        [232.0, 140.0],
+        Arrowhead::Arrow,
+    );
+    frame(
+        &mut d,
+        &id_of(id, "link"),
+        234.0,
+        84.0,
+        190.0,
+        130.0,
+        "Persistent link",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "enable-browser"),
+        250.0,
+        120.0,
+        158.0,
+        36.0,
+        "#e5dbff",
+        "#6741d9",
+        "Enable browser…",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "native"),
+        250.0,
+        166.0,
+        158.0,
+        32.0,
+        "#ffffff",
+        "#adb5bd",
+        "Can edit · native",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-web"),
+        [424.0, 140.0],
+        [442.0, 140.0],
+        Arrowhead::Arrow,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "loopback"),
+        444.0,
+        100.0,
+        170.0,
+        44.0,
+        "#e7f5ff",
+        "#1971c2",
+        "127.0.0.1 · loopback",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "publish"),
+        444.0,
+        162.0,
+        170.0,
+        44.0,
+        "#fff3bf",
+        "#f08c00",
+        "Publish · OpenTunnel",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "view-only"),
+        444.0,
+        224.0,
+        170.0,
+        44.0,
+        "#d3f9d8",
+        "#2f9e44",
+        "always view only",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        60.0,
+        300.0,
+        540.0,
+        "Separate web secret · hidden layers shown · service stays on",
+        13.0,
+    );
+    d
+}
+
 fn live_connections(id: &str) -> Document {
     let mut d = base("Manage live connections");
     frame(
@@ -4744,6 +5335,75 @@ mod tests {
                     "Run AI redraw for this unit",
                     "0 / 8,000",
                     "Only this unit's sanitized text",
+                ],
+            ),
+            (
+                "shape-packs",
+                &[
+                    "333 shapes · 10 packs",
+                    "Flowchart",
+                    "BPMN",
+                    "UML",
+                    "Change shape…",
+                    "Picture / Ink",
+                ],
+            ),
+            (
+                "uml-diagrams",
+                &[
+                    "Order",
+                    "- total: Money",
+                    "placeOrder()",
+                    "hollow triangle = generalization",
+                    "UML pack · use case / state / activity",
+                ],
+            ),
+            (
+                "smart-grid-flow",
+                &[
+                    "Smart grid · elbow around the box",
+                    "Bridge / Gap at crossings",
+                    "Stills: no particles",
+                    "Flow: dots · dashes · comet · pulse in motion only",
+                ],
+            ),
+            (
+                "narrated-video",
+                &[
+                    "Caption cue · spoken narration",
+                    "MP4 · audio + captions",
+                    ".srt / .vtt files",
+                    "GIF · burned captions only — notes never exported",
+                ],
+            ),
+            (
+                "web-sharing",
+                &[
+                    "Enable browser…",
+                    "127.0.0.1 · loopback",
+                    "Publish · OpenTunnel",
+                    "always view only",
+                    "Separate web secret",
+                ],
+            ),
+            (
+                "paste-diagrams",
+                &[
+                    "Diagram block · default",
+                    "Shapes · explicit loose shapes",
+                    "Default: one editable block",
+                ],
+            ),
+            (
+                "file-dialog",
+                &["Crtalo project · 12 drawings", "Open drawings", "Projects"],
+            ),
+            (
+                "mcp-tools",
+                &[
+                    "script",
+                    "packs · UML",
+                    "no generate_image · no crtalo.share",
                 ],
             ),
         ];
