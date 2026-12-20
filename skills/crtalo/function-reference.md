@@ -4,7 +4,7 @@ This is the detailed reference for the functions called inside the single `scrip
 
 Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. See `scripting.md` for how a program is written, and `functions.md` for every function's signature and a runnable example.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.stencils`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.uml_edit`, `canvas.sequence_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.voices`, `crtalo.narration_plan`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.share.create`, `crtalo.share.list`, `crtalo.share.link`, `crtalo.share.pause`, `crtalo.share.resume`, `crtalo.share.revoke`, `crtalo.share.disable_web`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `crtalo.packs`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.stencils`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.diagram_edit`, `canvas.uml_edit`, `canvas.sequence_edit`, `canvas.diagram_source`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.voices`, `crtalo.narration_plan`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.share.create`, `crtalo.share.list`, `crtalo.share.link`, `crtalo.share.pause`, `crtalo.share.resume`, `crtalo.share.revoke`, `crtalo.share.disable_web`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `crtalo.packs`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`, `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.compile`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `canvas.documents`, `crtalo.merge.analyze`, `canvas.merge.begin`, `canvas.merge.look`, `canvas.merge.resolve`, `canvas.merge.status`, `canvas.merge.apply`, `canvas.merge.abort`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `canvas.savepoint`, `canvas.restore`, `canvas.diff`, `canvas.applyFixes`, `canvas.score`, `canvas.expect`, `canvas.spec.set`, `canvas.spec.get`, `canvas.spec.check`, `canvas.graph`, `canvas.texts`, `canvas.pixels`, `canvas.handoff`, `canvas.validate`, `canvas.help`.
 
 
 ## Rules for every call
@@ -294,7 +294,7 @@ Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "port"}` for a 
 
 Connector flow (`flow`): for a new arrow, `true` uses the defaults, `false` or omitting it leaves the connector still, and an object takes any of `look` (`dots` default, `dashes`, `comet`, `pulse`), `speed` (5–1000 world units per second, default 90), `spacing` (8–2000, default 36; `pulse` ignores it), `direction` (`forward` default, `reverse`, `both`), `color` (`#rrggbb` or a `$token`; default the connector's stroke colour), `size` (1–6, a multiple of the stroke width, default 2.2), `scenes` (up to 64 scene ids, each at most 128 characters) and `delay` (0–60 seconds, default 0). Unknown fields are refused with the list. In `revise` `style`, false removes flow and omitting `flow` leaves it unchanged. Flow animates in the editor, presentations and replays/videos; still exports and `canvas.look` never draw particles. In the editor every flow runs from the window clock and ignores `scenes` and `delay`. In presentations and scene replays/videos a flow with `scenes` runs only while one of those scenes is current, starting `delay` seconds after the scene's cue; without `scenes` it runs for the whole show after `delay`. A document replay starts a connector's flow after its pen reveal finishes, plus `delay`. Deleting a scene removes its id from flows, and a dangling scene id is dropped with a warning on save. In the app, **Flows in this scene…** on a selected Scenes panel row edits `flow.scenes` (empty means every scene; at least one scene must remain), and **Animate connector flow** freezes the editor and live presentations without changing live replays or video exports. `canvas.query` filters with `has_flow`, and `get_state` reports `flow` on connectors that have it.
 
-Smart grid (`smart_grid`): `true` on an arrow implies `route: 'elbow'` and rooms the connector orthogonally on a grid around shapes, with shared lanes for neighbouring routes. Options on the arrow (and in `canvas.revise` `style`): `grid_step` (0 uses the document grid; otherwise world units), `line_spacing` (space between parallel routes), `clearance` (distance kept from shapes and other routes), `avoid_crossings` (boolean), `pinned_segment` (`[[x1,y1],[x2,y2]]`, a horizontal or vertical segment in world units; `[]` clears an existing pin in `revise`; a manual drag releases it), and `line_jump` (`none`, `bridge` or `gap` — how an unavoidable crossing is distinguished). Setting `route` to `straight` or `curved` turns `smart_grid` off; editing, moving or undo/redo reroutes it automatically. This is connector routing only — it never moves boxes (use `canvas.auto_layout` for that).
+Smart grid (`smart_grid`): `true` on an arrow implies `route: 'elbow'` and routes the connector orthogonally on a grid around shapes, with shared lanes for neighbouring routes. Options on the arrow (and in `canvas.revise` `style`): `grid_step` (0 uses the document grid; otherwise world units), `line_spacing` (space between parallel routes), `clearance` (distance kept from shapes and other routes), `avoid_crossings` (boolean), `pinned_segment` (`[[x1,y1],[x2,y2]]`, a horizontal or vertical segment in world units; `[]` clears an existing pin in `revise`; a manual drag releases it), and `line_jump` (`none`, `bridge` or `gap` — how an unavoidable crossing is distinguished). Setting `route` to `straight` or `curved` turns `smart_grid` off; editing, moving or undo/redo reroutes it automatically. This is connector routing only — it never moves boxes (use `canvas.auto_layout` for that).
 
 Every shape and arrow is `clean` by default, in every mode; give `hand` on the call or on one shape for a hand-drawn diagram.
 
@@ -1041,3 +1041,125 @@ In a background script job it records the latest progress on the job record, whi
 | `look` | `true` to snapshot the draft as the progress picture; default false. |
 
 Answer: `ok: true`, `progress: true` in a background job (`step`, `note`, `at`, `revision`, `look`, and `image` when a snapshot was saved), or `progress: false` as a no-op. `look_error` is included when the snapshot could not be rendered; the step is still recorded.
+
+### `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.compile` and `crtalo.styles.set_default`
+
+Styles are written look guides (`styles.md`). `crtalo.style` and `crtalo.styles.list` are read-only and work in any run (headless, editor and live); `create`, `open`, `compile` and `set_default` are service-level runs.
+
+| Function | Arguments | Effect |
+|---|---|---|
+| `crtalo.style` | optional slug as text or `{slug}`; omitted returns the default style | Returns `{slug, name, builtin, markdown}`. |
+| `crtalo.styles.list` | none | Lists built-in and user styles with `slug`, `name`, `summary`, `compiled`, `stale`, `by`, `compiling`, `error`. |
+| `crtalo.styles.create` | `name` (required), optional `from` (`'default'` or another style's slug) | Creates a style board and opens it as a drawing. |
+| `crtalo.styles.open` | `slug` (required; refuses `default`) | Opens an existing user style board as a drawing. |
+| `crtalo.styles.compile` | `slug` (required; refuses `default`), optional `ai` (bool; `false` skips the AI pass) | Compiles the style board into `style.md` (rules pass always runs; AI pass runs in the background unless `ai: false`). |
+| `crtalo.styles.set_default` | `slug` (required) | Sets the default style returned by `crtalo.style()`. |
+
+### `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open` and `crtalo.templates.delete`
+
+Reusable full-canvas starter boards (`templates.md`). `crtalo.templates.list` is read-only and works in any run; the other three are service-level runs.
+
+| Function | Arguments | Effect |
+|---|---|---|
+| `crtalo.templates.list` | none | Lists saved templates (`slug`, `name`, `summary`, `elements`). |
+| `crtalo.templates.create` | `name` (required), optional `from` (slug), `summary` | Creates a template board (blank or copied from `from`) and opens it as a drawing. |
+| `crtalo.templates.open` | `slug` (required) | Opens an existing template board as a drawing to edit. |
+| `crtalo.templates.delete` | `slug` (required) | Deletes a template folder (refused while held by an active job or editor). |
+
+### `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare` and `crtalo.documents.discard`
+
+Smart Import document workflow. Start the service with `--import-root <folder>` (without it these return `import_disabled`). `inspect`, `prepare` and `discard` are service-level runs; `status` is read-only. Supports `.pptx`, `.pdf`, `.xlsx`, `.drawio`, `.vsdx`, `.docx`, `.odp`, `.ods`, `.excalidraw`, `.html`/`.htm`, `.json`, `.ipynb` and Marp `.md` (up to 64 MiB).
+
+| Function | Arguments | Effect |
+|---|---|---|
+| `crtalo.documents.inspect` | `id` (drawing id), `path` (absolute file inside `--import-root`) | Admits the document and starts probing; returns a `ticket`. |
+| `crtalo.documents.status` | `ticket`, optional `offset`, `limit` (1–100) | Returns state, issues, capabilities, units page and ready `plan` id. |
+| `crtalo.documents.prepare` | `ticket`, `selection` (1-based unit ordinals), optional `options` (`conversion`, `scenes`, `notes`, `pdf_mode`) | Freezes the selected units' automatic conversion into a `plan` for `canvas.documents`. |
+| `crtalo.documents.discard` | `ticket` | Releases a ticket and its plans. |
+
+### `canvas.documents`
+
+Drawing run: `canvas.documents(args)`. Imports a prepared Smart Import plan into the current drawing or inspects a unit's reference picture.
+
+| Argument | Meaning |
+|---|---|
+| `op` | `'reference'` (`plan`, `unit`) returns a unit's reference picture and objects when one was rendered; `'import'` adds the prepared plan as one undoable edit (whole-drawing run required when adding scenes). |
+| `plan` | Plan id returned by `crtalo.documents.prepare`. |
+| `unit` | 1-based unit ordinal (with `op: 'reference'`). |
+| `at`, `columns`, `on_frames` | Optional placement controls with `op: 'import'`. |
+
+### `crtalo.merge.analyze`
+
+Service-level read-only run: `crtalo.merge.analyze({ours, theirs})`.
+
+Reports what merging `theirs` into `ours` would be without modifying anything: `kind` (`three-way`, `two-way`, `matched` or `unrelated`), `disposition` (`adopt-blank`, `place-separate`, `clean-auto-apply` or `review-required`), `same_drawing`, `applied_count`, `conflicts_count` and `overlaps_count`.
+
+| Argument | Meaning |
+|---|---|
+| `ours`, `theirs` | Required. Each is a drawing id or an absolute path to a `.rune-canvas.json` file inside `--import-root` (paths need `--import-root`). |
+
+### `canvas.merge.begin`, `canvas.merge.look`, `canvas.merge.resolve`, `canvas.merge.status`, `canvas.merge.apply` and `canvas.merge.abort`
+
+Drawing-run three-way / two-way merge workflow. Clean, blank-canvas and unrelated merges auto-apply when `auto_apply` is `true` (default); conflicts stay pending until resolved and applied.
+
+| Function | Arguments | Effect |
+|---|---|---|
+| `canvas.merge.begin` | `from` (`{path}` inside `--import-root` or `{drawing}` id), optional `mode` (`auto`, `separate`, `compare`), `auto_apply` (bool, default `true`) | Starts a merge against this drawing. |
+| `canvas.merge.look` | `hunk` (1-based hunk number) | Returns a side-by-side base/ours/theirs crop picture of the hunk. |
+| `canvas.merge.resolve` | `hunk`, plus `take` (`ours`, `theirs`, `both`) or `elements` (replacement elements inside the hunk's box) | Resolves one conflict hunk. |
+| `canvas.merge.status` | none | Reports the pending merge source, unresolved hunks and summary. |
+| `canvas.merge.apply` | optional `unresolved` (`ours` or `theirs`) | Commits the pending merge as one revision and records lineage (refused while hunks are open unless `unresolved` is set). |
+| `canvas.merge.abort` | none | Drops the pending merge and leaves the drawing unchanged. |
+
+### `crtalo.jobs.script`, `crtalo.jobs.cancel` and `crtalo.jobs.list`
+
+Service-level background script jobs.
+
+| Function | Arguments | Effect |
+|---|---|---|
+| `crtalo.jobs.script` | `id` (drawing id), `revision` or `workspace`, `code` or `recipe`, plus optional `script` args | Starts a background script run and answers `{job, status}`. |
+| `crtalo.jobs.cancel` | job id as text, or `{job}` | Cancels a background drawing or workspace script run. |
+| `crtalo.jobs.list` | optional `id` (drawing id) | Read-only; lists up to 20 background script runs, newest first. |
+
+### `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete` and `crtalo.recipes.run`
+
+Service-level saved script recipes. `list` and `get` are read-only; `save`, `delete` and `run` are outside-effect service calls.
+
+| Function | Arguments | Effect |
+|---|---|---|
+| `crtalo.recipes.save` | `name` and `code` (required), optional `description`, `params` (schema), `test` (drawing id), `replace` (bool) | Validates and stores a reusable recipe. |
+| `crtalo.recipes.list` | none | Lists saved script recipes by name. |
+| `crtalo.recipes.get` | recipe name as text, or `{name}` | Returns a recipe's parameters and source code. |
+| `crtalo.recipes.delete` | recipe name as text, or `{name}` | Deletes a saved recipe. |
+| `crtalo.recipes.run` | `name`, `id` and `revision` (or `workspace`), optional `params` and `script` args | Starts a saved recipe as a background job. |
+
+### `crtalo.ask` and `crtalo.runs.list`
+
+Pause a drawing, workspace or background run to request a decision, then resume with `script {resume, answer}`.
+
+| Function | Arguments | Effect |
+|---|---|---|
+| `crtalo.ask` | `question`, optional `crops`, `findings`, `options`, `ttl_minutes` | Pauses the run with crop pictures and nothing saved until `script {resume, answer}` returns the answer to `await crtalo.ask(...)`. Refused in service-level, editor/live, preview and stale-revision runs. |
+| `crtalo.runs.list` | optional `id` (drawing id) | Read-only; lists paused runs with `run`, `id`, `kind`, `engine`, `workspace`, `question`, `created_at`, `expires_at`, `resumes`, `active_ms`, `last_refusal`, `count` and `max_paused_per_drawing`. |
+
+### `canvas.savepoint`, `canvas.restore`, `canvas.diff`, `canvas.applyFixes`, `canvas.score`, `canvas.expect`, `canvas.spec.set`, `canvas.spec.get`, `canvas.spec.check`, `canvas.graph`, `canvas.texts`, `canvas.pixels`, `canvas.handoff`, `canvas.validate` and `canvas.help`
+
+Drawing-run validation and self-correction toolkit functions.
+
+| Function | Arguments | Effect |
+|---|---|---|
+| `canvas.savepoint` | none | Marks the run's draft and returns a savepoint id valid within this run. |
+| `canvas.restore` | `sp` (savepoint id) | Reverts the draft to that savepoint (dropping later savepoints). |
+| `canvas.diff` | `sp` (savepoint id) | Returns `{added, modified, deleted}` element ids since the savepoint. |
+| `canvas.applyFixes` | `findings` (from `canvas.inspect`), optional `{codes}` | Applies each finding's suggested fix; a failing fix does not stop the rest. |
+| `canvas.score` | optional `{weights}` | Returns one numeric quality score (lower is better) plus counts by code and severity. |
+| `canvas.expect` | `checks` (list of declarative checks) | Evaluates `ids_exist`, `arrow`, `no_codes`, `inside`, `colours_used`, `label_contains`; returns `{passed, checks}`. |
+| `canvas.spec.set` | `checks` (or `null` to clear) | Saves a checklist with the drawing; `canvas.finish` refuses until it passes. |
+| `canvas.spec.get` | none | Returns the saved checklist, or `null`. |
+| `canvas.spec.check` | none | Runs the saved checklist and returns `{passed, checks}`. |
+| `canvas.graph` | none | Returns diagram topology: nodes, edges, open/broken connectors, orphans, cycles and components. |
+| `canvas.texts` | none | Returns every label and text with its element id and bounding box. |
+| `canvas.pixels` | `crop`, optional `max_px` | Returns image statistics of a crop (ink coverage, bounds, colours, blank areas, contrast) without returning a picture. |
+| `canvas.handoff` | `question`, optional `crops`, `findings`, `tried` | Return from the program to end the run as `needs_decision` with pictures and context. |
+| `canvas.validate` | tool name and its arguments | Dry-runs one tool call on a copy of the draft and returns `{ok, problems, warnings}`. |
+| `canvas.help` | optional tool or function name | Lists callable functions, or returns one function's arguments and example. |

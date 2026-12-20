@@ -271,18 +271,29 @@ def check_elf(name: str, data: bytes, floor: tuple[int, int], report: Report) ->
 
 
 def check_viewer(label: str, names, report: Report) -> None:
-    """The browser viewer shipped with the program: web/index.html plus a .wasm under web/."""
+    """The browser viewer shipped with the program: web/index.html, .crtalo-viewer, and a top-level .wasm in web/."""
     norm = ["/" + name.replace("\\", "/").lstrip("./") for name in names]
     has_index = any(name.endswith("/web/index.html") for name in norm)
-    has_wasm = any(name.endswith(".wasm") and "/web/" in name for name in norm)
-    if has_index and has_wasm:
-        report.ok(f"{label}: browser viewer", "web/index.html plus a .wasm under web/")
+    has_marker = any(name.endswith("/web/.crtalo-viewer") for name in norm)
+    has_wasm = any(
+        "/web/" in name
+        and name.lower().endswith(".wasm")
+        and "/" not in name.rsplit("/web/", 1)[1]
+        for name in norm
+    )
+    if has_index and has_marker and has_wasm:
+        report.ok(
+            f"{label}: browser viewer",
+            "web/index.html, web/.crtalo-viewer, and a top-level .wasm in web/",
+        )
     else:
         missing = []
         if not has_index:
             missing.append("web/index.html")
+        if not has_marker:
+            missing.append("web/.crtalo-viewer")
         if not has_wasm:
-            missing.append("a .wasm under web/")
+            missing.append("a top-level .wasm in web/")
         report.fail(f"{label}: browser viewer", f"missing {', '.join(missing)}")
 
 
@@ -472,14 +483,25 @@ def check_dmg_on_macos(path: Path, version: str | None, want_arch: str, report: 
                 report.ok(f"{label}: Info.plist", "executable, version and icon agree")
 
             viewer = app / "Contents" / "Resources" / "web"
-            if (viewer / "index.html").is_file() and any(
-                entry.suffix.lower() == ".wasm" for entry in viewer.iterdir()
-            ):
+            marker = viewer / ".crtalo-viewer"
+            has_marker = marker.is_file() and not marker.is_symlink()
+            has_wasm = viewer.is_dir() and any(
+                entry.is_file() and entry.suffix.lower() == ".wasm"
+                for entry in viewer.iterdir()
+            )
+            if (viewer / "index.html").is_file() and has_marker and has_wasm:
                 report.ok(f"{label}: bundle browser viewer",
-                          "Contents/Resources/web holds index.html plus a .wasm")
+                          "Contents/Resources/web holds index.html, .crtalo-viewer and a top-level .wasm")
             else:
+                missing = []
+                if not (viewer / "index.html").is_file():
+                    missing.append("index.html")
+                if not has_marker:
+                    missing.append(".crtalo-viewer")
+                if not has_wasm:
+                    missing.append("a top-level .wasm")
                 report.fail(f"{label}: bundle browser viewer",
-                            "Contents/Resources/web has no index.html + .wasm")
+                            f"Contents/Resources/web missing {', '.join(missing)}")
 
             arch = macho_arch(binary.read_bytes()[:64 * 1024])
             if arch == want_arch:

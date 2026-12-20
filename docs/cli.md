@@ -27,6 +27,16 @@ Environment variables:
 | `CRTALO_SCRIPT=0` | Turn scripting off. Scripting is on by default; the off values are `0`, `false`, `off` and `no`. With it off the headless `script` tool still lists, and every call fails with that reason: nothing falls back to direct tools. Ask AI's `script` tool follows the same setting (the editor's Automation panel is hidden in this build) |
 | `CRTALO_SCRIPT_ENGINE=ts\|rust` | Select the script engine explicitly (default: TS sidecar if Bun 1.4+ or Node 24+ is found, else Rust) |
 | `CRTALO_SCRIPT_RUNTIME=PATH` | Override the JS runtime executable used for the TS script engine |
+| `CRTALO_HOME=DIR` | Isolate Crtalo's config, data, cache and launcher folders under `DIR` (useful for tests or parallel installs) |
+| `CRTALO_PROJECT_INDEX=FILE` | Override the shared `projects.json` index file used by the Projects explorer and `Ctrl+O` badges |
+| `CRTALO_TEMPLATE_DIR=DIR` | Override the global templates folder (default: `<data dir>/templates`) |
+| `CRTALO_STYLE_DIR=DIR` | Override the styles folder (default: `<data dir>/styles`) |
+| `CRTALO_WEB_PROVIDER=opentunnel\|off` | Tunnel provider for publishing browser Live Share links. Unset defaults to OpenTunnel (nothing is published until an explicit **Publish** or `tunnel: true`); `off` disables publishing service-wide |
+| `CRTALO_WEB_DIR=DIR` | Override the built browser viewer folder served by the service's loopback web listener |
+| `CRTALO_WEB_ORIGIN=URL` | Exact public origin presented by a tunnel for the browser viewer listener |
+| `CRTALO_WEB_API=URL` | Override the OpenTunnel provider API endpoint |
+| `CRTALO_WEB_PROFILE_DIR=DIR` | Override the OpenTunnel host profile directory |
+| `CRTALO_WEB_BIND=ADDR` | Loopback socket address for the browser viewer listener (default: an ephemeral loopback port) |
 
 ## Merging drawings
 
@@ -49,6 +59,18 @@ Parameterized PsychoScript templates for common diagrams, slides and dashboards.
 | `crtalo recipes resolve <id> [--params JSON\|@FILE]` | Render a recipe with parameters into a runnable PsychoScript program |
 | `crtalo recipes thumbs [--out DIR]` | Export SVG preview thumbnails for recipes |
 | `crtalo recipes import <FILE>` | Install a user recipe into Crtalo's data folder |
+
+## Shape packs
+
+Manage local shape packs (bundled and user). Pack files are local; nothing is downloaded. See [shape packs](features/shape-packs.md).
+
+| Command | Effect |
+|---|---|
+| `crtalo pack validate FILE` | Validate a pack file without installing it |
+| `crtalo pack install FILE` | Validate and install a user pack |
+| `crtalo pack remove ID` | Remove an installed user pack |
+| `crtalo pack list [--json]` | List bundled and user packs (plus any broken user packs) with source, enabled state and shape count |
+| `crtalo pack build --svg-dir DIR --id ID --name NAME [--license NAME --license-url URL --attribution TEXT] [--categories-from dirs\|prefix] [--keywords-from filename] -o OUT` | Build a pack file from a directory of SVG assets |
 
 ## Persistent Live Share links
 

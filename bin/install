@@ -6,12 +6,13 @@
 # target/web that is still fresh is then installed as-is; a missing or stale one warns instead).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# The browser viewer is built fresh by default, before the native build, so a missing
-# prerequisite (wasm32 target, wasm-bindgen-cli -- scripts/web-build.sh installs both)
-# fails before anything is replaced. `crtalo install` then copies target/web beside the
-# installed program, where the service finds it; see src/install/mod.rs.
+# Build the native release first so Cargo fetches the pinned Rune checkout that
+# scripts/web-build.sh searches under ~/.cargo/git/checkouts/rune-*. Then build
+# the browser viewer fresh by default (scripts/web-build.sh installs wasm32 and
+# wasm-bindgen-cli when missing), before `crtalo install` copies target/web beside
+# the installed program where the service finds it; see src/install/mod.rs.
+cargo build --locked --release
 if [[ -z "${CRTALO_SKIP_WEB_VIEWER:-}" ]]; then
     scripts/web-build.sh
 fi
-cargo build --locked --release
 target/release/crtalo install --from-checkout "$PWD" "$@"

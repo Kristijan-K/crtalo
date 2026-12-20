@@ -21,6 +21,7 @@ Use this reference for where boxes, lanes, frames and text sit relative to each 
 | Re-lay-out elements already in the drawing (lanes, locks, groups and bound connectors respected) | `canvas.auto_layout`; `preview: true` plans without spending a revision |
 | Move, scale, rotate or restyle specific elements | `canvas.revise` |
 | Move a lane (its children follow) or change lane membership | `canvas.revise` `move` on the lane; `canvas.diagram` `parents` for membership, `lanes` for stack order |
+| Route elbow arrows orthogonally around boxes and separate parallel runs | `smart_grid: true` on `canvas.shapes` arrows or `canvas.revise` `style` (`grid_step`, `line_spacing`, `clearance`, `avoid_crossings`, `pinned_segment`, `line_jump`: `none`/`bridge`/`gap`) |
 
 Rules that prevent most layout damage:
 
@@ -51,6 +52,7 @@ canvas.layout_align({ ids: ['step0', 'step1', 'step2'], mode: 'row', gap: 80 });
 - Lanes come first in a `canvas.shapes` list so they sit behind their contents. Every child sets `parent` to its lane id; arrows are never children of a lane.
 - A horizontal lane's label sits in a header stripe about 150 units wide at its left. Start children to the right of it (a lane at x 40 takes children from about x 260). See `architecture.md`.
 - Frames and scenes are containers for presentation, not decoration: keep each slide's title, body and any graphic inside its frame rectangle with the same margins on every slide (see `presentations.md`). Do not let a slide's content spill into the gap between frames.
+- Spatial containment and frame adoption: moving a frame or lane carries the elements placed inside it (unlocked shapes fully contained in a frame move with it unless detached). Place containers behind their contents and keep arrows unparented so cross-container routes stay free.
 - An element belongs to the lowest-numbered scene containing its centre. Keep centres well inside their scene and scenes apart, or elements will be assigned to the wrong slide.
 
 ## Final alignment pass

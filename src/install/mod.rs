@@ -306,7 +306,7 @@ pub(crate) fn find_viewer_assets(source: &Path) -> Option<PathBuf> {
 }
 
 /// Whether two paths name the same folder, through `..` components and symlinks when both exist.
-fn same_dir(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_dir(a: &Path, b: &Path) -> bool {
     let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     canonical(a) == canonical(b)
 }
@@ -320,7 +320,7 @@ pub(crate) const VIEWER_MARKER_CONTENT: &str =
     "Installed by Crtalo for the browser viewer. Safe for Crtalo to replace or remove.\n";
 
 /// Whether `dir` is a folder Crtalo installed as the browser viewer: a real folder (not a
-/// symlink) carrying the ownership marker with its expected content.
+/// symlink) carrying a regular non-symlink ownership marker file with its expected content.
 pub(crate) fn is_owned_viewer_dir(dir: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(dir) else {
         return false;
@@ -328,8 +328,14 @@ pub(crate) fn is_owned_viewer_dir(dir: &Path) -> bool {
     if !meta.is_dir() || meta.file_type().is_symlink() {
         return false;
     }
-    fs::read_to_string(dir.join(VIEWER_MARKER))
-        .is_ok_and(|text| text.trim() == VIEWER_MARKER_CONTENT.trim())
+    let marker = dir.join(VIEWER_MARKER);
+    let Ok(marker_meta) = fs::symlink_metadata(&marker) else {
+        return false;
+    };
+    if !marker_meta.is_file() || marker_meta.file_type().is_symlink() {
+        return false;
+    }
+    fs::read_to_string(&marker).is_ok_and(|text| text.trim() == VIEWER_MARKER_CONTENT.trim())
 }
 
 /// Where the viewer is installed outside an app bundle: Crtalo's data folder (`<data>/web`)
@@ -401,9 +407,10 @@ fn install_viewer_dir(source: &Path, dest: &Path) -> Result<(), String> {
     copy_viewer_dir_marked(source, dest, true)
 }
 
-/// Whether a checkout build's viewer predates the checkout's sources: any file under `src/` or
-/// `web/`, or `Cargo.toml`/`Cargo.lock` itself, newer than the viewer's `index.html`. This is
-/// the staleness guard the old `bin/install` shell copy applied before installing `target/web`.
+/// Whether a checkout build's viewer predates the checkout's sources: any file under `src/`,
+/// `web/` or `assets/packs/`, or `Cargo.toml`/`Cargo.lock` itself, newer than the viewer's
+/// `index.html`. This is the staleness guard the old `bin/install` shell copy applied before
+/// installing `target/web`.
 fn is_stale_for_checkout(checkout: &Path, viewer: &Path) -> bool {
     let Some(index_time) = fs::metadata(viewer.join("index.html"))
         .and_then(|m| m.modified())
@@ -414,6 +421,7 @@ fn is_stale_for_checkout(checkout: &Path, viewer: &Path) -> bool {
     let sources = [
         checkout.join("src"),
         checkout.join("web"),
+        checkout.join("assets").join("packs"),
         checkout.join("Cargo.toml"),
         checkout.join("Cargo.lock"),
     ];

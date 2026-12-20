@@ -1342,3 +1342,37 @@ fn to_an_unpublished_release_is_refused_with_a_source_too() {
         "planned a source build: {calls:?}"
     );
 }
+
+#[test]
+fn source_viewer_build_stages_the_viewer_beside_target_and_warns_on_failure() {
+    let root = scratch("source-viewer");
+    let build_dir = root.join("checkout");
+    let target = root.join("cache/target");
+    write(&build_dir.join("scripts/web-build.sh"), "#!/usr/bin/env bash\n");
+    write(&build_dir.join("target/web/index.html"), "fresh viewer");
+    write(&build_dir.join("target/web/crtalo_bg.wasm"), "wasm");
+    write(&target.join("web/index.html"), "old viewer");
+    write(&target.join("web/old.wasm"), "old wasm");
+
+    let script = Script::new(vec![("scripts/web-build.sh", ok("built"))]);
+    let mut buf = Vec::new();
+    let mut reporter = Reporter::new(false, &mut buf, None);
+    build_source_viewer(&build_dir, &target, None, &script, &mut reporter);
+
+    assert_eq!(
+        fs::read_to_string(target.join("web/index.html")).expect("staged page"),
+        "fresh viewer"
+    );
+    assert!(target.join("web/crtalo_bg.wasm").is_file());
+    assert!(!target.join("web/old.wasm").exists());
+
+    // On failure, stale target/web is cleared and the update warns instead of aborting.
+    let fail_script = Script::new(vec![("scripts/web-build.sh", failed("no wasm-bindgen"))]);
+    let mut warn_buf = Vec::new();
+    let mut warn_reporter = Reporter::new(false, &mut warn_buf, None);
+    build_source_viewer(&build_dir, &target, None, &fail_script, &mut warn_reporter);
+
+    assert!(!target.join("web").exists());
+    assert!(String::from_utf8_lossy(&warn_buf).contains("Could not rebuild the browser viewer"));
+    let _ = fs::remove_dir_all(root);
+}
