@@ -47,6 +47,9 @@ This is the look Crtalo draws in when no other style is named. It describes how 
 - Gaps between boxes are 60 to 120 units, about 130 where an arrow label sits in the gap.
 - Connected things share a row or column so their arrows run straight. Arrows do not cross boxes.
 - The strongest contrast marks the focal or required element; decoration stays quiet.
+- Pack stencils and UML shapes keep this look: one hand, the four hues above (or the pack's token colours mapped onto them), the same outline weight and label placement within a diagram — never a mix of photographic icons and hand shapes in one diagram. Use Picture look for faithful icons or Ink look for hand-drawn ones, but keep one look per diagram.
+- UML reads by convention: hollow triangle for generalization/realization, filled diamond for composition, hollow diamond for aggregation, dashed for dependency/realization; class compartments (name, attributes, operations) stay in that order with abstract names/members italic and static members underlined. Keep multiplicities beside the ends they belong to.
+- A still export must carry the meaning alone: connector flow and narration captions are motion/audio only, so the direction, order and wording they suggest are also readable in PNG/SVG/PDF from arrowheads, labels and scene text.
 
 ## Annotation
 - One contrasting colour for marks, `#e03131`, size 3 to 5. Steps are numbered in reading order.

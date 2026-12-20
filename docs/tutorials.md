@@ -40,16 +40,16 @@ Start here for the everyday path from a first mark to sharing a result:
 | First steps | 3 |
 | Everyday workflows | 9 |
 | Drawing & ink | 6 |
-| Shapes & connectors | 5 |
+| Shapes & connectors | 7 |
 | Select & arrange | 4 |
-| Insert & structure | 7 |
+| Insert & structure | 8 |
 | Paste & import | 6 |
 | Images & annotation | 9 |
 | AI & regions | 8 |
-| Replay & presentation | 3 |
+| Replay & presentation | 4 |
 | Export | 3 |
 | Files & recovery | 3 |
-| Share & collaborate | 3 |
+| Share & collaborate | 4 |
 | Chats & service | 7 |
 | Stamps & reuse | 2 |
 
@@ -74,7 +74,7 @@ Draw a mark, move around, undo, and find every shortcut.
 
 Open recent files, save safely, and keep images with the drawing.
 
-1. Click + beside File or press Ctrl+O. Pick a recent drawing or browse for another.
+1. Click + beside File or press Ctrl+O. Pick a recent drawing or browse for another; project folders are badged with their drawing count, and the Projects explorer lists every indexed project.
 2. Click a numbered pill or press Ctrl+1–9. The active drawing’s name appears below.
 3. Cycle with Ctrl+Tab or Ctrl+Shift+Tab. Each drawing keeps its edits, undo history and zoom.
 4. Toggle Open images beside File to switch by thumbnail. A dot marks unsaved edits.
@@ -324,9 +324,10 @@ Add rectangles, ellipses, text, notes, and frames fast.
 1. Press R for a rectangle, O for an ellipse, or G for a diamond.
 2. Press T for text, S for a sticky note, or F for a frame.
 3. A key places it at the pointer; drag with the tool to size it.
-4. Double-click to edit the label, or Ctrl+E for a source-backed item.
+4. Double-click to edit the label, or Ctrl+E for a source-backed item such as a diagram block or UML class.
+5. For pack shapes open Insert ▾ → Shapes (/ then S): 333 shapes in 10 packs, click or drag to place (see Shape packs & stencils).
 
-**Keywords:** shape, rectangle, ellipse, diamond, text, sticky, note, frame, insert, tool
+**Keywords:** shape, rectangle, ellipse, diamond, text, sticky, note, frame, insert, tool, shape packs, stencils
 
 ### Bound lines & arrows
 
@@ -337,7 +338,7 @@ Draw lines and arrows that stay attached when shapes move.
 1. Press A for an arrow or L for a line.
 2. Drag from start to end, or click the start and then the end.
 3. Shapes that can bind are outlined; Esc cancels the connector.
-4. Bound ends follow their shape and can attach to one table row.
+4. Bound ends follow their shape and can attach to one table row or a named pack port; elbow some with Smart grid, and add flow where direction matters.
 
 **Keywords:** arrow, line, connector, bind, binding, route, elbow, start, end, attach
 
@@ -351,8 +352,39 @@ Choose plain arrowheads or ERD one-and-many ends.
 2. Set ARROW START and ARROW END to None, an arrow, or a mark.
 3. For ERD, choose 0..1, 1, 0..*, or 1..* ends.
 4. Drop an end on an ERD field row to bind it to that field.
+5. For UML, pick a relationship preset: hollow generalization/realization triangles, filled or hollow diamonds, and multiplicity text at each end.
 
 **Keywords:** cardinality, arrowhead, one, many, 0..1, 1..*, ERD, relationship, connector, end
+
+### Shape packs & stencils
+
+**ID** `shape-packs` · **Shortcut** — · **Icon** `packs`
+
+Place from 333 bundled shapes in 10 packs, with ports that arrows bind to.
+
+1. Open Insert ▾ → Shapes (/ then S), or the command palette's Shapes…: search all enabled packs live and narrow with pack chips.
+2. Bundled packs are Flowchart, BPMN, C4, Network, Cloud, Kubernetes, AWS, Azure, GCP and UML — 333 original shapes between them.
+3. Click a tile to place it, drag it onto the canvas, star favourites, and switch an icon between Picture and Ink look in the panel.
+4. Change shape… swaps the selected shape, icon, rect, ellipse or diamond in place, keeping its label, size, style and connections.
+5. Arrows bind to named ports (from {id, port}); a placed shape keeps its own outline and ports even in another project.
+6. From a program: search canvas.stencils({query}), place kind 'shape' with stencil 'pack/id', and list packs with crtalo.packs().
+
+**Keywords:** shape packs, packs, stencils, stencil, flowchart, bpmn, kubernetes, aws, azure, gcp, c4, network, cloud, ports, search
+
+### Smart grid & connector flow
+
+**ID** `smart-grid-flow` · **Shortcut** — · **Icon** `flow`
+
+Route elbows around boxes on a grid, and animate direction along connectors in motion only.
+
+1. Select an elbow connector and turn on Smart grid in the style panel; it implies elbow routing and leaves other drawings unchanged until enabled.
+2. Set the grid step, line spacing, shape clearance and corner radius; neighbouring routes share lanes instead of piling up.
+3. Pin a segment by dragging it (drag again to release), and choose Bridge or Gap so unavoidable crossings stay readable.
+4. Add flow to a connector (dots, dashes, comet or pulse; speed, direction and colour follow the line) to show which way things move.
+5. Flow animates in the editor, presentations, replays and MP4/GIF, with per-scene gating and delay where scenes are used.
+6. PNG, SVG and PDF never draw flow particles, and stills match with flow on or off; in a program give arrows smart_grid/flow and export flow: false to still a video.
+
+**Keywords:** smart grid, routing, elbow, grid, clearance, pinned segment, bridge, gap, crossing, flow, animated connector, dots, comet, pulse
 
 ### UI wireframe pieces
 
@@ -435,6 +467,21 @@ Move around a large drawing without changing the document.
 **Keywords:** pan, zoom, fit, hand, view, space, scroll, shift+1, shift+2, ctrl+0
 
 ## Insert & structure
+
+### UML diagrams
+
+**ID** `uml-diagrams` · **Shortcut** — · **Icon** `uml`
+
+Draw native UML classes and sequences, with pack shapes for the other diagram kinds.
+
+1. Insert a native UML class (/ then Y, then C) or sequence (/ then Y, then S), or place them from a program.
+2. A class box holds attributes, operations and enum literals: + Attribute/+ Operation on its bar, double-click a row to edit it, Ctrl+E for the whole text.
+3. Pick a relationship on an arrow for hollow generalization/realization triangles, filled or hollow diamonds, and multiplicity labels at each end.
+4. A sequence is Mermaid sequenceDiagram source: participants, lifelines, activations, notes and alt/opt/loop frames; + Participant and + Message are on its bar.
+5. Use case, state and activity diagrams use the bundled UML shape pack (actors, use cases, states, decisions, fork/joins) and ordinary lanes.
+6. Pasting Mermaid defaults to a diagram block; choose UML classes or UML sequence in the chooser for the native elements, or Shapes for loose shapes.
+
+**Keywords:** uml, class diagram, sequence diagram, use case, state diagram, activity diagram, generalization, composition, aggregation, multiplicity, lifeline, actor
 
 ### Swimlane diagrams
 
@@ -571,18 +618,19 @@ Redraw one imported unit with your configured AI agent while keeping the automat
 
 **Keywords:** smart import, import, AI redraw, redraw, review, original, clean, hand-drawn, preserve, simplify, rewrite, layout, images, instructions, fallback, settings, agent
 
-### Paste diagrams as shapes
+### Paste diagrams: blocks or shapes
 
 **ID** `paste-diagrams` · **Shortcut** `Ctrl+V` · **Icon** `mermaid`
 
-Turn Mermaid, SQL, Compose, or OpenAPI text into shapes.
+Paste Mermaid or D2 as one editable block by default, or choose loose Shapes.
 
-1. Copy Mermaid, SQL, Compose, or OpenAPI text.
-2. Press Ctrl+V and choose Shapes if it is not already picked.
-3. Flowcharts, sequences, and ER diagrams become editable shapes.
-4. SQL and ER text become ERD tables with bound arrows.
+1. Copy Mermaid or D2 text and press Ctrl+V; it defaults to one editable Diagram block that keeps its source.
+2. Choose Shapes in the chooser only when you explicitly want loose shapes with bound arrows instead of a block.
+3. Double-click the block (or Ctrl+E) to edit its source with a live preview; convert it to shapes in one undo step when the layout needs hand placement.
+4. Mermaid class and sequence pastes also offer native UML classes and a UML sequence beside the block.
+5. SQL DDL becomes ERD tables with bound arrows, and Compose or OpenAPI text becomes editable shapes and tables.
 
-**Keywords:** mermaid, flowchart, sequence, state, class, ER, SQL, DDL, docker-compose, OpenAPI, diagram, paste
+**Keywords:** mermaid, flowchart, sequence, state, class, ER, SQL, DDL, docker-compose, OpenAPI, diagram, paste, d2, diagram block, editable source, uml classes, uml sequence
 
 ### Drop in text files
 
@@ -741,6 +789,7 @@ Describe a drawing and watch the model draw live.
 2. Select something or mark a region to limit where it works; nothing selected means the whole canvas.
 3. Type a prompt and press Run, and the model draws live.
 4. Pause, take the pen, stop, or send a follow-up while it runs.
+5. Only Ask AI can generate a raster picture, and only when you ask for one; a headless chat draws editable art instead and exports a PNG preview.
 
 **Keywords:** AI, draw, annotate, diagram, tidy, prompt, OpenCode, model, generate, Ctrl+K
 
@@ -883,6 +932,21 @@ Use frames for layout and scenes as camera views.
 
 **Keywords:** frame, scene, camera, slide, presentation, replay, suggest scenes, layers, shift
 
+### Narrate a video
+
+**ID** `narrated-video` · **Shortcut** — · **Icon** `voice`
+
+Speak scene narration over an MP4, with burned, track or file captions; GIFs get burned captions only.
+
+1. Write per-scene narration in Presentation settings — separate from speaker notes, which are never exported.
+2. Configure a voice engine in Settings → Voice (off by default; local programs speak on this computer, and a remote speech server needs your explicit allow for its host).
+3. Check crtalo.voices() and crtalo.narration_plan() from a chat, or Preview voice in the panel, before exporting.
+4. Export MP4 or GIF with narration on and the scenes camera: speech stretches a scene's timing and is never cut to fit seconds.
+5. MP4 can burn captions, carry a subtitle track, and write .srt/.vtt files; a GIF has no sound and shows burned captions only.
+6. Speaker notes stay private: they never enter the video, captions or subtitle files.
+
+**Keywords:** narration, voiceover, voice, captions, subtitles, srt, vtt, mp4, gif, speech, speaker notes
+
 ## Export
 
 ### Export PNG, SVG, PDF
@@ -907,10 +971,10 @@ Render a replay video with an optional drawn app window.
 1. Choose MP4 or GIF in File > Export…, or Export… on the replay bar.
 2. Set the length from 2 to 300 seconds in Draw; in Slides use each scene's own times or Slide time.
 3. In Draw, turn on Pen tip to keep the moving pen in the crop.
-4. Choose a fixed camera or scenes with optional captions, and an optional drawn app window.
+4. Choose a fixed camera or scenes with optional captions, an optional drawn window, and connector flow in the video; for narrated scenes, spoken audio with burned, track or file captions on MP4 (burned only on GIF).
 5. Slides shows finished scenes without the pen and needs MP4 or GIF, scenes or frames, and the scenes camera; otherwise the dialog falls back to Draw and export refuses Slides without scenes.
 
-**Keywords:** export, MP4, GIF, video, replay, camera, scenes, captions, app window, pen tip
+**Keywords:** export, MP4, GIF, video, replay, camera, scenes, captions, app window, pen tip, connector flow, narration, subtitles, voice, srt, vtt
 
 **Demo:** [demo/region/real-ai/fish-replay-via-mcp-chrome.mp4](../demo/region/real-ai/fish-replay-via-mcp-chrome.mp4)
 
@@ -933,14 +997,16 @@ Export stills or video from the command line, no window.
 
 **ID** `file-dialog` · **Shortcut** `Ctrl+O / Ctrl+Shift+S` · **Icon** `file`
 
-Browse by preview, filter fast, and save under a free name.
+Browse by preview, find projects fast, and save under a free name.
 
 1. Press Ctrl+O to open, or Ctrl+Shift+S to save as.
-2. Recent drawings show as previews; type to filter the list.
-3. Alt+↑ goes up a folder, Alt+← goes back, Ctrl+L types a path.
-4. A taken name is refused; New folder makes one.
+2. Recent drawings show as previews; type to filter the list. A folder holding .crtalo/drawings shows as a Crtalo project with its drawing count.
+3. Use Open drawings or the Projects button (bottom left) to jump to a project's drawings as thumbnails; search, sort and star favourites there.
+4. Alt+↑ goes up a folder, Alt+← goes back, Ctrl+L types a path.
+5. In Save As inside a project, Project drawings is the default; This folder and the Drawings folder stay available.
+6. A taken name is refused; New folder makes one.
 
-**Keywords:** file, open, save as, dialog, recent, folder, preview, filter, new folder, path
+**Keywords:** file, open, save as, dialog, recent, folder, preview, filter, new folder, path, projects, .crtalo, project drawings, badge
 
 ### Named versions
 
@@ -981,6 +1047,7 @@ Draw together on one drawing, straight between computers, with a link.
 3. Send the link only to people you want in the drawing; they paste it under Open > External and choose Connect.
 4. Everyone sees each other's cursors and selections as edits happen; the host's drawing file saves the changes.
 5. In the Share popover, pick Can edit or View only, or Stop sharing; a guest whose session ends becomes read-only and can save a local copy.
+6. Browser guests are a separate persistent-link option: always view-only, loopback by default, published only if the owner chooses Publish (see Share in a browser).
 
 **Keywords:** share, live share, collaborate, together, link, join, guest, host, p2p, view only, cursor, external, chooser, quick link, persistent link
 
@@ -993,11 +1060,26 @@ Keep a share link alive through the Crtalo service even with no window open.
 1. Save the drawing and click Share; in the chooser pick Persistent link… instead of Quick link.
 2. Name it, choose Can edit or View only, pick 1, 7 or 30 days (30 by default), then click Create and copy link.
 3. The link works while the Crtalo service runs; if it is not installed or stopped, the form offers Install and start the Crtalo service or Start service, and nothing is created until it runs.
-4. Send the link carefully: anyone who has it can join until it expires, is paused, revoked or rotated; guests need Crtalo 0.14.0 or later.
+4. Send the link carefully: anyone who has it can join until it expires, is paused, revoked or rotated; guests need Crtalo 0.14.0 or later. Separately, the owner can Enable browser… here for a view-only web link (see Share in a browser).
 5. Three days before expiry the Share button reads Expires in N days · Renew; Renew restarts the lifetime with the same link, and there is no never option.
 6. The drawing must be saved first; links are managed in File → Live connections or with crtalo share create/list/pause/resume/renew/rotate/revoke/stop-all.
 
 **Keywords:** persistent link, persistent share, share, link, expiry, renew, rotate, revoke, service, 30 days, guest, view only, can edit, share chooser
+
+### Share in a browser (view only)
+
+**ID** `web-sharing` · **Shortcut** — · **Icon** `share`
+
+Give a persistent link a separate browser address where guests can only view, with no app needed.
+
+1. Save the drawing, share it as a Persistent link…, and in its Share popover choose Enable browser… as the owner.
+2. The browser link has its own secret in the address fragment (#v1.<link>.<secret>); rotating or turning it off ends browser sessions without changing the native link.
+3. By default it is served only on this computer's loopback listener (127.0.0.1), so guests must be on this machine or your own network path to it.
+4. Choose Publish only to send that loopback address through OpenTunnel; the tunnel attaches to the browser listener alone, never the service port, and is off until you opt in.
+5. Browser guests are always view-only — every submit is refused — and they see the drawing as shared, including hidden layers; there is no browser editing.
+6. The computer must stay awake with the Crtalo service running; native guests keep the link's Can edit or View only choice and share the same room.
+
+**Keywords:** browser, web, view only, loopback, opentunnel, publish, web link, credential, hidden layers
 
 ### Manage live connections
 
@@ -1072,15 +1154,16 @@ Submit a plan or prompt, poll the job, and read results.
 
 **ID** `mcp-tools` · **Shortcut** — · **Icon** `tools`
 
-Give a chat tools for drawing, diagrams, layout, and export.
+Give a chat the script tool for drawing, diagrams, packs, UML, layout and export.
 
 1. Every action is a JavaScript program in the script tool: canvas.<tool>(args) edits, and crtalo.<name>(args) opens and exports.
 2. Open a drawing with crtalo.open in a service-level run, then draw in stages with canvas.draw, canvas.fill, and canvas.look.
-3. For a diagram, use canvas.shapes with lane, database, and erd_table, then canvas.revise or canvas.layout_align.
-4. Finish with canvas.finish in a drawing run, and export with crtalo.export in a service-level run.
-5. Pass the latest revision in each drawing run; a stale one reads the drawing but changes nothing.
+3. For a diagram, use canvas.shapes with lane, database, erd_table, shape-pack stencils (canvas.stencils) and native uml_class/uml_sequence, or place a Mermaid/D2 block with canvas.place.
+4. Arrows take smart_grid routing and flow; narrated exports take narration, subtitles and voice (crtalo.voices(), crtalo.narration_plan()).
+5. Finish with canvas.finish in a drawing run, and export with crtalo.export in a service-level run.
+6. Headless chats draw editable art and export PNG previews: canvas.generate_image is editor Ask AI only, and there is no crtalo.share script function (share via the UI or crtalo share create). Pass the latest revision each run; a stale one reads but changes nothing.
 
-**Keywords:** MCP, tools, script, canvas, crtalo.open, draw, fill, look, shapes, diagram, revise, tidy, export, skill
+**Keywords:** MCP, tools, script, canvas, crtalo.open, draw, fill, look, shapes, diagram, revise, tidy, export, skill, stencils, uml, packs, voices, narration, smart_grid, flow
 
 ### Resolve a conflict
 

@@ -1,6 +1,6 @@
 ---
 name: crtalo
-description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, the local drawing app, through its crtalo-headless MCP tool `script`. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane, UML (class, sequence, use case, state, activity) or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a chart (bar, line, area, pie, donut, scatter, function plot) or timeline, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to organise scenes for a feature tour or full-screen presentation, to export a drawing as PNG, SVG or PDF, to make a replay video (mp4) or GIF (with speed or scene camera controls), or to continue or edit an existing Crtalo drawing. Also use it whenever Crtalo, crtalo.open, canvas.draw, canvas.shapes, canvas.look or canvas.finish is mentioned.
+description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, the local drawing app, through its crtalo-headless MCP tool `script`. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane, architecture diagram, Mermaid/D2 diagram block, shape-pack diagram (333 bundled shapes in 10 packs), UML diagram (native class and sequence; use case, state and activity via the UML pack) or database/ERD (entity relationship) diagram with cardinalities, a chart (bar, line, area, pie, donut, scatter, function plot) or timeline, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture — including blur/pixelate obscuring — to organise scenes for a feature tour or full-screen presentation, to export a drawing as PNG, SVG or PDF, to make a replay video (mp4) or GIF (with speed or scene camera controls, connector flow, and optional scene narration/captions), or to continue or edit an existing Crtalo drawing. Also use it whenever Crtalo, crtalo.open, canvas.draw, canvas.shapes, canvas.look or canvas.finish is mentioned.
 ---
 
 # Crtalo
@@ -64,13 +64,13 @@ Read only what the task needs.
 | Words: lettering vs typeset text, hierarchy, fitting labels in boxes | `typography.md` |
 | Graphs, routing, grids, gaps, alignment and lanes | `layout.md`, `examples/auto-layout-diagram.json` |
 | Reusable masters, linked instances, ports, named styles and tokens | `function-reference.md`, `examples/component-library.json` |
-| Flowchart, sequence, boxes and arrows, UI wireframe | `diagrams.md` |
+| Flowchart, sequence, boxes and arrows, UI wireframe, shape packs/stencils (search `canvas.stencils`, place `kind: 'shape'`), Mermaid/D2 diagram blocks vs loose shapes, smart grid routing and connector flow | `diagrams.md`, `function-reference.md` (`canvas.shapes`/`canvas.revise` `smart_grid`/`flow`) |
 | Swimlanes, database cylinder, ERD tables and cardinalities, Mermaid or SQL import | `architecture.md` |
 | UML class, sequence, use case, state and activity diagrams; UML relationships and multiplicities | `uml.md` |
 | Lanes, tracks and events over time: a life, a project history, a clock replay | `timeline.md` |
 | Bar, line, area, pie, donut, scatter or plot charts: source, JSON, edits, marks, replay | `charts.md`, then `examples/sales-chart.json` |
 | Circles, steps, pins and notes over a picture or screenshot | `annotate.md` |
-| PNG, SVG, PDF, MP4, GIF, replay speed/hold, crops, waiting for a job, where files go | `export-and-replay.md` |
+| PNG, SVG, PDF, MP4, GIF, replay speed/hold, connector flow in video vs stills, narrated video/captions/subtitles and voices, crops, waiting for a job, where files go | `export-and-replay.md` |
 | Writing a program: its functions, the answer, failures, state kept between programs | `scripting.md` |
 | Every function's signature, where it works, and an example that runs | `functions.md` |
 | Exact arguments, result fields, errors, warnings and recovery | `function-reference.md` |
@@ -113,6 +113,7 @@ Styles are guidance: the look (line, colour, light, words, composition) comes fr
 - Place a saved stamp unless the person asks for that stamp. `canvas.stamps({})` (or `crtalo.stamps()`) lists them. Save one with `crtalo.stamp_add` only when the person asks for a stamp; it never changes the drawing.
 - Call a redaction secure deletion. `canvas.picture` redacts exports, but Crtalo keeps the source image and `reset` can bring the area back (see `annotate.md`).
 - Use `live` unless the person has allowed agent chats to draw in an open window. With `live`, give a `scope` (a region, a scene or some elements) and stay inside it; other chats may be drawing elsewhere in the same window.
+- Do not promise a generated raster picture from a headless chat: external chats draw editable art and export PNG previews; `canvas.generate_image` is editor Ask AI only (and only when asked). There is no `crtalo.share` script function — share via the app UI or `crtalo share create FILE --view-only`; browser guests come only from the persistent-share UI (**Enable browser…**) and are always view-only.
 
 ## What to report back
 

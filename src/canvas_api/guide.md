@@ -1,12 +1,10 @@
 # Drawing with Crtalo
 
-Coordinates are world units: x grows right, y grows down. The page is usually 1200 × 800. Strokes are given in world coordinates; boxes are measured for you.
+Coordinates are world units (x right, y down); the page is usually 1200 × 800. Strokes are world coordinates; boxes are measured for you.
 
-**Style first.** Read `crtalo.style()` before the first run. Where the style differs from this guide, the style wins; the request wins over both.
+**Style first.** Read `crtalo.style()` before the first run. Style wins over this guide; the request wins over both.
 
-The crtalo skill (`crtalo://skill/SKILL.md`) has the full workflow, diagrams, architecture and worked examples. `crtalo://skill/functions.md` lists every function with its arguments and a runnable example.
-
-Every drawing change is a JavaScript program run through the `script` tool. Tools below are `canvas.<tool>(args)` calls inside a program, with the same arguments minus `id` and `revision`. Opening, exporting and reading lists are `crtalo.<name>(args)` calls in a program with no drawing.
+The crtalo skill (`crtalo://skill/SKILL.md`) has the full workflow and examples; `crtalo://skill/functions.md` lists every function with arguments and a runnable example. Every change is a `script` program: `canvas.<tool>(args)` calls (same arguments minus `id`/`revision`); opening/exporting/lists are `crtalo.<name>(args)` with no drawing.
 
 ## The order of work
 
@@ -26,10 +24,8 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 
 ## Silhouettes that curl
 
-- Draw the whole silhouette as one or two long strokes first, with `d` curves, before any inner line. Curled and organic shapes (a sleeping cat, a fish, a tail) read only when the outline is continuous.
-- Then add inner lines: ears, eye, limbs, folds. Each inner line is its own stroke.
-- Use `d` with C and Q curves for anything organic. With `points`, give one every 15–30 units where the line bends.
-- Straight lines only where the thing is straight. Symmetric, evenly spaced and parallel reads as a machine.
+- Draw the whole silhouette first as one or two long curved strokes (`d` with C/Q), before inner lines (ears, eye, limbs, folds — each its own stroke). Curled shapes (cat, fish, tail) read only with a continuous outline.
+- With `points`, give one every 15–30 units where the line bends. Straight lines only where the thing is straight — even spacing reads as a machine.
 
 ## Strokes
 
@@ -43,18 +39,14 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 
 ## Colour
 
-Two ways to colour, and they do different things:
+Two ways to colour:
 
-- **Stroke-level fill**: a closed stroke with `closed: true` and `fill: '#rrggbb'`. Use it when the shape is one closed outline you are drawing now.
-- **The `canvas.fill` function**: colours a region already drawn: a group, stroke ids, or an SVG path. Use it for shapes made of several strokes, or to colour a finished outline after the fact.
+- **Stroke-level fill**: a closed stroke with `closed: true` and `fill: '#rrggbb'` — for one closed outline drawn now.
+- **`canvas.fill`**: colours a region already drawn (a group, stroke ids or an SVG path) — for multi-stroke shapes or a finished outline.
 
-Choose the look with `fill_style`:
-- `marker`, the default in a hand drawing: passes of felt marker, streaky and deeper where they overlap.
-- `hatch` for pen hatching.
-- `solid` only when a flat colour is asked for.
-- `none` for no fill.
+`fill_style`: `marker` (default; streaky felt passes, deeper where they overlap), `hatch`, `solid` (only when flat is asked for), or `none`.
 
-To fill a shape made of several strokes, pass its group name (`region: ['head']`) or all its stroke ids. The strokes must meet end to start: a gap over 40 units means nothing is filled, and the warning names the strokes and the gap. Fix that by extending one stroke, or pass one closed path or an SVG path that traces the region. A path takes the group whose strokes it lies inside or matches, else a new named group.
+For a multi-stroke shape pass its group (`region: ['head']`) or all stroke ids. Strokes must meet end to start: a gap over 40 units fills nothing and the warning names the gap. Extend one stroke, or pass one closed/SVG path tracing the region; a path joins the group it lies in or matches, else a new group.
 
 ## Words
 
@@ -64,17 +56,15 @@ Write only what was asked for, and do not name parts nobody asked to have named.
 
 - Give every object a `group` (`'tail'`). `canvas.revise`, `canvas.look`, `canvas.fill` and `crtalo.export` accept group names as ids.
 - `canvas.revise` also duplicates, groups, flips and matches objects; locked ones accept only `unlock`.
-- Results carry measured bounds, coverage and warnings. Act on them; `canvas.finish` repeats every one still true.
-- Coverage is the larger of the drawing's share of the page width and of its height. Under 55%, scale it about its centre: `canvas.revise({scale: [{ids: ['…'], by: 1.3}]})`. The centre of the ids is the default.
-- `await crtalo.ask({question, crops})` pauses a run on either engine; `script {resume: run, answer}` continues it. See `crtalo://skill/scripting.md`.
-- A program that fails changes nothing for that function, and the error lists every problem at once with its path. Earlier functions in the same program may have been kept: check `kept` or `rolled_back` in the answer.
-- Change what is wrong with `canvas.revise`; do not draw over it. `style` sets `font`, `font_size`, `align`, `text_color`, `corner_radius`, `route`, `dash` and `fill_angle`.
-- Every `canvas.look` returns a picture or an error. `crop` is `[x, y, w, h]`, `'drawing'`, `"page"`, `'all'`, an id or a group. Content crops include painted ink, rotated objects and labels.
-- `crtalo.export` with `format: 'png'`, `'svg'` or `'pdf'` crops to the drawing with a margin. For a tour, number the chapters with `canvas.scenes` and export with `camera: 'scenes'`. Use `crop: "page"` for the whole page. It returns the file's path. Video replays the drawing, not a screen recording; `show_tip` widens the crop for the pen.
+- Results carry measured bounds, coverage and warnings; act on them (`canvas.finish` repeats those still true). Coverage is the larger share of page width/height; under 55% scale about its centre: `canvas.revise({scale: [{ids: ['…'], by: 1.3}]})`.
+- `await crtalo.ask({question, crops})` pauses a run; `script {resume: run, answer}` continues it (see `scripting.md`). A failed function changes nothing and lists every problem with its path; earlier functions may be kept — check `kept`/`rolled_back`.
+- Fix with `canvas.revise`, never draw over. `style` sets `font`, `font_size`, `align`, `text_color`, `corner_radius`, `route`, `dash`, `fill_angle`.
+- Every `canvas.look` returns a picture or an error; `crop` is `[x, y, w, h]`, `'drawing'`, `"page"`, `'all'`, an id or group (content crops include ink, rotation and labels).
+- `crtalo.export` `png`/`svg`/`pdf` crops to the drawing with a margin (`crop: "page"` = whole page; `camera: 'scenes'` for a scene tour via `canvas.scenes`). It returns the path. Video replays the drawing, not a screen recording; `show_tip` widens the crop for the pen. Narrated MP4/GIF: set scene `narration` and export `narration`/`subtitles`/`voice` (`crtalo.voices()` lists engines/voices). Headless draws editable art — `canvas.generate_image` is editor Ask AI only, and there is no `crtalo.share` (UI or CLI `crtalo share create FILE --view-only`; browser guests via the persistent-share UI, view-only).
 
 ## Annotating
 
-Leave the picture alone. Circle or arrow the exact spot, keep marks off what they explain, write short notes beside it, and use one contrasting colour. Marks and `canvas.pins` attach to what is under them and move with it.
+Leave the picture alone: circle/arrow the exact spot, keep marks off what they explain, short notes beside it, one contrasting colour. Marks and `canvas.pins` attach below and move with it.
 
 ## Diagrams
 
@@ -82,12 +72,14 @@ Use `canvas.shapes` with bound `arrows` (`from` and `to` take ids). Read left to
 
 For swimlanes use separate `lane` shapes with `orientation: 'horizontal'` (rows, flow left to right) or `'vertical'` (columns, flow top to bottom). Give them names with `label`, place them behind their contents, and set each content shape's `parent` to the lane id. A lane can be resized or moved; `canvas.revise` moves its children too. Connect shapes across lanes directly; do not parent the connecting arrow to either lane. To change membership, use `canvas.diagram({parents: [{id: 'node', lane: 'lane_id'}]})`; use `lane: null` to detach.
 
-For a database use `kind: 'database'`; for an ERD use `kind: 'erd_table'` with `label` and `fields` (`id`, `name`, `type`, `key`: `PK` or `FK`). Bind arrow ends with `{id: 'table_id', field: 'field_id'}`. Cardinalities: `'0..1'`, `'1'`, `'0..*'`, `'1..*'` (legacy `'one'` and `'many'` also work). Mermaid ER import preserves optionality. Edit fields with `canvas.diagram({tables: [{id: 'table_id', title: '...', fields: [...]}]})`. In full state, `table.rows[0][0]` is the title; later rows are `[name, type, key]`, with ids in `row_ids`. Retain ids so relationships follow; referenced fields cannot be removed until detached.
+For a database use `kind: 'database'`; for an ERD `kind: 'erd_table'` with `label` and `fields` (`id`, `name`, `type`, `key` `PK`/`FK`). Bind ends with `{id, field}`; cardinalities `'0..1'`, `'1'`, `'0..*'`, `'1..*'` (legacy `'one'`/`'many'` work; Mermaid ER preserves optionality). Edit fields with `canvas.diagram({tables: [...]})` — in full state `table.rows[0][0]` is the title, later rows `[name, type, key]` with ids in `row_ids`. Retain ids so relationships follow; referenced fields cannot be removed until detached.
 
 `canvas.tidy` is the deterministic Region Tidy (not AI Tidy): exact `ids` or a `region` `[x, y, w, h]`; it grids, levels, spaces and straightens, skips locked and rotated elements, never moves a lane or frame on its own, keeps parents, field ids and bindings, and an empty region changes nothing. Use `canvas.layout_align` to choose a row, column or gap yourself. Move a lane with its children, not both in one `canvas.layout_align` call; selection-only Tidy changes selected elements only.
+
+Shape packs, UML, blocks and routing: `canvas.stencils({query})` searches 333 shapes in 10 packs; place `kind: 'shape', stencil: 'pack/id'` (ports bind with `{id, port}`). Native UML: `kind: 'uml_class'` with `uml {...}`, `canvas.place({uml_sequence})`, `canvas.uml_edit`/`sequence_edit`; use-case/state/activity use UML-pack stencils. `canvas.place({diagram: {lang: 'mermaid'|'d2', text}})` keeps one editable Mermaid/D2 block (edit with `canvas.diagram_edit`, print with `canvas.diagram_source`); a plain `mermaid` import is loose shapes. Elbow arrows: `smart_grid: true` (with `grid_step`, `clearance`, `pinned_segment`, `line_jump`) routes around boxes; `flow` animates particles in editor/presentation/replay/MP4/GIF only — stills and `canvas.look` never draw them.
 
 ## Charts
 
 `canvas.place` takes `chart` as source text or an object (bar, line, area, pie, donut, scatter, plot), and `canvas.chart_edit` edits it. `canvas.callouts`, arrows and `canvas.pins` take a data point with `on` the chart and `mark` the id. See `charts.md`.
 
-Configure slide intros with `canvas.scenes({slides: {intro, intro_duration, intro_speed, intro_pencil}})`. They default off; the transient animation precedes the full `show_for` hold.
+Slide intros: `canvas.scenes({slides: {intro, intro_duration, intro_speed, intro_pencil}})` (default off; the intro precedes the `show_for` hold).
