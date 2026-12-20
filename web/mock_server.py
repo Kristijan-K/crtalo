@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Local test double for the browser live room (milestones B/D verification).
+"""Local test double for the read-only browser live room.
 
 Serves the built viewer from target/web and speaks the contract's /v1/live
 WebSocket (RFC 6455, stdlib only) on the same port:
 
   Join -> Welcome {peer_id, access, seq, instance, snapshot}
-  OpSubmit -> applies the delta to its document, broadcasts Commit to everyone
+  OpSubmit -> OpReject (this double never applies edits)
   AssetGet -> Asset from the snapshot's embedded images, when present
 
 This is NOT the Crtalo service: it exists so the browser client can be exercised
@@ -13,8 +13,7 @@ end-to-end locally (two tabs can even share a room through it). It never leaves
 loopback unless you bind it elsewhere yourself.
 
 Usage:
-  python3 web/mock_server.py [--port 8141] [--doc PATH] [--access can_edit]
-      [--reject-first] [--name-prefix Guest]
+  python3 web/mock_server.py [--port 8141] [--doc PATH]
 Defaults: doc = target/web/fixtures/web-small.crtalo.json if present else the
 embedded smoke-scale one-element drawing built below.
 """
@@ -89,41 +88,11 @@ def read_frame(conn):
     return fin, opcode, bytes(payload)
 
 
-def apply_delta(doc, delta):
-    deletes = set(delta.get("deletes") or [])
-    doc["elements"] = [e for e in doc["elements"] if e["id"] not in deletes]
-    by_id = {e["id"]: e for e in doc["elements"]}
-    for e in delta.get("upserts") or []:
-        if e["id"] in by_id:
-            idx = doc["elements"].index(by_id[e["id"]])
-            doc["elements"][idx] = e
-        else:
-            doc["elements"].append(e)
-        by_id[e["id"]] = e
-    order = delta.get("z_order")
-    if order:
-        by_id = {e["id"]: e for e in doc["elements"]}
-        doc["elements"] = [by_id.pop(i) for i in order if i in by_id] + sorted(
-            by_id.values(), key=lambda e: e["id"]
-        )
-    if delta.get("meta") is not None:
-        doc["meta"] = delta["meta"]
-    lib = delta.get("library")
-    if lib is not None:
-        doc["components"] = lib.get("components", [])
-        doc["tokens"] = lib.get("tokens", [])
-        doc["named_styles"] = lib.get("named_styles", [])
-    if delta.get("embed_assets") is not None:
-        doc["embed_assets"] = delta["embed_assets"]
-    return doc
-
-
 class Room:
-    def __init__(self, doc, access, reject_first):
+    """A read-only room: every guest gets the same snapshot; edits are refused."""
+
+    def __init__(self, doc):
         self.doc = doc
-        self.access = access
-        self.seq = 0
-        self.reject_first = reject_first
         self.clients = []
         self.lock = threading.Lock()
         self.counter = 0
@@ -134,50 +103,21 @@ class Room:
             client.peer_id = f"mock-{self.counter}"
             self.clients.append(client)
             snapshot = json.loads(json.dumps(self.doc))
-            seq = self.seq
         client.send_json(
             {
                 "type": "Welcome",
                 "peer_id": client.peer_id,
-                "access": self.access,
-                "seq": seq,
+                "access": "view_only",
+                "seq": 0,
                 "instance": "mock-instance-1",
                 "snapshot": snapshot,
             }
         )
 
-    def broadcast(self, obj):
-        with self.lock:
-            targets = list(self.clients)
-        for c in targets:
-            try:
-                c.send_json(obj)
-            except OSError:
-                pass
-
     def submit(self, client, msg):
-        with self.lock:
-            if self.reject_first:
-                self.reject_first = False
-                client.send_json(
-                    {"type": "OpReject", "op_id": msg["op_id"], "reason": "mock: first op refused"}
-                )
-                return
-            if self.access != "can_edit":
-                client.send_json(
-                    {"type": "OpReject", "op_id": msg["op_id"], "reason": "view-only"}
-                )
-                return
-            self.doc = apply_delta(self.doc, msg.get("delta") or {})
-            self.seq += 1
-            commit = {
-                "type": "Commit",
-                "seq": self.seq,
-                "author_id": client.peer_id or "mock-?",
-                "op_id": msg["op_id"],
-                "delta": msg.get("delta") or {},
-            }
-        self.broadcast(commit)
+        client.send_json(
+            {"type": "OpReject", "op_id": msg.get("op_id", ""), "reason": "read-only"}
+        )
 
 
 def handle_client(conn, addr, room):
@@ -299,8 +239,6 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8141)
     parser.add_argument("--doc")
-    parser.add_argument("--access", choices=["view_only", "can_edit"], default="can_edit")
-    parser.add_argument("--reject-first", action="store_true")
     args = parser.parse_args()
 
     doc_path = args.doc
@@ -308,7 +246,7 @@ def main():
         candidate = os.path.join(ROOT, "fixtures", "web-small.crtalo.json")
         doc_path = candidate if os.path.isfile(candidate) else None
     doc = json.load(open(doc_path)) if doc_path else default_doc()
-    room = Room(doc, args.access, args.reject_first)
+    room = Room(doc)
 
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
@@ -317,7 +255,7 @@ def main():
     socketserver.ThreadingTCPServer.allow_reuse_address = True
     server = socketserver.ThreadingTCPServer(("127.0.0.1", args.port), Handler)
     server.daemon_threads = True
-    print(f"mock live room on http://127.0.0.1:{args.port}/ (access={args.access})", flush=True)
+    print(f"mock read-only live room on http://127.0.0.1:{args.port}/", flush=True)
     server.serve_forever()
 
 

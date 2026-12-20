@@ -48,19 +48,18 @@ the viewer toolbar says GPU is unavailable with the reason.
 
   With no file it shows an embedded smoke drawing.
 
-## Live rooms (milestones B–D, browser side)
+## Live rooms (read-only browser client)
 
 With a `#v1.<link-id>.<base64url-secret>` fragment the viewer joins the service's
 `/v1/live` room over a same-origin WebSocket (JS bridge, exponential-backoff
-reconnect): Welcome snapshot, live commits, presence (yours out, peers' cursors and
-selections drawn in per-peer colours), and AssetGet fetching for referenced images.
-Edits submit one at a time (the service requires `base_seq` to equal its current
-sequence): tap/drag to create rects and ovals, bound arrows, pen strokes and text
-(text sheet on tap; tap a text element to edit it), drag to move, corner handle to
-resize, Delete, and per-user Undo/Redo. View-only rooms show navigation only;
-a downgrade revokes pending edits in place. After a reconnect, preserved edits are
-never resent silently — the toolbar offers Resend/Discard. `web/mock_server.py` is
-a stdlib test double for local checks; the real service is the integration target.
+reconnect): Welcome snapshot, live commits from other participants, presence
+(yours out; peers' cursors and selections drawn in per-peer colours), and
+AssetGet fetching for referenced images. The browser client is view-only by
+design: there are no editing tools and it never submits edits, regardless of
+the room access the service reports. Navigation is pan (one finger or drag),
+pinch/wheel zoom and Fit. A sequence gap triggers a rejoin for a fresh snapshot.
+`web/mock_server.py` is a read-only stdlib test double for local checks (it
+refuses any edit submission); the real service is the integration target.
 
 One packaging note: the service sends `script-src 'self'`, so the boot code lives in
 external `boot.js`, never inline. A loopback service restart moves the ephemeral
@@ -107,7 +106,7 @@ the invitation link (public tunnel origins are stable across restarts).
   9 with range-sync deferred, 6 with the whole-document layer. Root cause was
   `view()` itself: Rune runs it per live frame, and each run rebuilt the document
   layer. The layer is now memoized (`rune::memo`, keyed on document version,
-  built camera, size, exclusion set and picture readiness), which cut a dense
+  built camera, size and picture readiness), which cut a dense
   drag to 3 long tasks (56-63 ms — the settle/decode rebuilds, not per-step)
   with the remaining frames under the 50 ms long-task threshold. That still does
   not prove the proposed p95 <= 33 ms phone budget — expect a miss on a real
@@ -116,14 +115,12 @@ the invitation link (public tunnel origins are stable across restarts).
   was <0.9 s including tool overhead. A throttled cold load (20 Mbps shaping,
   gzip) reached the first fixture frame in ~7.5 s — over the 5 s target; the
   6.75 MB gzip wasm plus compile time is the cost to attack (wasm-opt).
-- Interop verified 2026-12-19 against the real service rebuilt at rev 3f3a7ca
-  (>= cb01e08, isolated target) on loopback, including escalation semantics
-  (downgrade applies live; re-escalation ends the old socket and the old URL is
-  generically refused; the fresh URL edits again), and once through a temporary
-  public OpenTunnel route (torn down immediately after; synthetic drawing only):
-  two tabs edited one room with broadcast, move/resize/text/pen/arrow/delete/
-  undo/redo committed and saved to the drawing file, downgrade to view-only and
-  re-escalation handled live, service-restart rejoin via a fresh link verified.
+- Live read-only interop was verified against the real service (rev 3f3a7ca,
+  >= cb01e08) in the earlier editing-enabled client and re-verified for this
+  read-only build on loopback: Welcome/commits render, downgrade and
+  re-escalation (old socket ended, old URL generically refused, fresh URL
+  rejoins) behave, and service-restart rejoin via a fresh link works. Browser
+  editing itself was removed by owner decision and is not part of this client.
   Pinch was not synthesized (trusted-event bridges ignore synthetic gestures;
   the magnify handler path is unit-tested). A physical phone is still to be
   checked before any sharing milestone.

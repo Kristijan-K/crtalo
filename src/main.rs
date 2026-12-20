@@ -86,13 +86,11 @@ mod tutorial_demo;
 pub mod tutorials;
 mod uml;
 mod version;
+mod view;
 #[allow(dead_code)]
 mod web_protocol;
 #[allow(dead_code)]
-mod web_edit;
-#[allow(dead_code)]
 mod web_viewer;
-mod view;
 // Voice engines, normalization, cache and cues (NV2) are complete here; NV3–NV5 mount them in the UI,
 // export path and script API.
 #[allow(dead_code)]
