@@ -42,6 +42,8 @@ impl Fixture {
             live_directory: Arc::new(root.join("live")),
             import_root: None,
             leases: crate::file_lease::Registry::at(root.join("leases")),
+            share: None,
+            share_handle: None,
         };
         let opened = run_tool(&service, "canvas_open", json!({"title": "Original"})).unwrap();
         let id = opened["id"].as_str().unwrap().to_string();

@@ -187,6 +187,12 @@ mod tests {
             "documents.inspect",
             "documents.prepare",
             "documents.discard",
+            "share.create",
+            "share.link",
+            "share.pause",
+            "share.resume",
+            "share.revoke",
+            "share.disable_web",
         ] {
             let message = refusal(name, false).unwrap_or_else(|| panic!("{name} allowed"));
             assert!(message.contains("own script call without id"), "{message}");
@@ -202,6 +208,7 @@ mod tests {
             "templates.list",
             "packs",
             "documents.status",
+            "share.list",
         ] {
             assert!(refusal(name, false).is_none(), "{name}");
         }

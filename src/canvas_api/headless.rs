@@ -57,6 +57,8 @@ mod service_documents;
 mod service_jobs;
 #[path = "headless/service_recipes.rs"]
 mod service_recipes;
+#[path = "headless/service_share.rs"]
+mod service_share;
 #[path = "headless/service_styles.rs"]
 mod service_styles;
 #[path = "headless/service_templates.rs"]
@@ -105,6 +107,9 @@ mod service_templates_tests;
 #[cfg(test)]
 #[path = "headless/service_tests.rs"]
 mod service_tests;
+#[cfg(test)]
+#[path = "headless/share_script_tests.rs"]
+mod share_script_tests;
 #[cfg(test)]
 #[path = "headless/tests.rs"]
 mod tests;

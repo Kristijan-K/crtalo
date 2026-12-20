@@ -666,8 +666,10 @@ mod tests {
     fn state_is_compact_until_asked_for_more() {
         let mut d = editor(Mode::Draw);
         let value = run(&mut d, "get_state", json!({}));
+        // The capabilities block lists every script function by name (including the
+        // crtalo.share.* service functions), so the budget grows with the function list.
         assert!(
-            value.to_string().len() < 9_000,
+            value.to_string().len() < 9_200,
             "{}",
             value.to_string().len()
         );

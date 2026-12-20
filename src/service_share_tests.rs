@@ -472,23 +472,45 @@ async fn the_share_api_publishes_and_tears_down_a_tunnel_only_when_configured() 
     api.host.stop(std::time::Duration::from_secs(3)).await;
 }
 
-/// The script surface is where a program can reach the service. No function there creates,
-/// resumes, rotates, renews or widens a link: those stay with the owner's HTTP API, which takes the
-/// service token (decision 6 in docs/next/persistent-share-links.md).
+/// The script surface reaches sharing only as the service-level crtalo.share.* functions:
+/// list reads metadata, every other verb is an outside effect a drawing run refuses, and no
+/// canvas.* (drawing-run) binding exists. The functions take a drawing id only — the behaviour
+/// (view-only default, reuse, tunnel readiness, scoped stop) is covered end to end in
+/// headless/share_script_tests.rs.
 #[test]
-fn the_script_surface_has_no_share_link_function() {
-    use crate::canvas_api::registry::{SCRIPT_FUNCTIONS, SERVICE_FUNCTIONS};
-    let names = SCRIPT_FUNCTIONS
+fn the_script_surface_share_functions_are_service_level_only() {
+    use crate::canvas_api::registry::{Effect, SCRIPT_FUNCTIONS, SERVICE_FUNCTIONS};
+    for function in SERVICE_FUNCTIONS
         .iter()
-        .map(|f| f.name)
-        .chain(SERVICE_FUNCTIONS.iter().map(|f| f.js));
-    for name in names {
-        let lower = name.to_ascii_lowercase();
+        .filter(|f| f.js.starts_with("share."))
+    {
+        assert_eq!(function.tool, "script", "{}", function.js);
+        if function.js == "share.list" {
+            assert_eq!(function.effect, Effect::ReadOnly, "{}", function.js);
+        } else {
+            assert_eq!(function.effect, Effect::Outside, "{}", function.js);
+        }
+    }
+    for verb in [
+        "create",
+        "list",
+        "link",
+        "pause",
+        "resume",
+        "revoke",
+        "disable_web",
+    ] {
         assert!(
-            !lower.contains("share") && !lower.contains("link"),
-            "{name} would give a script a share link; links are made only over the owner's API"
+            SERVICE_FUNCTIONS
+                .iter()
+                .any(|f| f.js == format!("share.{verb}")),
+            "share.{verb} is registered"
         );
     }
+    assert!(
+        SCRIPT_FUNCTIONS.iter().all(|f| !f.name.contains("share")),
+        "no canvas.* share binding may exist"
+    );
 }
 
 /// The service must read the links every other part reads. A store moved away from the data folder

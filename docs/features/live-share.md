@@ -75,6 +75,17 @@ Persistent links need the Crtalo service. If the service is not installed, the f
 
 A link expires unless you renew it. An expired link stays on disk for 30 days so **Renew** can bring the same link back. Three days before it ends (and when it has expired or is near expiry), the Share button reads "Expires in N days · Renew" (or "Expires today · Renew" / "Expired · Renew"), and the Share popover and Live connections list offer **Renew** too. **Renew** restarts the lifetime from today with the same link, so connected guests notice nothing. There is no "never" option.
 
+## Sharing from a chat (headless script)
+
+A headless AI chat can make and manage one saved drawing's persistent link on request, in a **service-level** script run (a script with no drawing `id`; a drawing run refuses every mutating share call by name). The functions take the drawing's service id only — no file path, owner secret or stop-all control is reachable — and they answer through the same service host as the UI, the CLI and the loopback API above:
+
+- `crtalo.share.create({id, access?, web?, tunnel?, lifetime?, label?, max_guests?, reuse?, wait_ms?})` creates the link, or — with the default `reuse: true` — answers the drawing's one active link again instead of making a second (a retry after a failed run is safe). It answers the native `crtalo://join/…` link once, in that reply. Access is **view-only by default**; `access: 'can_edit'` is the only way to ask for an editable native link, and a reused link's access is never changed (revoke it first). `web: true` enables the always-view-only browser link; `tunnel: true` (with `web`) additionally publishes it through the configured OpenTunnel provider — both are this call's explicit opt-in, on top of the service's own configuration. With `wait_ms` the call polls until the tunnel reports ready (a failed attach is retried) and answers the public `https://…` web URL only once a guest could open it; until then `web_url` is null and `web_status` says `starting` or `unavailable`.
+- `crtalo.share.list({id})` lists the drawing's links: state, access, web state, expiry and who is connected. It never carries a link, a web URL or any secret.
+- `crtalo.share.link({id, link?, wait_ms?})` retrieves one existing link's addresses (the drawing's one active link, or the `link` id named) — use it to pick up the web URL after the tunnel comes up.
+- `crtalo.share.pause({id, link?})`, `crtalo.share.resume({id, link?})`, `crtalo.share.disable_web({id, link?})` and `crtalo.share.revoke({id, link?})` stop serving in increasing order: pause keeps the link configured, `disable_web` turns only browser access off, and `revoke` deletes the link (native and web) at once. An unnamed stop that matches several links is refused with their ids, never guessed.
+
+The editor Ask AI panel and live-window chats do not get these functions; quick links stay window-hosted. Links a chat makes are the same records File → Live connections manages.
+
 ## Live connections
 
 **File → Live connections…**, the Command Palette entry **Live connections**, and **Manage…** in the Share popover open the list of this computer's live links. The current window's quick session, if it has one, is at the top with **Stop sharing**. Each persistent link shows:
@@ -133,7 +144,7 @@ What the provider sees: connection metadata only (times, sizes, routes) — TLS 
 
 ## Limits
 
-- Quick links are hosted and joined by open windows only; agent chats do not take part. Persistent links are hosted by the Crtalo service instead (see above), so guests can join with no window open on the owner's computer; the headless service still does not join a room as a guest.
+- Quick links are hosted and joined by open windows only; agent chats do not take part in a room. Persistent links are hosted by the Crtalo service instead (see above), so guests can join with no window open on the owner's computer; the headless service still does not join a room as a guest. A headless chat can create and manage a persistent link for a saved drawing in a service-level script (`crtalo.share.*`, see above).
 - A persistent link needs Crtalo 0.14.0 or later on the guest's computer; older builds refuse ticket version 2. The quick-link protocol is unchanged, so a guest on 0.13.x can still join a quick link, but merging inside a room, the reconnect review and the presence fixes are in 0.14.0 and need that version on both sides. A host refuses a guest whose protocol version differs, with a "Protocol version mismatch" message.
 - Browser guests have no separate app version to check: they open the web link in any modern browser, always view-only, through the owner's Crtalo service (separate web credential, loopback by default; OpenTunnel publishing is opt-in — see above). Browser access and the Dec 19 features around it (shape packs, UML, diagram blocks, smart grid/flow, narration, blur/pixelate, projects) are unreleased after 0.16.2 until the next tag; the non-blocking merge review redesign shipped in 0.15.0 and does not change the Live Share protocol.
 - Connections need a network path. Direct connections work where the network lets two computers reach each other; otherwise traffic is relayed, which needs outbound connections to the relay servers.

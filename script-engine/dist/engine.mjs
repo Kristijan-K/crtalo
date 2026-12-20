@@ -26589,7 +26589,14 @@ var SERVICES = [
   "runs.list",
   "merge.analyze",
   "help",
-  "progress"
+  "progress",
+  "share.create",
+  "share.list",
+  "share.link",
+  "share.pause",
+  "share.resume",
+  "share.revoke",
+  "share.disable_web"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;

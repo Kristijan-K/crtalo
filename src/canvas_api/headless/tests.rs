@@ -47,6 +47,8 @@ impl JobFixture {
             live_directory: Arc::new(root.join("live")),
             import_root: None,
             leases: crate::file_lease::Registry::at(root.join("leases")),
+            share: None,
+            share_handle: None,
         };
         let opened = run(&service, "canvas_open", json!({"title":"Original"})).unwrap();
         let id = opened["id"].as_str().unwrap().to_string();
@@ -211,6 +213,8 @@ fn an_imported_legacy_sidecar_copy_is_written_embedded() {
         live_directory: Arc::new(base.join("live")),
         import_root: Some(Arc::new(import)),
         leases: crate::file_lease::Registry::at(base.join("leases")),
+        share: None,
+        share_handle: None,
     };
     private_dir(&service.root).unwrap();
     let reply = run(
@@ -251,6 +255,8 @@ fn plain_service(root: PathBuf) -> Service {
         live_directory: Arc::new(root.join("live")),
         import_root: None,
         leases: crate::file_lease::Registry::at(root.join("leases")),
+        share: None,
+        share_handle: None,
     }
 }
 
@@ -430,6 +436,8 @@ pub(super) fn live_service() -> (Service, PathBuf, PathBuf) {
         live_directory: Arc::new(windows.clone()),
         import_root: None,
         leases: crate::file_lease::Registry::at(root.join("leases")),
+        share: None,
+        share_handle: None,
     };
     (service, windows, root)
 }

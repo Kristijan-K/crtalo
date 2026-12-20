@@ -310,6 +310,13 @@ struct Service {
     import_root: Option<Arc<PathBuf>>,
     /// Where drawing writers leave their claims, shared with the editor window. See file_lease.rs.
     leases: crate::file_lease::Registry,
+    /// The persistent Live Share host the loopback share API serves (created in `run`).
+    /// `crtalo.share.*` script functions answer through it in-process; `None` in services
+    /// built without one (tests), where the share functions refuse with that reason.
+    share: Option<Arc<crate::collab::service_host::ServiceHost>>,
+    /// The runtime `share`'s tasks live on, so a synchronous script call can `block_on`
+    /// its async operations from a blocking thread. `None` exactly when `share` is.
+    share_handle: Option<tokio::runtime::Handle>,
 }
 
 impl Service {
@@ -466,11 +473,19 @@ pub fn run() -> Result<(), String> {
         token: Arc::new(token.clone()),
         share: Arc::clone(&share),
     };
+    // Built before the service state so the share functions can name its handle:
+    // `crtalo.share.*` runs its async host operations on this same runtime.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
     let state = Service {
         token: Arc::new(token),
         root: Arc::new(root),
         import_root,
         leases: crate::file_lease::Registry::user(),
+        share: Some(Arc::clone(&share)),
+        share_handle: Some(rt.handle().clone()),
         active: Arc::new(AtomicUsize::new(0)),
         prompt_lock: Arc::new(Mutex::new(())),
         prompt_client: Arc::new(Mutex::new(None)),
@@ -497,10 +512,6 @@ pub fn run() -> Result<(), String> {
             None
         }
     };
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
     rt.block_on(async move {
         // The browser listener's setup, from the environment: CRTALO_WEB_DIR is the static
         // build folder, CRTALO_WEB_ORIGIN the exact public origin a tunnel presents, and
@@ -1835,6 +1846,8 @@ mod tests {
             live_directory: Arc::new(root.join("live")),
             import_root: None,
             leases: crate::file_lease::Registry::at(root.join("leases")),
+            share: None,
+            share_handle: None,
         }
     }
 
@@ -2286,6 +2299,8 @@ mod tests {
             root: Arc::new(dir.clone()),
             import_root: None,
             leases: crate::file_lease::Registry::at(dir.join("leases")),
+            share: None,
+            share_handle: None,
             active: Arc::new(AtomicUsize::new(0)),
             prompt_lock: Arc::new(Mutex::new(())),
             prompt_client: Arc::new(Mutex::new(None)),
@@ -2443,6 +2458,8 @@ mod project_job_tests {
             live_directory: Arc::new(root.join("live")),
             import_root: None,
             leases: crate::file_lease::Registry::at(root.join("leases")),
+            share: None,
+            share_handle: None,
         }
     }
 

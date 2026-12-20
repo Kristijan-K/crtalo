@@ -1002,6 +1002,47 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         tool: "script",
         effect: Effect::ReadOnly,
     },
+    // Live Share links (docs/features/live-share.md): a chat's explicit request to share a saved
+    // drawing, answered in-process by the share host the loopback API serves (headless/service_share.rs).
+    // Scoped to one drawing id: no path, owner secret or stop-all control is reachable here. The browser
+    // (`web`) links are always view-only; publishing one needs the service's configured tunnel provider
+    // plus this call's explicit `tunnel: true`. `list` reads metadata only (no link, no web URL); the rest
+    // change something outside a drawing, so a drawing run refuses them and they run service-level.
+    ServiceFn {
+        js: "share.create",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "share.list",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "share.link",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "share.pause",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "share.resume",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "share.revoke",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "share.disable_web",
+        tool: "script",
+        effect: Effect::Outside,
+    },
     // Merges (docs/next/merge-drawings.md section 9): says what a merge would be, and changes nothing.
     ServiceFn {
         js: "merge.analyze",

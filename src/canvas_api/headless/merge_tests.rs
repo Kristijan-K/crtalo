@@ -29,6 +29,8 @@ fn service_in(root: &Path, import: &Path) -> Service {
         live_directory: Arc::new(root.join("live")),
         import_root: Some(Arc::new(import.to_path_buf())),
         leases: crate::file_lease::Registry::at(root.join("leases")),
+        share: None,
+        share_handle: None,
     }
 }
 

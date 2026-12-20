@@ -569,6 +569,27 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
         "merge.analyze" => {
             "Says what a merge of two drawings would be (three-way, two-way, matched or unrelated) and how many changes apply and conflict; starts nothing."
         }
+        "share.create" => {
+            "Creates (or, by default, reuses the one active) persistent Live Share link for a saved drawing and answers it once: the native crtalo:// link and, when browser access was asked for, the web URL. Default access is view_only; can_edit only when access:'can_edit' is given explicitly, and never changed on a reused link. web:true turns on the always-view-only browser link; tunnel:true additionally publishes it through the service's configured tunnel provider (explicit opt-in). Answers link_id, drawing_id, access, web status, expiry and participants, plus link and web_url (null until a tunnel is ready)."
+        }
+        "share.list" => {
+            "The persistent Live Share links of one drawing (by its id): status, access, web state and who is connected. Never carries a link, a web URL or any secret."
+        }
+        "share.link" => {
+            "Retrieves the links of one existing Live Share link of a drawing: the native crtalo:// link and the web URL when it is concrete (a ready tunnel's https origin, a configured origin, or the loopback listener). With wait_ms it polls until a requested tunnel reports ready, then answers the web URL; until then web_url is null and web_status says why."
+        }
+        "share.pause" => {
+            "Pauses one Live Share link of a drawing (by link id, or the drawing's one active link): guests are refused until share.resume. The native link and any browser access stay configured."
+        }
+        "share.resume" => {
+            "Resumes a paused Live Share link of a drawing (by link id, or the drawing's one paused link)."
+        }
+        "share.revoke" => {
+            "Revokes one Live Share link of a drawing (by link id, or its only link), deleting its record: the native link and the browser URL stop working at once. Other links of other drawings are untouched."
+        }
+        "share.disable_web" => {
+            "Turns browser access off for one Live Share link of a drawing (by link id, or its one web-enabled link): the web URL stops working and its secret is forgotten; the native link is unaffected."
+        }
         "jobs.script" => {
             "Starts a background script run of a drawing and answers {job, status}; the arguments go to script unchanged."
         }
