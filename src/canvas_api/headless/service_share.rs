@@ -427,15 +427,16 @@ fn wait_ready(s: &Service, link_id: &str, wait: u64) -> Result<LinkView, String>
     })
 }
 
-/// Whether a guest could open this link's web address now: tunnel-published only once the provider
-/// session reports ready; a loopback or configured origin once the URL is absolute.
+/// Whether a guest could open this link's web address now — or whether polling cannot make
+/// progress (disabled, paused/expired/missing drawing, or tunnel permanently unavailable).
 fn web_ready(host: &ServiceHost, view: &LinkView) -> bool {
     let record = &view.record;
-    if !record.web_enabled() {
+    if !record.web_enabled() || view.status != LinkStatus::Active {
         return true;
     }
     if record.web_tunnel {
         view.web_status == "ready"
+            || (view.web_status == "unavailable" && host.tunnel_block_reason().is_some())
     } else {
         web_url(host, view).is_some()
     }
@@ -500,9 +501,21 @@ fn reply(
         out["link"] = json!(host.ticket(r)?);
         let url = web_url(&host, view);
         if r.web_enabled() && r.web_tunnel && url.is_none() {
-            out["hint"] = json!(
-                "The tunnel is not ready yet, so there is no web address to give out. Retrieve it later with crtalo.share.link({id, link, wait_ms}) once web_status is ready; the native link above works meanwhile."
-            );
+            let hint = match host.tunnel_block_reason() {
+                Some("provider_off") => {
+                    "Tunnel publishing is turned off on this service (CRTALO_WEB_PROVIDER=off), so there is no public web address. The native link above works; restart the service without CRTALO_WEB_PROVIDER=off to publish."
+                }
+                Some("build_missing") => {
+                    "No browser viewer build is installed on this service, so the web link is not published. Build or install the viewer (or set CRTALO_WEB_DIR); the native link above works meanwhile."
+                }
+                Some("torn_down") => {
+                    "The tunnel profile was torn down, so the web link is not published until explicitly republished. The native link above works meanwhile."
+                }
+                _ => {
+                    "The tunnel is not ready yet, so there is no web address to give out. Retrieve it later with crtalo.share.link({id, link, wait_ms}) once web_status is ready; the native link above works meanwhile."
+                }
+            };
+            out["hint"] = json!(hint);
         }
         out["web_url"] = url.map_or(Value::Null, Value::String);
     }

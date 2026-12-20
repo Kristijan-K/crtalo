@@ -563,3 +563,151 @@ async fn provider_starts_refuse_non_loopback_targets() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lifecycle_guards_handle_disabled_paused_rotated_and_stopped_links() {
+    let (fixture, record) = Fixture::new("lifecycle");
+    let fake = Arc::new(FakeProvider::new(fixture.provider_dir.clone()));
+    let host = fixture.host(&fake);
+    host.start().await.unwrap();
+    host.set_web_config(fixture.build_config()).await.unwrap();
+
+    // set_web_tunnel(_, true) refuses when web access is not enabled.
+    assert!(
+        host.set_web_tunnel(&record.id, true).await.is_err(),
+        "cannot enable tunnel without web access"
+    );
+
+    // Enable web + tunnel, then pause: paused link reports web_status="off" even though
+    // web_enabled and web_tunnel remain true on disk.
+    let (enabled, _) = host.enable_web(&record.id).await.unwrap();
+    host.set_web_tunnel(&record.id, true).await.unwrap();
+    wait_status(&host, &record.id, "ready").await;
+    host.pause(&record.id).await.unwrap();
+    let paused = host.view(&record.id).unwrap();
+    assert_eq!(paused.web_status, "off", "{paused:?}");
+    assert_eq!(paused.web_origin, None);
+
+    // Resume and rotate: rotate returns the updated record with the rotated web credential.
+    host.resume(&record.id).await.unwrap();
+    wait_status(&host, &record.id, "ready").await;
+    let rotated = host.rotate(&record.id).await.unwrap();
+    assert_ne!(rotated.web_secret, enabled.web_secret);
+    assert!(rotated.web_generation > enabled.web_generation);
+    assert_eq!(
+        rotated.web_secret,
+        fixture.store.get(&record.id).unwrap().web_secret
+    );
+    host.stop(STOP_WITHIN).await;
+}
+
+struct FlappableProvider {
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+    starts: Arc<std::sync::atomic::AtomicUsize>,
+    shutdowns: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+struct FlappableSession {
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+    shutdowns: Arc<std::sync::atomic::AtomicUsize>,
+    origin: String,
+}
+
+impl ProviderSession for FlappableSession {
+    fn origin(&self) -> String {
+        self.origin.clone()
+    }
+
+    fn state_label(&self) -> &'static str {
+        if self.stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            "unavailable"
+        } else {
+            "ready"
+        }
+    }
+
+    fn shutdown(self: Arc<Self>) -> Fut<'static, Result<(), String>> {
+        Box::pin(async move {
+            self.shutdowns
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+    }
+}
+
+impl TunnelProvider for FlappableProvider {
+    fn start<'a>(
+        &'a self,
+        _target: SocketAddr,
+    ) -> Fut<'a, Result<Arc<dyn ProviderSession>, String>> {
+        Box::pin(async move {
+            let n = self.starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            self.stopped
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            Ok(Arc::new(FlappableSession {
+                stopped: self.stopped.clone(),
+                shutdowns: self.shutdowns.clone(),
+                origin: format!("https://flappable-{n}.test"),
+            }) as Arc<dyn ProviderSession>)
+        })
+    }
+
+    fn remove_profile<'a>(&'a self) -> Fut<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopped_provider_session_hides_dead_origin_and_reattaches_on_refresh() {
+    let (fixture, record) = Fixture::new("stoppedsession");
+    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let shutdowns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let provider: Arc<dyn TunnelProvider> = Arc::new(FlappableProvider {
+        stopped: stopped.clone(),
+        starts: starts.clone(),
+        shutdowns: shutdowns.clone(),
+    });
+    let host = ServiceHost::with_timing(
+        fixture.store.clone(),
+        fixture.registry.clone(),
+        Arc::default(),
+        Timing {
+            unload_after: Duration::from_millis(300),
+            tick: Duration::from_millis(50),
+            records_recheck: Duration::from_secs(60),
+        },
+    );
+    host.set_provider_for_test(provider);
+    host.set_web_config(fixture.build_config()).await.unwrap();
+    host.enable_web(&record.id).await.unwrap();
+    host.set_web_tunnel(&record.id, true).await.unwrap();
+    assert_eq!(host.view(&record.id).unwrap().web_status, "ready");
+    assert_eq!(
+        host.tunnel_origin().as_deref(),
+        Some("https://flappable-1.test")
+    );
+
+    // Simulate the SDK session stopping unexpectedly.
+    stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+    let view = host.view(&record.id).unwrap();
+    assert_eq!(view.web_status, "unavailable");
+    assert_eq!(view.web_origin, None);
+    assert_eq!(host.tunnel_origin(), None);
+    assert!(
+        host.web_url(&fixture.store.get(&record.id).unwrap())
+            .starts_with("/#v1."),
+        "must not hand out a dead https:// origin"
+    );
+
+    // Refresh cleans up the stopped session and re-attaches a fresh one.
+    host.refresh().await.unwrap();
+    assert_eq!(shutdowns.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(
+        host.tunnel_origin().as_deref(),
+        Some("https://flappable-2.test")
+    );
+    assert_eq!(host.view(&record.id).unwrap().web_status, "ready");
+    host.stop(STOP_WITHIN).await;
+}

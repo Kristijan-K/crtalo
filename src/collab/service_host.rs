@@ -39,6 +39,7 @@ pub const REASON_ROTATED: &str = "Link rotated";
 const HEARTBEAT: Duration = Duration::from_secs(10);
 const FAILURES_PER_MINUTE: u32 = 5;
 const FAILURE_BLOCK: Duration = Duration::from_secs(10 * 60);
+const MAX_WEB_ATTEMPTS: usize = 4096;
 
 /// When a room is loaded, saved and unloaded. Tests shorten these; the service uses the defaults.
 #[derive(Clone, Copy, Debug)]
@@ -520,11 +521,18 @@ impl ServiceHost {
         }
         // The tunnel attachment, in the only safe order: the listener it points at exists
         // first; on the way down the attachment detaches before the port is released.
-        let have_session = self
+        let existing_session = self
             .inner
             .lock()
-            .map(|inner| inner.provider_session.is_some())
-            .unwrap_or(false);
+            .ok()
+            .and_then(|inner| inner.provider_session.clone());
+        let session_stopped = existing_session
+            .as_ref()
+            .is_some_and(|session| session.state_label() == "unavailable");
+        if session_stopped {
+            self.stop_provider_session().await;
+        }
+        let have_session = existing_session.is_some() && !session_stopped;
         let torn_down = self
             .inner
             .lock()
@@ -571,8 +579,13 @@ impl ServiceHost {
                     }
                 }
             }
-        } else if !want_tunnel && have_session {
-            self.stop_provider_session().await;
+        } else if !want_tunnel {
+            if let Ok(mut inner) = self.inner.lock() {
+                inner.provider_failed = false;
+            }
+            if have_session {
+                self.stop_provider_session().await;
+            }
         }
         if !want_web && have_web {
             let task = self
@@ -622,8 +635,8 @@ impl ServiceHost {
     }
 
     /// This record's browser publishing status and (when ready) its tunnel origin.
-    fn web_status_for(&self, record: &LinkRecord) -> (String, Option<String>) {
-        if !record.web_enabled() {
+    fn web_status_for(&self, record: &LinkRecord, now: u64) -> (String, Option<String>) {
+        if !record.web_enabled() || !serving(record, now) {
             return ("off".into(), None);
         }
         if !record.web_tunnel {
@@ -641,11 +654,39 @@ impl ServiceHost {
             })
             .unwrap_or((None, false, false));
         match session {
-            Some(session) => (session.state_label().into(), Some(session.origin())),
+            Some(session) => {
+                let state = session.state_label();
+                if state == "unavailable" {
+                    ("unavailable".into(), None)
+                } else {
+                    (state.into(), Some(session.origin()))
+                }
+            }
             None if torn_down || failed => ("unavailable".into(), None),
             None if self.provider().is_none() => ("unavailable".into(), None),
             None => ("starting".into(), None),
         }
+    }
+
+    /// When the tunnel provider cannot attach without owner/service intervention, returns the
+    /// reason (`"provider_off"`, `"torn_down"`, or `"build_missing"`). Transient attach errors
+    /// return `None`, so callers polling with `wait_ms` still retry them.
+    pub(crate) fn tunnel_block_reason(&self) -> Option<&'static str> {
+        if self.provider().is_none() {
+            return Some("provider_off");
+        }
+        let torn_down = self
+            .inner
+            .lock()
+            .map(|inner| inner.provider_torn_down)
+            .unwrap_or(false);
+        if torn_down {
+            return Some("torn_down");
+        }
+        if !browser_build_available(&self.web_config()) {
+            return Some("build_missing");
+        }
+        None
     }
 
     /// How the browser listener should be configured. Stored, then applied by the next
@@ -662,6 +703,7 @@ impl ServiceHost {
                 .provider_dir
                 .clone()
                 .unwrap_or_else(|| self.store.root().join("opentunnel"));
+            crate::persistence::create_private_dir(&dir)?;
             let api = config
                 .provider_api
                 .as_deref()
@@ -708,6 +750,7 @@ impl ServiceHost {
             .lock()
             .ok()
             .and_then(|inner| inner.provider_session.clone())
+            .filter(|session| session.state_label() != "unavailable")
             .map(|session| session.origin())
     }
 
@@ -748,8 +791,30 @@ impl ServiceHost {
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };
-        if inner.web_attempts.len() > 4096 {
-            inner.web_attempts.clear();
+        if inner.web_attempts.len() >= MAX_WEB_ATTEMPTS && !inner.web_attempts.contains_key(key) {
+            // Prune expired entries first so active blocks are not evicted needlessly.
+            inner.web_attempts.retain(|_, strikes| {
+                strikes.blocked_until.is_some_and(|until| now < until)
+                    || now.duration_since(strikes.window_start) <= Duration::from_secs(60)
+            });
+            // If still at capacity, evict the oldest entry (preferring unblocked entries
+            // over active blocks, then earliest window start).
+            while inner.web_attempts.len() >= MAX_WEB_ATTEMPTS {
+                let oldest = inner
+                    .web_attempts
+                    .iter()
+                    .min_by_key(|(_, strikes)| {
+                        let active_block = strikes.blocked_until.is_some_and(|until| now < until);
+                        (active_block, strikes.window_start)
+                    })
+                    .map(|(k, _)| k.clone());
+                match oldest {
+                    Some(k) => {
+                        inner.web_attempts.remove(&k);
+                    }
+                    None => break,
+                }
+            }
         }
         let entry = inner.web_attempts.entry(key.clone()).or_insert(WebStrikes {
             window_start: now,
@@ -803,7 +868,7 @@ impl ServiceHost {
             .into_iter()
             .map(|record| {
                 let participants = self.live_room(&record.id).map(|l| l.participants());
-                let (web_status, web_origin) = self.web_status_for(&record);
+                let (web_status, web_origin) = self.web_status_for(&record, now);
                 LinkView {
                     status: record.status(now),
                     participants: participants.unwrap_or_default(),
@@ -824,7 +889,7 @@ impl ServiceHost {
             .live_room(id)
             .map(|l| l.participants())
             .unwrap_or_default();
-        let (web_status, web_origin) = self.web_status_for(&record);
+        let (web_status, web_origin) = self.web_status_for(&record, now);
         Ok(LinkView {
             status: record.status(now),
             participants,
@@ -972,7 +1037,8 @@ impl ServiceHost {
                 .inner
                 .lock()
                 .ok()
-                .and_then(|inner| inner.provider_session.clone());
+                .and_then(|inner| inner.provider_session.clone())
+                .filter(|session| session.state_label() != "unavailable");
             if let Some(session) = session {
                 return format!("{}/{fragment}", session.origin());
             }
@@ -1034,9 +1100,9 @@ impl ServiceHost {
     /// Gives the link a new secret. Connected guests are dropped; the old link stops working.
     /// Browser access, when on, is rotated with it: both transports are invalidated.
     pub async fn rotate(self: &Arc<Self>, id: &str) -> Result<LinkRecord, String> {
-        let record = self.store.rotate(id)?;
+        let mut record = self.store.rotate(id)?;
         if record.web_enabled() {
-            let _ = self.store.rotate_web(id);
+            record = self.store.rotate_web(id)?;
         }
         self.end_link(id, REASON_ROTATED);
         self.refresh().await?;

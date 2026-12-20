@@ -103,10 +103,9 @@ impl<'de> Deserialize<'de> for WebAccess {
             // A stored edit grant from before browser editing was removed reads as
             // view-only: fail closed, never honour it.
             "view_only" | "can_edit" => Ok(WebAccess::ViewOnly),
-            other => Err(serde::de::Error::unknown_variant(
-                Box::leak(other.to_owned().into_boxed_str()),
-                &["view_only"],
-            )),
+            other => Err(serde::de::Error::custom(format!(
+                "unknown variant `{other}`, expected `view_only`"
+            ))),
         }
     }
 }
@@ -449,6 +448,9 @@ impl LinkStore {
     /// provider. The web secret itself is untouched.
     pub fn set_web_tunnel(&self, id: &str, on: bool) -> Result<LinkRecord, String> {
         self.update(id, |record| {
+            if on && !record.web_enabled() {
+                return Err("Browser access is not enabled for this link".into());
+            }
             record.web_tunnel = on;
             Ok(())
         })

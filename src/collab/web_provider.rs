@@ -185,7 +185,10 @@ impl TunnelProvider for OpenTunnelProvider {
                     return Err("OpenTunnel did not attach in time".into());
                 }
             }
-            verify_listener(target).await?;
+            if let Err(e) = verify_listener(target).await {
+                let _ = tunnel.close().await;
+                return Err(e);
+            }
             let origin = format!("https://{}", identity.hostname);
             Ok(Arc::new(OpenTunnelSession {
                 tunnel: Mutex::new(Some(tunnel)),

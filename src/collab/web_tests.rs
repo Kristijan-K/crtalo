@@ -1113,3 +1113,235 @@ async fn a_configured_public_origin_is_required_of_foreign_browsers() {
     assert_eq!(welcome["type"], "Welcome", "{welcome}");
     host.stop(STOP_WITHIN).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rate_limit_keys_by_ip_returns_429_for_public_and_isolates_loopback_links() {
+    let (fixture, record_a) = Fixture::new("ratelimit", AccessMode::ReadWrite, 8);
+    let record_b = fixture
+        .store
+        .create(
+            &fixture.drawing,
+            "Second",
+            AccessMode::ReadWrite,
+            Lifetime::OneDay,
+            8,
+            unix_now_ms(),
+        )
+        .unwrap();
+    let host = fixture.started_host(&record_a, None).await;
+    host.enable_web(&record_b.id).await.unwrap();
+
+    // Non-loopback IP: 5 failed frames trigger a global block (HTTP 429) keyed by IP alone.
+    let public_ip: IpAddr = "203.0.113.42".parse().unwrap();
+    let other_public_ip: IpAddr = "203.0.113.43".parse().unwrap();
+    assert!(ws_precheck(&host, &HeaderMap::new(), public_ip).is_none());
+    for _ in 0..5 {
+        record_web_failure(&host, public_ip, "*");
+    }
+    let blocked = ws_precheck(&host, &HeaderMap::new(), public_ip)
+        .expect("public IP is blocked after 5 malformed/failed frames");
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(
+        ws_precheck(&host, &HeaderMap::new(), other_public_ip).is_none(),
+        "a different public IP is unaffected"
+    );
+
+    // Loopback IP (OpenTunnel): 5 bad secrets on link A block link A, NOT link B, and
+    // never trigger a global HTTP 429 lockout for legitimate guests on 127.0.0.1.
+    let wrong = URL_SAFE_NO_PAD.encode([9u8; 32]);
+    for _ in 0..5 {
+        let reply = web_join_expect(&host, &record_a.id, &wrong).await;
+        assert_eq!(reply["type"], "Rejected", "{reply}");
+    }
+    let blocked_a = web_join_expect(&host, &record_a.id, &web_secret(&fixture, &record_a)).await;
+    assert_eq!(blocked_a["type"], "Rejected", "{blocked_a}");
+    assert!(
+        ws_precheck(&host, &HeaderMap::new(), "127.0.0.1".parse().unwrap()).is_none(),
+        "loopback must never be globally blocked"
+    );
+    let welcome_b = web_join_expect(&host, &record_b.id, &web_secret(&fixture, &record_b)).await;
+    assert_eq!(
+        welcome_b["type"], "Welcome",
+        "link B stays reachable behind loopback: {welcome_b}"
+    );
+    host.stop(STOP_WITHIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_first_frame_is_rejected_and_bounded_eviction_keeps_active_blocks() {
+    let (fixture, record) = Fixture::new("evict", AccessMode::ReadWrite, 8);
+    let host = fixture.started_host(&record, None).await;
+
+    // Malformed first frame over the real socket is rejected cleanly.
+    let mut ws = ws_connect(&host).await;
+    ws.send(Message::Text("not valid json".into()))
+        .await
+        .unwrap();
+    let reply = recv_json(&mut ws).await;
+    assert_eq!(reply["type"], "Rejected", "{reply}");
+    let _ = ws.close(None).await;
+
+    // Fill web_attempts past 4096: an active block must survive bounded eviction.
+    let attacker = ("*".to_owned(), "198.51.100.1".to_owned());
+    for _ in 0..5 {
+        host.web_attempt_failed(&attacker);
+    }
+    assert!(host.web_attempt_blocked(&attacker));
+    for i in 0..4200 {
+        host.web_attempt_failed(&("*".to_owned(), format!("192.0.2.{i}")));
+    }
+    assert!(
+        host.web_attempt_blocked(&attacker),
+        "bounded eviction must not wipe active blocks"
+    );
+    host.stop(STOP_WITHIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn asset_get_bakes_redact_and_obscure_server_side_and_fails_closed() {
+    // Make a 16x16 bright red PNG so redaction (solid black) and obscure are unmistakable.
+    let mut img = image::RgbaImage::new(16, 16);
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            // Checker pattern so pixelate/blur changes pixel values visibly.
+            let c = if (x + y) % 2 == 0 {
+                image::Rgba([255, 0, 0, 255])
+            } else {
+                image::Rgba([0, 255, 0, 255])
+            };
+            img.put_pixel(x, y, c);
+        }
+    }
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    let png_name = crate::assets::name_for(&png_bytes, "png");
+
+    // A corrupt file named .png with a redaction must fail closed (never send raw bytes).
+    let bad_bytes = b"not-a-real-png-secret-payload".to_vec();
+    let bad_name = crate::assets::name_for(&bad_bytes, "png");
+
+    // A valid SVG with a redaction must bake to PNG (never send raw SVG).
+    let svg_bytes =
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#ff0000"/></svg>"##.to_vec();
+    let svg_name = crate::assets::name_for(&svg_bytes, "svg");
+
+    let (fixture, record) = Fixture::new("bakefx", AccessMode::ReadWrite, 8);
+    let assets_dir = crate::assets::folder_for(&fixture.drawing);
+    std::fs::write(assets_dir.join(&png_name), &png_bytes).unwrap();
+    std::fs::write(assets_dir.join(&bad_name), &bad_bytes).unwrap();
+    std::fs::write(assets_dir.join(&svg_name), &svg_bytes).unwrap();
+
+    // Put the redacted PNG inside a component template element to prove templates are checked.
+    let mut redacted_pic = Element::new("image", 0.0, 0.0);
+    redacted_pic.id = "tpl-pic".into();
+    redacted_pic.w = 16.0;
+    redacted_pic.h = 16.0;
+    redacted_pic.image = Some(crate::scene::ImageData {
+        asset: png_name.clone(),
+        natural: [16.0, 16.0],
+        redact: vec![[0.0, 0.0, 0.5, 0.5]],
+        obscure: vec![crate::scene::Obscure {
+            rect: [0.5, 0.5, 0.5, 0.5],
+            kind: crate::scene::ObscureKind::Pixelate,
+            strength: 0.25,
+        }],
+        ..Default::default()
+    });
+    let mut bad_pic = Element::new("image", 40.0, 0.0);
+    bad_pic.id = "bad-pic".into();
+    bad_pic.w = 16.0;
+    bad_pic.h = 16.0;
+    bad_pic.image = Some(crate::scene::ImageData {
+        asset: bad_name.clone(),
+        natural: [16.0, 16.0],
+        redact: vec![[0.0, 0.0, 1.0, 1.0]],
+        ..Default::default()
+    });
+    let mut svg_pic = Element::new("image", 80.0, 0.0);
+    svg_pic.id = "svg-pic".into();
+    svg_pic.w = 32.0;
+    svg_pic.h = 32.0;
+    svg_pic.image = Some(crate::scene::ImageData {
+        asset: svg_name.clone(),
+        natural: [32.0, 32.0],
+        redact: vec![[0.0, 0.0, 0.5, 0.5]],
+        ..Default::default()
+    });
+    let doc = Document {
+        elements: vec![bad_pic, svg_pic],
+        components: vec![crate::components::ComponentMaster {
+            id: "cmp_1".into(),
+            name: "Card".into(),
+            description: String::new(),
+            revision: 1,
+            root_template_id: "tpl-pic".into(),
+            size: [16.0, 16.0],
+            elements: vec![redacted_pic],
+            ports: Vec::new(),
+            parameters: Vec::new(),
+        }],
+        ..Document::default()
+    };
+    persistence::write_private(&fixture.drawing, &doc).unwrap();
+
+    let host = fixture.started_host(&record, None).await;
+    let (mut ws, _) = web_join(&fixture, &host, &record, "Bea").await;
+
+    // 1. PNG with redact + obscure (via component template) returns baked PNG pixels.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type": "AssetGet", "name": png_name}),
+    )
+    .await;
+    let reply = recv_json(&mut ws).await;
+    let baked_bytes = base64::Engine::decode(&STANDARD, reply["data"].as_str().unwrap()).unwrap();
+    assert_ne!(baked_bytes, png_bytes, "must not return raw unredacted bytes");
+    let decoded = image::load_from_memory(&baked_bytes).unwrap().to_rgba8();
+    assert_eq!(
+        decoded.get_pixel(2, 2).0,
+        [0, 0, 0, 255],
+        "redacted pixel must be opaque black"
+    );
+    assert_ne!(
+        decoded.get_pixel(12, 12).0,
+        [255, 0, 0, 255],
+        "obscured checker region must be baked"
+    );
+    assert_eq!(
+        decoded.get_pixel(12, 2).0,
+        [255, 0, 0, 255],
+        "unmodified region keeps original pixel"
+    );
+
+    // 2. Corrupt asset with redaction fails closed (empty data).
+    send_json(
+        &mut ws,
+        serde_json::json!({"type": "AssetGet", "name": bad_name}),
+    )
+    .await;
+    let refused = recv_json(&mut ws).await;
+    assert_eq!(refused["data"], "", "must fail closed on undecodable asset");
+
+    // 3. SVG with redaction is rasterized & baked as PNG (never raw SVG).
+    send_json(
+        &mut ws,
+        serde_json::json!({"type": "AssetGet", "name": svg_name}),
+    )
+    .await;
+    let svg_reply = recv_json(&mut ws).await;
+    let svg_baked = base64::Engine::decode(&STANDARD, svg_reply["data"].as_str().unwrap()).unwrap();
+    assert_ne!(svg_baked, svg_bytes, "must not send raw SVG");
+    let svg_decoded = image::load_from_memory(&svg_baked).unwrap().to_rgba8();
+    assert_eq!(
+        svg_decoded.get_pixel(2, 2).0,
+        [0, 0, 0, 255],
+        "redacted SVG pixel must be opaque black"
+    );
+
+    host.stop(STOP_WITHIN).await;
+}

@@ -1,10 +1,10 @@
-# Crtalo browser viewer (milestone A)
+# Crtalo browser viewer
 
 A read-only web build of Crtalo: the real document renderer (`crate::render::document`,
 the same code the desktop editor and exports use) running in a browser through Rune's
-wasm32 target. It is a local feasibility build for milestone A of
-`docs/next/web-share.md` — no collaboration, no editing, no network service, and
-nothing is uploaded anywhere. Opening a drawing reads the file in the browser tab only.
+wasm32 target. It works both offline (opening a local file in the browser tab, with
+nothing uploaded anywhere) and as the read-only client for persistent Live Share rooms
+over `/v1/live` (see [Live rooms](#live-rooms-read-only-browser-client) below).
 
 ## Build and serve locally
 
@@ -66,14 +66,15 @@ external `boot.js`, never inline. A loopback service restart moves the ephemeral
 web port, so a browser tab cannot reconnect to the old origin after one — reopen
 the invitation link (public tunnel origins are stable across restarts).
 
-## Limitations (milestone A)
+## Limitations
 
-- View only. There is no editing, saving, live sharing or agent access, by design;
-  those are later milestones in `docs/next/web-share.md`.
-- Only drawings that embed their images (`embed_assets`) show pictures. A drawing
-  whose images live in its `.assets` folder beside the file loads with those pictures
-  missing (the file picker offers one file; there is no folder access in a browser).
-  Embedded-image drawings — the shape the share milestones will send — are complete.
+- View only. Browser guests can watch live rooms and see peers' cursors/selections, but
+  there is no editing, saving or agent access from a browser, by design.
+- In standalone local mode, only drawings that embed their images (`embed_assets`) show
+  pictures. A drawing whose images live in its `.assets` folder beside the file loads
+  with those pictures missing (the file picker offers one file; there is no folder
+  access in a browser). In live rooms, referenced images are fetched from the service
+  over `AssetGet` (with any `redact`/`obscure` regions baked server-side).
 - Files over 64 MiB are refused with a message in the toolbar.
 - Presentation scenes/slides, replay/flow animation, connector-flow particles and the
   editor's tile caching are not in the viewer: `render::document` draws the drawing's

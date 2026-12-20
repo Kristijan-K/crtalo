@@ -55,8 +55,7 @@ use base64::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -258,20 +257,125 @@ pub fn project_snapshot(document: &Document) -> Document {
     projected
 }
 
-/// Every asset name the drawing refers to, including component template elements.
-fn referenced_assets(document: &Document) -> HashSet<String> {
-    let mut names: HashSet<String> = assets::referenced(document)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    for master in &document.components {
-        for element in &master.elements {
-            if let Some(image) = &element.image {
-                names.insert(image.asset.clone());
+struct AssetFx {
+    natural: [f32; 2],
+    obscure: Vec<crate::scene::Obscure>,
+    redact: Vec<[f32; 4]>,
+}
+
+/// Collects every `obscure` and `redact` region targeting `name` across the drawing's
+/// elements and component template elements. Returns `None` when the drawing does not
+/// reference `name` at all.
+fn collect_asset_fx(document: &Document, name: &str) -> Option<AssetFx> {
+    let mut found = false;
+    let mut natural = [0.0f32, 0.0f32];
+    let mut obscure = Vec::new();
+    let mut redact = Vec::new();
+    let elements = document
+        .elements
+        .iter()
+        .chain(document.components.iter().flat_map(|c| c.elements.iter()));
+    for element in elements {
+        let Some(image) = &element.image else {
+            continue;
+        };
+        if image.asset != name {
+            continue;
+        }
+        found = true;
+        if natural == [0.0, 0.0] {
+            natural = image.natural;
+        }
+        for region in &image.obscure {
+            let duplicate = obscure.iter().any(|existing: &crate::scene::Obscure| {
+                existing.kind == region.kind
+                    && existing
+                        .rect
+                        .iter()
+                        .zip(region.rect)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                    && existing.strength.to_bits() == region.strength.to_bits()
+            });
+            if !duplicate {
+                obscure.push(region.clone());
+            }
+        }
+        for rect in &image.redact {
+            let duplicate = redact.iter().any(|existing: &[f32; 4]| {
+                existing
+                    .iter()
+                    .zip(rect)
+                    .all(|(a, b)| a.to_bits() == b.to_bits())
+            });
+            if !duplicate {
+                redact.push(*rect);
             }
         }
     }
-    names
+    found.then_some(AssetFx {
+        natural,
+        obscure,
+        redact,
+    })
+}
+
+/// Bakes every `obscure` (blur/pixelate) and `redact` (solid opaque black) region into a
+/// PNG before sending an asset to a browser guest. Fails closed (returns `None`) if the
+/// asset cannot be decoded, rasterized (for SVGs), or re-encoded — raw unredacted bytes
+/// are never sent when any region is present.
+fn bake_asset_fx(name: &str, bytes: Vec<u8>, fx: &AssetFx) -> Option<Vec<u8>> {
+    if fx.obscure.is_empty() && fx.redact.is_empty() {
+        return Some(bytes);
+    }
+    let mut rgba = if name.ends_with(".svg") {
+        let (ext, sniffed) = assets::sniff(&bytes).ok()?;
+        if ext != "svg" {
+            return None;
+        }
+        let side = if fx.natural[0].is_finite()
+            && fx.natural[1].is_finite()
+            && fx.natural[0] > 0.0
+            && fx.natural[1] > 0.0
+        {
+            fx.natural[0].max(fx.natural[1])
+        } else {
+            sniffed[0].max(sniffed[1])
+        };
+        let px = assets::svg_pixels(side);
+        let (w, h, raw) = rune::image::svg_rgba(&bytes, px).ok()?;
+        image::RgbaImage::from_raw(w, h, raw)?
+    } else {
+        assets::decode_raster_rgba(&bytes).ok()?
+    };
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let natural = if fx.natural[0].is_finite()
+        && fx.natural[1].is_finite()
+        && fx.natural[0] > 0.0
+        && fx.natural[1] > 0.0
+    {
+        fx.natural
+    } else {
+        [w as f32, h as f32]
+    };
+    if !fx.obscure.is_empty() {
+        crate::picture_fx::apply(&mut rgba, natural, &fx.obscure);
+    }
+    for rect in &fx.redact {
+        let [x0, y0, x1, y1] = crate::picture_fx::region_pixels(*rect, w, h);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                rgba.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgba8(rgba)
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .ok()?;
+    Some(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -467,28 +571,57 @@ pub async fn start_web_listener(
     Ok((addr, task))
 }
 
+/// Checks origin and (for non-loopback callers) the global rate limit before upgrading.
+///
+/// Behind OpenTunnel all internet guests arrive from `127.0.0.1`, so loopback callers are
+/// never globally blocked at upgrade (one attacker could otherwise lock out every guest for
+/// ten minutes); they are still throttled per `(link, ip)` inside `serve_web_socket`.
+fn ws_precheck(host: &super::service_host::ServiceHost, headers: &HeaderMap, remote_ip: IpAddr) -> Option<Response> {
+    let config = host.web_config();
+    let tunnel_origin = host.tunnel_origin();
+    if !origin_allowed(headers, &config, tunnel_origin.as_deref()) {
+        return Some((StatusCode::FORBIDDEN, "Origin not allowed").into_response());
+    }
+    if !remote_ip.is_loopback()
+        && host.web_attempt_blocked(&("*".to_owned(), remote_ip.to_string()))
+    {
+        return Some((StatusCode::TOO_MANY_REQUESTS, "Too many attempts").into_response());
+    }
+    None
+}
+
+/// Records a failed browser handshake keyed by `remote_ip` (never the ephemeral port).
+/// Non-loopback callers incur both global `("*", ip)` and per-link `(link, ip)` strikes;
+/// loopback callers incur only per-link strikes so one attacker behind OpenTunnel cannot
+/// trigger a global 10-minute DoS for all guests.
+fn record_web_failure(host: &super::service_host::ServiceHost, remote_ip: IpAddr, link: &str) {
+    let ip = remote_ip.to_string();
+    if !remote_ip.is_loopback() {
+        host.web_attempt_failed(&("*".to_owned(), ip.clone()));
+    }
+    if link != "*" {
+        host.web_attempt_failed(&(link.to_owned(), ip));
+    }
+}
+
 async fn ws_handler(
     State(host): State<Host>,
     headers: HeaderMap,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let config = host.web_config();
-    let tunnel_origin = host.tunnel_origin();
-    if !origin_allowed(&headers, &config, tunnel_origin.as_deref()) {
-        return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
+    if let Some(response) = ws_precheck(&host, &headers, remote.ip()) {
+        return response;
     }
-    let global = ("*".to_owned(), remote.ip().to_string());
-    if host.web_attempt_blocked(&global) {
-        return (StatusCode::TOO_MANY_REQUESTS, "Too many attempts").into_response();
-    }
-    let remote_text = remote.to_string();
     ws.max_message_size(MAX_CONTROL_BYTES)
         .max_frame_size(MAX_CONTROL_BYTES)
-        .on_upgrade(move |socket| serve_web_socket(host, socket, remote_text))
+        .on_upgrade(move |socket| serve_web_socket(host, socket, remote))
 }
 
-async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remote: String) {
+async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remote: SocketAddr) {
+    let remote_ip = remote.ip();
+    let ip_key = remote_ip.to_string();
+    let remote_log = remote.to_string();
     let (mut write_half, mut read_half) = socket.split();
     let (out_tx, mut out_rx) = tokio_mpsc::unbounded_channel::<WebOut>();
     let (pong_tx, mut pong_rx) = tokio_mpsc::unbounded_channel::<Vec<u8>>();
@@ -523,8 +656,7 @@ async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remo
     };
 
     let fail = |link: &str| {
-        host.web_attempt_failed(&("*".to_owned(), remote.clone()));
-        host.web_attempt_failed(&(link.to_owned(), remote.clone()));
+        record_web_failure(&host, remote_ip, link);
     };
 
     // The first frame must be a small Join, promptly: no drawing is loaded before the
@@ -546,6 +678,7 @@ async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remo
         _ => None,
     };
     let Some((version, link, secret, name, _features)) = join else {
+        fail("*");
         send(WebOut::Rejected {
             reason: REASON_BAD_SECRET.into(),
         });
@@ -554,6 +687,7 @@ async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remo
         return;
     };
     if version != 1 {
+        fail("*");
         send(WebOut::Rejected {
             reason: format!("Unsupported protocol version {version}"),
         });
@@ -570,8 +704,20 @@ async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remo
             reason: reason.into(),
         });
     };
-    if !valid_id(&link) || host.web_attempt_blocked(&(link.clone(), remote.clone())) {
-        reject(REASON_BAD_SECRET, true);
+    if !valid_id(&link) {
+        fail("*");
+        send(WebOut::Rejected {
+            reason: REASON_BAD_SECRET.into(),
+        });
+        drop(out_tx);
+        let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
+        return;
+    }
+    if host.web_attempt_blocked(&(link.clone(), ip_key)) {
+        // Already blocked for this (link, ip): refuse without extending the block timer.
+        send(WebOut::Rejected {
+            reason: REASON_BAD_SECRET.into(),
+        });
         drop(out_tx);
         let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
         return;
@@ -669,7 +815,7 @@ async fn serve_web_socket(host: Host, socket: axum::extract::ws::WebSocket, remo
     }
     let _ = host
         .store()
-        .record_join(&record.id, &name, &remote, "web", now);
+        .record_join(&record.id, &name, &remote_log, "web", now);
 
     // Browser guests are always view-only (browser editing was removed); a stored
     // legacy edit grant reads as view-only in the record layer, and nothing here
@@ -807,14 +953,11 @@ fn load_referenced_asset(io: &RoomIo, name: &str) -> Option<Vec<u8>> {
     if !valid_asset(name) {
         return None;
     }
-    let referenced = io
+    let fx = io
         .room
         .lock()
-        .map(|room| referenced_assets(&room.doc))
-        .unwrap_or_default();
-    if !referenced.contains(name) {
-        return None;
-    }
+        .ok()
+        .and_then(|room| collect_asset_fx(&room.doc, name))?;
     let mut folders = io
         .asset_folders
         .read()
@@ -823,7 +966,10 @@ fn load_referenced_asset(io: &RoomIo, name: &str) -> Option<Vec<u8>> {
     folders.push(crate::assets::embedded_folder());
     let bytes = assets::load_from(&folders, name).ok()?;
     // Content-addressed invariant, checked even though the folders are ours.
-    assets::matches_name(name, &bytes).then_some(bytes)
+    if !assets::matches_name(name, &bytes) {
+        return None;
+    }
+    bake_asset_fx(name, bytes, &fx)
 }
 
 // ---------------------------------------------------------------------------
@@ -863,10 +1009,9 @@ fn content_type(path: &Path) -> &'static str {
 /// Whether a file name looks content-hashed (`app-<hash>.js`): only those are cached
 /// immutably; everything else is served `no-store`.
 fn looks_hashed(name: &str) -> bool {
-    let Some((_, rest)) = name.rsplit_once('.') else {
+    if !name.contains('.') {
         return false;
-    };
-    let _ = rest;
+    }
     name.split('.').any(|part| {
         part.len() >= 8
             && part
@@ -874,7 +1019,6 @@ fn looks_hashed(name: &str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
             && part.chars().any(|c| c.is_ascii_digit())
             && part.chars().any(|c| c.is_ascii_alphabetic())
-            && part.len() >= 8
             && !matches!(part, "html" | "json" | "wasm")
     })
 }
