@@ -56,7 +56,7 @@ Download from [releases/latest](https://github.com/Kristijan-K/crtalo/releases/l
 | Windows x86_64 | `Crtalo-Setup-<version>-x86_64.exe` | Run the setup; it installs for your user |
 | Windows x86_64 | `crtalo-<version>-windows-x86_64.zip` | Extract it and run `crtalo.exe`; this is the portable build |
 
-The script, the Linux tarball's `install.sh` and the Windows setup create a managed install, which `crtalo update`, `crtalo rollback` and the background service work with. A DMG dragged to Applications or a portable zip runs the app on its own, without those integrations. Every release asset also carries the browser viewer the background service serves (a `web/` folder beside the program, or `Contents/Resources/web` inside the macOS app): a managed install puts it beside the program as the [table below](#where-things-go) shows, and `crtalo update` installs the viewer from the archive it downloads in the same way, so no setup or download is needed for browser links.
+The script, the Linux tarball's `install.sh` and the Windows setup create a managed install, which `crtalo update`, `crtalo rollback` and the background service work with. A DMG dragged to Applications or a portable zip runs the app on its own, without those integrations. Every release asset also carries the browser viewer the background service serves (a `web/` folder beside the program, or `Contents/Resources/web` inside the macOS app): a managed install puts it beside the program as the [table below](#where-things-go) shows, and `crtalo update` installs the viewer from the archive it downloads in the same way, so no setup or download is needed for browser links. Crtalo marks the folder it installs with a `.crtalo-viewer` file and refuses to replace or remove a folder it did not install: if an install warns that the viewer folder was left alone, move that folder aside (or serve your own build with `CRTALO_WEB_DIR`) and install again.
 
 ### Build from source
 
@@ -96,7 +96,7 @@ There are no distribution packages, so installs and updates come from the releas
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | The program (`crtalo`) | `~/.local/bin/crtalo` | `~/Applications/Crtalo.app`, with a link at `~/.local/bin/crtalo` | `%LOCALAPPDATA%\Programs\Crtalo\crtalo.exe` |
-| Browser viewer files (served by the background service) | `~/.local/bin/web` | `~/Applications/Crtalo.app/Contents/Resources/web` | `%LOCALAPPDATA%\Programs\Crtalo\web` |
+| Browser viewer files (served by the background service) | `~/.local/share/crtalo/web` | `~/Applications/Crtalo.app/Contents/Resources/web` | `%LOCALAPPDATA%\Programs\Crtalo\web` |
 | Start Crtalo from | Your app launcher (the Crtalo entry) | `~/Applications` (or Launchpad) | The Start menu (the Crtalo shortcut) |
 | Settings and token | `~/.config/crtalo` | `~/Library/Application Support/Crtalo/config` | `%APPDATA%\Crtalo\config` |
 | Stamps, recent files, recovery copies, styles, templates, share links, service jobs | `~/.local/share/crtalo` | `~/Library/Application Support/Crtalo/data` | `%LOCALAPPDATA%\Crtalo\data` |

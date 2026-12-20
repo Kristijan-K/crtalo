@@ -183,12 +183,16 @@ pub fn install(dirs: &Dirs, opts: &InstallOptions) -> Result<Outcome, String> {
 /// command-line link, the Windows console shim and the browser viewer. Returns the shim's path
 /// when it was installed and the viewer's folder when one was installed with the program.
 ///
-/// The viewer goes where the service looks for it without configuration: beside the launcher
-/// (`<launcher-dir>/web`, the service's first choice) on Linux and Windows, and inside the app
-/// bundle at `Contents/Resources/web` on macOS (copied into the staged bundle before signing,
-/// so the bundle swap stays atomic). Outside a bundle a failed viewer copy is a warning that
-/// leaves the previously installed viewer in place; inside a bundle it fails the install,
-/// because a bundle signed around a missing viewer cannot be repaired afterwards by a copy.
+/// The viewer goes where the service looks for it without configuration, preferring Crtalo's
+/// own data folder when the service searches there from the launcher (`<data>/web`, the Linux
+/// default), and beside the launcher otherwise (`<launcher-dir>/web`: the dedicated Windows
+/// install folder, a scratch `CRTALO_HOME` bin folder); inside the app bundle it is
+/// `Contents/Resources/web` on macOS (copied into the staged bundle before signing, so the
+/// bundle swap stays atomic). Outside a bundle a refused or failed viewer copy is a warning
+/// that leaves whatever is at the destination untouched; inside a bundle it fails the
+/// install, because a bundle signed around a missing viewer cannot be repaired afterwards
+/// by a copy. A destination is only ever replaced when it carries Crtalo's ownership marker
+/// so an unrelated folder that happens to share the name is never overwritten or served.
 fn place_binary(
     dirs: &Dirs,
     source: &Path,
@@ -222,29 +226,25 @@ fn place_binary(
         }
         None => {
             place_file(source, &dirs.launcher)?;
-            match viewer {
-                Some(viewer) => match dirs.launcher.parent() {
-                    Some(dir) => {
-                        let dest = dir.join("web");
-                        match copy_viewer_dir(viewer, &dest) {
-                            Ok(()) => Some(dest),
-                            Err(error) => {
-                                warnings.push(format!(
-                                    "The browser viewer was not installed: {error} The previously installed viewer, if any, was left in place."
-                                ));
-                                None
-                            }
-                        }
-                    }
-                    None => {
-                        warnings.push(
-                            "The browser viewer was not installed: the launcher has no folder."
-                                .to_string(),
-                        );
+            match (viewer, viewer_install_dir(dirs)) {
+                (Some(viewer), Some(dest)) => match install_viewer_dir(viewer, &dest) {
+                    Ok(()) => Some(dest),
+                    Err(error) => {
+                        warnings.push(format!(
+                            "The browser viewer was not installed: {error} Whatever is at {} was left in place.",
+                            dest.display()
+                        ));
                         None
                     }
                 },
-                None => None,
+                (Some(_), None) => {
+                    warnings.push(
+                        "The browser viewer was not installed: the launcher has no folder."
+                            .to_string(),
+                    );
+                    None
+                }
+                (None, _) => None,
             }
         }
     };
@@ -311,6 +311,96 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     canonical(a) == canonical(b)
 }
 
+/// The file Crtalo writes into a viewer folder it installs, marking the folder as its own.
+/// Replacement and removal require it: without the marker the folder is treated as the
+/// person's own (an unrelated `web` folder in a shared bin folder, say) and left alone,
+/// so Crtalo neither overwrites it nor let the service serve it as the viewer.
+pub(crate) const VIEWER_MARKER: &str = ".crtalo-viewer";
+pub(crate) const VIEWER_MARKER_CONTENT: &str =
+    "Installed by Crtalo for the browser viewer. Safe for Crtalo to replace or remove.\n";
+
+/// Whether `dir` is a folder Crtalo installed as the browser viewer: a real folder (not a
+/// symlink) carrying the ownership marker with its expected content.
+pub(crate) fn is_owned_viewer_dir(dir: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return false;
+    }
+    fs::read_to_string(dir.join(VIEWER_MARKER))
+        .is_ok_and(|text| text.trim() == VIEWER_MARKER_CONTENT.trim())
+}
+
+/// Where the viewer is installed outside an app bundle: Crtalo's data folder (`<data>/web`)
+/// when the service already searches there from the launcher (the Linux default layout,
+/// where `~/.local/bin/../share/crtalo/web` is the data folder) — a dedicated folder nobody
+/// else writes to — and otherwise beside the launcher (`<launcher-dir>/web`, the service's
+/// first choice). The marker check in `install_viewer_dir` protects the shared-folder case.
+pub(crate) fn viewer_install_dir(dirs: &Dirs) -> Option<PathBuf> {
+    let launcher_dir = dirs.launcher.parent()?;
+    let data_web = dirs.data.join("web");
+    let searched = [
+        launcher_dir.join("web"),
+        launcher_dir.join("..").join("web"),
+        launcher_dir.join("..").join("share/crtalo/web"),
+        launcher_dir.join("../..").join("share/crtalo/web"),
+    ];
+    if searched
+        .iter()
+        .any(|c| normalize_lexically(c) == normalize_lexically(&data_web))
+    {
+        Some(data_web)
+    } else {
+        Some(launcher_dir.join("web"))
+    }
+}
+
+/// Resolves `.`/`..` components lexically (no filesystem access), so paths from different
+/// layouts compare equal when they name the same folder. Mirrors the service's own helper.
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Installs the viewer at `source` as `dest`, refusing anything that is not already Crtalo's:
+/// a refusal (a symlink, a regular file, or a folder without the ownership marker) leaves
+/// `dest` exactly as it was. An owned folder is replaced by the marked copy in one swap.
+fn install_viewer_dir(source: &Path, dest: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(dest) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(format!(
+                "{} is a symlink, so it was left alone.",
+                dest.display()
+            ));
+        }
+        Ok(meta) if !meta.is_dir() => {
+            return Err(format!(
+                "{} is not a folder, so it was left alone.",
+                dest.display()
+            ));
+        }
+        Ok(_) if !is_owned_viewer_dir(dest) => {
+            return Err(format!(
+                "{} was not installed by Crtalo (no {} marker), so it was left alone. Move it aside and reinstall, serve your own build with CRTALO_WEB_DIR, or remove it so Crtalo can install its viewer there.",
+                dest.display(),
+                VIEWER_MARKER
+            ));
+        }
+        _ => {}
+    }
+    copy_viewer_dir_marked(source, dest, true)
+}
+
 /// Whether a checkout build's viewer predates the checkout's sources: any file under `src/` or
 /// `web/`, or `Cargo.toml`/`Cargo.lock` itself, newer than the viewer's `index.html`. This is
 /// the staleness guard the old `bin/install` shell copy applied before installing `target/web`.
@@ -355,13 +445,32 @@ fn newest_mtime(path: &Path) -> Option<std::time::SystemTime> {
 
 /// Installs the viewer at `source` as `dest`: copies it to a staging folder beside `dest` and
 /// swaps the staging folder in, so the folder the old viewer served from is only replaced once
-/// the new copy is complete. A failure before the swap leaves `dest` untouched.
+/// the new copy is complete. A failure before the swap leaves `dest` untouched. Callers that
+/// put the viewer somewhere the person could have their own files use `install_viewer_dir`,
+/// which refuses anything Crtalo did not install; this plain copy is for fresh folders
+/// Crtalo just created (a kept build's folder, an update's extraction folder).
 pub(crate) fn copy_viewer_dir(source: &Path, dest: &Path) -> Result<(), String> {
+    copy_viewer_dir_marked(source, dest, false)
+}
+
+/// As `copy_viewer_dir`, writing the ownership marker into the staged copy when `mark`, so the
+/// installed folder is recognised as Crtalo's by later installs and by uninstall.
+fn copy_viewer_dir_marked(source: &Path, dest: &Path, mark: bool) -> Result<(), String> {
     let staging = swap::staging_path(dest);
     if fs::symlink_metadata(&staging).is_ok() {
         let _ = fs::remove_dir_all(&staging);
     }
-    if let Err(error) = copy_tree(source, &staging) {
+    let staged = copy_tree(source, &staging).and_then(|()| {
+        if mark {
+            swap::write_synced(
+                &staging.join(VIEWER_MARKER),
+                VIEWER_MARKER_CONTENT.as_bytes(),
+            )
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(error) = staged {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
@@ -492,7 +601,10 @@ pub fn place_macos_bundle(
     // and leaves the old one untouched.
     if let Some(viewer) = viewer {
         let dest = contents.join("Resources").join("web");
-        if let Err(error) = copy_tree(viewer, &dest) {
+        let staged = copy_tree(viewer, &dest).and_then(|()| {
+            swap::write_synced(&dest.join(VIEWER_MARKER), VIEWER_MARKER_CONTENT.as_bytes())
+        });
+        if let Err(error) = staged {
             let _ = fs::remove_dir_all(&staging);
             return Err(format!(
                 "The browser viewer could not be put in the app bundle: {error}"

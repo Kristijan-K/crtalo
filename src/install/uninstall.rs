@@ -99,13 +99,24 @@ pub fn uninstall_with(dirs: &Dirs, exec: &dyn Exec, remove_data: bool) -> Remova
         Some(bundle) => remove_path(&bundle, &mut removal),
         None => {
             remove_launcher(dirs, &mut removal);
-            // The browser viewer installed beside the launcher is Crtalo's own folder;
-            // remove it only when it still looks like a viewer build, so a folder of the
-            // person's own that happens to share the name is left alone.
-            if let Some(dir) = dirs.launcher.parent() {
-                let web = dir.join("web");
-                if super::is_viewer_build_dir(&web) {
-                    remove_path_if_exists(&web, &mut removal);
+            // The browser viewer Crtalo installed is removed only when it carries
+            // Crtalo's ownership marker. Anything else at that folder — the person's
+            // own web build, a symlink, a folder that predates marking — is kept and
+            // named in the summary, never deleted on a guess.
+            if let Some(web) = super::viewer_install_dir(dirs) {
+                match fs::symlink_metadata(&web) {
+                    Err(_) => {}
+                    Ok(meta) if meta.file_type().is_symlink() => removal
+                        .kept
+                        .push((web, "a symlink; Crtalo leaves it alone".to_string())),
+                    Ok(_) if super::is_owned_viewer_dir(&web) => {
+                        remove_path_if_exists(&web, &mut removal);
+                    }
+                    Ok(_) => removal.kept.push((
+                        web,
+                        "a folder Crtalo did not install as its viewer; Crtalo leaves it alone"
+                            .to_string(),
+                    )),
                 }
             }
         }
@@ -369,6 +380,10 @@ mod tests {
         let web = dirs.launcher.parent().unwrap().join("web");
         write(&web.join("index.html"), "page");
         write(&web.join("app_bg.wasm"), "wasm");
+        write(
+            &web.join(".crtalo-viewer"),
+            "Installed by Crtalo for the browser viewer. Safe for Crtalo to replace or remove.\n",
+        );
 
         let removal = uninstall_with(&dirs, &Silent(RefCell::new(Vec::new())), false);
 
@@ -386,6 +401,22 @@ mod tests {
 
         assert!(web.join("notes.txt").is_file());
         assert!(!removal.removed.contains(&web));
+
+        // A viewer-looking build without Crtalo's marker is likewise not Crtalo's to delete,
+        // however viewer-like its contents are.
+        let root = scratch("viewer-unmarked");
+        let dirs = dirs_in(&root);
+        write(&dirs.launcher, "binary");
+        let web = dirs.launcher.parent().unwrap().join("web");
+        write(&web.join("index.html"), "page");
+        write(&web.join("app_bg.wasm"), "wasm");
+        write(&web.join("mine.txt"), "mine");
+
+        let removal = uninstall_with(&dirs, &Silent(RefCell::new(Vec::new())), false);
+
+        assert!(web.join("mine.txt").is_file());
+        assert!(!removal.removed.contains(&web));
+        assert!(removal.kept.iter().any(|(p, _)| p == &web));
         let _ = fs::remove_dir_all(root);
     }
 

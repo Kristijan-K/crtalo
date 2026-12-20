@@ -554,6 +554,10 @@ fn install_copies_the_viewer_beside_the_source_to_beside_the_launcher() {
         b"viewer page"
     );
     assert!(dest.join("app_bg.wasm").is_file());
+    assert!(
+        dest.join(".crtalo-viewer").is_file(),
+        "installed viewer is marked as Crtalo's"
+    );
     assert_eq!(
         fs::read(dest.join("snippets/boot.js")).expect("subfolder file"),
         b"boot"
@@ -678,6 +682,179 @@ fn viewer_beside_the_source_is_not_stale_checked_against_an_unrelated_checkout()
     let _ = fs::remove_dir_all(home);
 }
 
+/// Marks a folder as Crtalo's own viewer install, as `install_viewer_dir` leaves it.
+fn mark_owned(dir: &Path) {
+    fs::write(
+        dir.join(".crtalo-viewer"),
+        "Installed by Crtalo for the browser viewer. Safe for Crtalo to replace or remove.\n",
+    )
+    .expect("marker");
+}
+
+#[test]
+fn keeping_a_build_keeps_its_viewer_from_the_data_folder() {
+    // On the default Linux layout the installed viewer lives in <data>/web, not beside the
+    // launcher: keeping a build must still carry that build's viewer for rollback.
+    let home = scratch("keep-viewer-data");
+    let env = PathEnv {
+        home: Some(home.join("user")),
+        temp_dir: Some(std::env::temp_dir()),
+        ..Default::default()
+    };
+    let dirs = resolve(&env, Platform::Linux).expect("Linux layout");
+    fs::create_dir_all(dirs.launcher.parent().expect("bin folder")).expect("bin folder");
+    fs::write(&dirs.launcher, "build one").expect("launcher");
+    fake_viewer(&dirs.data.join("web"));
+
+    versions::keep_previous(&dirs, &dirs.launcher, "0.1.0", "aaa1111").expect("keep");
+
+    let kept_web = dirs.data.join("versions/0.1.0-aaa1111/web/index.html");
+    assert_eq!(
+        fs::read(kept_web).expect("kept viewer page"),
+        b"viewer page"
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn linux_default_layout_installs_the_viewer_in_the_data_folder_not_the_bin_folder() {
+    // The default Linux layout is the shared-bin-folder hazard: ~/.local/bin/web is a generic
+    // name in a shared folder. The service already searches <data>/crtalo/web from there,
+    // so the viewer goes in Crtalo's dedicated data folder instead.
+    let home = scratch("viewer-linux-data");
+    let env = PathEnv {
+        home: Some(home.join("user")),
+        temp_dir: Some(std::env::temp_dir()),
+        ..Default::default()
+    };
+    let dirs = resolve(&env, Platform::Linux).expect("Linux layout");
+    let build = home.join("stage");
+    let source = fake_binary(&build, "crtalo", "build one");
+    fake_viewer(&build.join("web"));
+
+    let outcome = install(&dirs, &options(source)).expect("install");
+
+    let dest = dirs.data.join("web");
+    assert_eq!(outcome.web_assets.as_deref(), Some(dest.as_path()));
+    assert!(dest.join("index.html").is_file());
+    assert!(
+        dest.join(".crtalo-viewer").is_file(),
+        "installed viewer is marked"
+    );
+    assert!(!dirs.launcher.parent().expect("folder").join("web").exists());
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn unmarked_web_build_at_the_destination_is_not_overwritten() {
+    // A web/ folder Crtalo did not install (the person's own build in a shared folder)
+    // must survive an install untouched, and must not be served as Crtalo's viewer.
+    let home = scratch("viewer-unmarked");
+    let dirs = dirs_in(&home);
+    let dest = dirs.launcher.parent().expect("folder").join("web");
+    fake_viewer(&dest);
+    fs::write(dest.join("mine.txt"), "my own files").expect("sentinel");
+    let build = home.join("stage");
+    let source = fake_binary(&build, "crtalo", "build one");
+    fake_viewer(&build.join("web"));
+    fs::write(build.join("web/index.html"), "new page").expect("new page");
+
+    let outcome = install(&dirs, &options(source)).expect("install");
+
+    assert!(outcome.web_assets.is_none());
+    assert_eq!(
+        fs::read(dest.join("index.html")).expect("page"),
+        b"viewer page"
+    );
+    assert_eq!(
+        fs::read(dest.join("mine.txt")).expect("sentinel"),
+        b"my own files"
+    );
+    assert!(
+        outcome
+            .warnings
+            .iter()
+            .any(|w| w.contains("not installed by Crtalo"))
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn marked_viewer_at_the_destination_is_replaced() {
+    let home = scratch("viewer-marked");
+    let dirs = dirs_in(&home);
+    let dest = dirs.launcher.parent().expect("folder").join("web");
+    fake_viewer(&dest);
+    mark_owned(&dest);
+    fs::write(dest.join("index.html"), "old page").expect("old page");
+    let build = home.join("stage");
+    let source = fake_binary(&build, "crtalo", "build one");
+    fake_viewer(&build.join("web"));
+    fs::write(build.join("web/index.html"), "new page").expect("new page");
+
+    let outcome = install(&dirs, &options(source)).expect("install");
+
+    assert_eq!(outcome.web_assets.as_deref(), Some(dest.as_path()));
+    assert_eq!(
+        fs::read(dest.join("index.html")).expect("page"),
+        b"new page"
+    );
+    assert!(dest.join(".crtalo-viewer").is_file());
+    let _ = fs::remove_dir_all(home);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_at_the_destination_is_refused_and_left_alone() {
+    let home = scratch("viewer-symlink");
+    let dirs = dirs_in(&home);
+    let dest = dirs.launcher.parent().expect("folder").join("web");
+    fs::create_dir_all(dest.parent().expect("folder")).expect("bin folder");
+    let elsewhere = fake_viewer(&home.join("elsewhere"));
+    fs::write(elsewhere.join("mine.txt"), "my own files").expect("sentinel");
+    std::os::unix::fs::symlink(&elsewhere, &dest).expect("symlink dest");
+    let build = home.join("stage");
+    let source = fake_binary(&build, "crtalo", "build one");
+    fake_viewer(&build.join("web"));
+
+    let outcome = install(&dirs, &options(source)).expect("install");
+
+    assert!(outcome.web_assets.is_none());
+    assert!(
+        fs::symlink_metadata(&dest)
+            .expect("dest")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read(elsewhere.join("mine.txt")).expect("sentinel"),
+        b"my own files"
+    );
+    assert_eq!(
+        fs::read(elsewhere.join("index.html")).expect("page"),
+        b"viewer page"
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn file_at_the_destination_is_refused_and_left_alone() {
+    let home = scratch("viewer-file");
+    let dirs = dirs_in(&home);
+    let dest = dirs.launcher.parent().expect("folder").join("web");
+    fs::create_dir_all(dest.parent().expect("folder")).expect("bin folder");
+    fs::write(&dest, "my own file").expect("dest file");
+    let build = home.join("stage");
+    let source = fake_binary(&build, "crtalo", "build one");
+    fake_viewer(&build.join("web"));
+
+    let outcome = install(&dirs, &options(source)).expect("install");
+
+    assert!(outcome.web_assets.is_none());
+    assert_eq!(fs::read(&dest).expect("dest file"), b"my own file");
+    let _ = fs::remove_dir_all(home);
+}
+
 #[test]
 fn macos_bundle_carries_the_viewer_in_its_resources() {
     let home = scratch("bundle-viewer");
@@ -693,6 +870,10 @@ fn macos_bundle_carries_the_viewer_in_its_resources() {
         b"viewer page"
     );
     assert!(web.join("snippets/boot.js").is_file());
+    assert!(
+        web.join(".crtalo-viewer").is_file(),
+        "bundled viewer is marked as Crtalo's"
+    );
 
     // A bundle rebuilt without a viewer does not keep the old one.
     place_macos_bundle(&bundle, &source, "crtalo", "0.3.0", false, None).expect("bundle again");
