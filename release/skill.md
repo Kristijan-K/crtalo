@@ -126,7 +126,7 @@ crtalo merge <ours> <theirs>... # merge copies back into their drawing, in turn;
 - Linux is tested. macOS and Windows are built by CI, but they have had less testing.
 - No Linux arm64 build and no musl build (Alpine) yet.
 - The AI panel in the app is optional. Drawing works offline, with no model.
-- There is no `crtalo.share` script function. Browser (web) guests for a persistent link are enabled only from the persistent-share UI, are always view-only, and are served from the service's loopback listener unless the owner explicitly publishes that address through OpenTunnel.
+- Sharing from a chat is `crtalo.share.create({id})` in a service-level script run (view-only by default; the UI and `crtalo share create` do the same). Browser (web) guests for a persistent link are always view-only: enable them in the persistent-share UI (**Enable browser…**) or with `web: true`, which serves the bundled viewer from the service's loopback listener (local only) until the owner explicitly publishes through OpenTunnel (**Publish**, or `web: true` with `tunnel: true`); OpenTunnel is available by default with zero setup, and `CRTALO_WEB_PROVIDER=off` turns publishing off.
 
 ## 8. Links
 

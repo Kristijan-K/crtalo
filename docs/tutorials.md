@@ -1073,9 +1073,9 @@ Keep a share link alive through the Crtalo service even with no window open.
 Give a persistent link a separate browser address where guests can only view, with no app needed.
 
 1. Save the drawing, share it as a Persistent link…, and in its Share popover choose Enable browser… as the owner.
-2. The browser link has its own secret in the address fragment (#v1.<link>.<secret>); rotating or turning it off ends browser sessions without changing the native link.
-3. By default it is served only on this computer's loopback listener (127.0.0.1), so guests must be on this machine or your own network path to it.
-4. Choose Publish only to send that loopback address through OpenTunnel; the tunnel attaches to the browser listener alone, never the service port, and is off until you opt in.
+2. The browser link has its own separate secret in the address fragment (#v1.<link>.<secret>) — one shared host profile serves every published drawing, but each drawing keeps its own secret; rotating or turning it off ends browser sessions without changing the native link.
+3. The viewer is bundled with a standard install, and the link starts on this computer's loopback listener (127.0.0.1) only — nothing to build or configure — so guests must be on this machine or your own network path to it.
+4. Choose Publish to send that loopback address through OpenTunnel — available by default with zero setup (CRTALO_WEB_PROVIDER=off turns publishing off), nothing public before Publish; the tunnel attaches to the browser listener alone, never the service port, and disconnects again when the last published link is unpublished, paused, expired or revoked.
 5. Browser guests are always view-only — every submit is refused — and they see the drawing as shared, including hidden layers; there is no browser editing.
 6. The computer must stay awake with the Crtalo service running; native guests keep the link's Can edit or View only choice and share the same room.
 
