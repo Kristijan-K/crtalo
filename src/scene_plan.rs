@@ -704,7 +704,6 @@ fn narration_starts(
 }
 
 /// The sentence shown instead of a requested length when narration makes the video longer.
-#[allow(dead_code)] // used by the export wiring when narration is requested
 pub fn narration_minimum_note(requested: f32, actual: f32) -> Option<String> {
     let (requested, actual) = (requested.round(), actual.round());
     if actual > requested {

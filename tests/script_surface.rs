@@ -388,10 +388,16 @@ fn still_exports_never_draw_flow_particles() {
         assert!(edited["ok"] == true, "{edited}");
         id
     };
-    let export = |id: &str, format: &str| {
+    let export = |id: &str, options: Value| {
+        let mut args = json!({"id": id});
+        if let Some(map) = options.as_object() {
+            for (key, value) in map {
+                args[key] = value.clone();
+            }
+        }
         let value = run(
             &service,
-            json!({"code": format!("return crtalo.export({})", json!({"id": id, "format": format}))}),
+            json!({"code": format!("return crtalo.export({})", args)}),
         )["value"]
             .clone();
         assert_eq!(value["status"], "succeeded", "{value}");
@@ -407,8 +413,8 @@ fn still_exports_never_draw_flow_particles() {
     let plain = draw(false);
     let flowing = draw(true);
 
-    let plain_svg = export(&plain, "svg");
-    let flowing_svg = export(&flowing, "svg");
+    let plain_svg = export(&plain, json!({"format": "svg"}));
+    let flowing_svg = export(&flowing, json!({"format": "svg"}));
     assert!(
         String::from_utf8_lossy(&flowing_svg).contains("stroke-dasharray"),
         "the dashed connector exported solid: {}",
@@ -416,10 +422,10 @@ fn still_exports_never_draw_flow_particles() {
     );
     assert_eq!(plain_svg, flowing_svg, "SVG drew connector flow particles");
 
-    let plain_png = image::load_from_memory(&export(&plain, "png"))
+    let plain_png = image::load_from_memory(&export(&plain, json!({"format": "png"})))
         .unwrap()
         .to_rgba8();
-    let flowing_png = image::load_from_memory(&export(&flowing, "png"))
+    let flowing_png = image::load_from_memory(&export(&flowing, json!({"format": "png"})))
         .unwrap()
         .to_rgba8();
     assert_eq!(
@@ -431,5 +437,23 @@ fn still_exports_never_draw_flow_particles() {
         plain_png.as_raw(),
         flowing_png.as_raw(),
         "PNG drew connector flow particles"
+    );
+
+    // The window-framed PNG is a still export too: its rendered app window must not show the
+    // editor's flow overlay.
+    let plain_chrome =
+        image::load_from_memory(&export(&plain, json!({"format": "png", "chrome": true})))
+            .unwrap()
+            .to_rgba8();
+    let flowing_chrome =
+        image::load_from_memory(&export(&flowing, json!({"format": "png", "chrome": true})))
+            .unwrap()
+            .to_rgba8();
+    assert_eq!(plain_chrome.dimensions(), flowing_chrome.dimensions());
+    assert_eq!(flowing_chrome.dimensions(), (1280, 800));
+    assert_eq!(
+        plain_chrome.as_raw(),
+        flowing_chrome.as_raw(),
+        "chrome PNG drew connector flow particles"
     );
 }

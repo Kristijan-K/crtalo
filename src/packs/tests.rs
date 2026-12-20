@@ -1,6 +1,6 @@
 //! Shape-pack format, registry, search, install/remove, build tool and CLI tests.
 
-use super::format::{LabelAt, MAX_SVG_BYTES, PortsPreset, ShapeType};
+use super::format::{LabelAt, MAX_SVG_BYTES, Paint, PortsPreset, ShapeType};
 use super::*;
 use crate::ai::{IconLook, Settings};
 use serde_json::{Value, json};
@@ -1126,4 +1126,349 @@ fn uml_pack_is_bundled_and_searchable() {
             .any(|(p, s, _)| p.meta.id == "uml" && s.id == "actor"),
         "search actor -> {actors:?}"
     );
+}
+
+#[test]
+fn kubernetes_pack_is_bundled_and_searchable() {
+    let root = temp_root("k8s-search");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (pack, shape) = registry
+        .shape("kubernetes", "pod")
+        .expect("bundled Kubernetes pod");
+    assert_eq!(pack.meta.name, "Kubernetes");
+    assert_eq!(pack.source, PackSource::Bundled);
+    assert_eq!(
+        pack.meta.tokens.get("k8s").map(String::as_str),
+        Some("#dcebfa")
+    );
+    assert_eq!(shape.ports.list().len(), 4);
+    assert_eq!(shape.style.as_ref().map(|s| s.fill.as_str()), Some("$k8s"));
+    let only = Filter::pack("kubernetes");
+    let cron = registry.search("cronjob", &only, 10);
+    assert!(
+        cron.iter()
+            .any(|(p, s, _)| p.meta.id == "kubernetes" && s.id == "cron-job"),
+        "search cronjob -> {cron:?}"
+    );
+    let storage = registry.search("autoscaler", &only, 10);
+    assert!(
+        storage
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "kubernetes" && s.id == "hpa"),
+        "search autoscaler -> {storage:?}"
+    );
+    let frames = registry.search("namespace", &only, 10);
+    assert!(
+        frames
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "kubernetes" && s.id == "namespace"),
+        "search namespace -> {frames:?}"
+    );
+}
+
+#[test]
+fn aws_pack_is_bundled_and_searchable() {
+    let root = temp_root("aws-search");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (pack, shape) = registry.shape("aws", "s3").expect("bundled AWS s3");
+    assert_eq!(pack.meta.name, "AWS");
+    assert_eq!(pack.source, PackSource::Bundled);
+    assert_eq!(
+        pack.meta.tokens.get("aws").map(String::as_str),
+        Some("#fbe4cc")
+    );
+    assert_eq!(shape.ports.list().len(), 4);
+    assert_eq!(shape.style.as_ref().map(|s| s.fill.as_str()), Some("$aws"));
+    let only = Filter::pack("aws");
+    let queue = registry.search("queue", &only, 10);
+    assert!(
+        queue
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "aws" && s.id == "sqs"),
+        "search queue -> {queue:?}"
+    );
+    let buckets = registry.search("bucket", &only, 10);
+    assert!(
+        buckets
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "aws" && s.id == "s3"),
+        "search bucket -> {buckets:?}"
+    );
+    let functions = registry.search("serverless", &only, 10);
+    assert!(
+        functions
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "aws" && (s.id == "lambda" || s.id == "fargate")),
+        "search serverless -> {functions:?}"
+    );
+    let frames = registry.search("vpc", &only, 10);
+    assert!(
+        frames
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "aws" && s.id == "vpc"),
+        "search vpc -> {frames:?}"
+    );
+    let (_, vpc) = registry.shape("aws", "vpc").expect("bundled AWS VPC frame");
+    assert_eq!(vpc.label.at, LabelAt::Inside);
+    assert!(
+        vpc.label.label_box.is_some(),
+        "VPC frame has an inside label box"
+    );
+}
+
+#[test]
+fn azure_pack_is_bundled_and_searchable() {
+    let root = temp_root("azure-search");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (pack, shape) = registry
+        .shape("azure", "blob-storage")
+        .expect("bundled Azure blob storage");
+    assert_eq!(pack.meta.name, "Azure");
+    assert_eq!(pack.source, PackSource::Bundled);
+    assert_eq!(
+        pack.meta.tokens.get("azure").map(String::as_str),
+        Some("#d5eff4")
+    );
+    assert_eq!(shape.ports.list().len(), 4);
+    assert_eq!(
+        shape.style.as_ref().map(|s| s.fill.as_str()),
+        Some("$azure")
+    );
+    let only = Filter::pack("azure");
+    let queue = registry.search("queue", &only, 10);
+    assert!(
+        queue
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "azure" && s.id == "service-bus"),
+        "search queue -> {queue:?}"
+    );
+    let buckets = registry.search("bucket", &only, 10);
+    assert!(
+        buckets
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "azure" && s.id == "blob-storage"),
+        "search bucket -> {buckets:?}"
+    );
+    let functions = registry.search("serverless", &only, 10);
+    assert!(
+        functions.iter().any(|(p, s, _)| {
+            p.meta.id == "azure" && (s.id == "functions" || s.id == "container-apps")
+        }),
+        "search serverless -> {functions:?}"
+    );
+    let frames = registry.search("virtual network", &only, 10);
+    assert!(
+        frames
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "azure" && s.id == "vnet"),
+        "search virtual network -> {frames:?}"
+    );
+}
+
+#[test]
+fn azure_services_have_distinct_glyphs() {
+    let root = temp_root("azure-glyphs");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (_, pack) = registry
+        .packs
+        .iter()
+        .find(|loaded| loaded.meta.id == "azure")
+        .map(|loaded| (&loaded.meta, loaded))
+        .expect("bundled Azure pack");
+    let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    let frames = ["subscription", "resource-group", "region", "vnet", "subnet"];
+    for shape in &pack.shapes {
+        let outline = shape.parts.first().expect("first part");
+        // Every glyph after the badge/frame outline must be unique to its service.
+        let glyph: String = shape
+            .parts
+            .iter()
+            .skip(1)
+            .map(|part| part.d.as_str())
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(!glyph.is_empty(), "azure/{} has no glyph parts", shape.id);
+        assert!(
+            seen.insert(glyph.clone(), shape.id.as_str()).is_none(),
+            "azure/{} reuses the glyph of {}",
+            shape.id,
+            seen[&glyph]
+        );
+        if frames.contains(&shape.id.as_str()) {
+            assert_eq!(
+                outline.paint,
+                Paint::Fill,
+                "azure/{} frame starts with its tinted fill",
+                shape.id
+            );
+        } else {
+            assert_eq!(
+                outline.paint,
+                Paint::Outline,
+                "azure/{} starts with its badge outline",
+                shape.id
+            );
+        }
+    }
+    assert_eq!(pack.shapes.len(), 40, "Azure pack shape count");
+    let (_, frame) = registry
+        .shape("azure", "subscription")
+        .expect("Azure subscription frame");
+    assert_eq!(frame.label.at, LabelAt::Inside);
+    assert!(frame.label.label_box.is_some());
+}
+
+#[test]
+fn gcp_pack_is_bundled_and_searchable() {
+    let root = temp_root("gcp-search");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (pack, shape) = registry
+        .shape("gcp", "cloud-storage")
+        .expect("bundled GCP cloud storage");
+    assert_eq!(pack.meta.name, "GCP");
+    assert_eq!(pack.source, PackSource::Bundled);
+    assert_eq!(
+        pack.meta.tokens.get("gcp").map(String::as_str),
+        Some("#d9f1e6")
+    );
+    assert_eq!(shape.ports.list().len(), 4);
+    assert_eq!(shape.style.as_ref().map(|s| s.fill.as_str()), Some("$gcp"));
+    let only = Filter::pack("gcp");
+    let queue = registry.search("queue", &only, 10);
+    assert!(
+        queue
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "gcp" && s.id == "pub-sub"),
+        "search queue -> {queue:?}"
+    );
+    let buckets = registry.search("bucket", &only, 10);
+    assert!(
+        buckets
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "gcp" && s.id == "cloud-storage"),
+        "search bucket -> {buckets:?}"
+    );
+    let functions = registry.search("serverless", &only, 10);
+    assert!(
+        functions.iter().any(|(p, s, _)| {
+            p.meta.id == "gcp" && (s.id == "cloud-functions" || s.id == "cloud-run")
+        }),
+        "search serverless -> {functions:?}"
+    );
+    let frames = registry.search("virtual network", &only, 10);
+    assert!(
+        frames
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "gcp" && s.id == "vpc"),
+        "search virtual network -> {frames:?}"
+    );
+    let warehouses = registry.search("warehouse", &only, 10);
+    assert!(
+        warehouses
+            .iter()
+            .any(|(p, s, _)| p.meta.id == "gcp" && s.id == "bigquery"),
+        "search warehouse -> {warehouses:?}"
+    );
+    let k8s = registry.search("kubernetes", &only, 10);
+    assert!(
+        k8s.iter()
+            .any(|(p, s, _)| p.meta.id == "gcp" && s.id == "gke"),
+        "search kubernetes -> {k8s:?}"
+    );
+}
+
+#[test]
+fn gcp_services_have_distinct_glyphs() {
+    let root = temp_root("gcp-glyphs");
+    let registry = Registry::load_in(&root, &Settings::default());
+    let (_, pack) = registry
+        .packs
+        .iter()
+        .find(|loaded| loaded.meta.id == "gcp")
+        .map(|loaded| (&loaded.meta, loaded))
+        .expect("bundled GCP pack");
+    let mut seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    let frames = ["organization", "project", "region", "zone", "vpc"];
+    let services = [
+        "compute-engine",
+        "managed-instance-groups",
+        "cloud-functions",
+        "app-engine",
+        "gke",
+        "cloud-run",
+        "cloud-storage",
+        "persistent-disk",
+        "filestore",
+        "cloud-sql",
+        "spanner",
+        "firestore",
+        "bigtable",
+        "memorystore",
+        "pub-sub",
+        "eventarc",
+        "workflows",
+        "api-gateway",
+        "apigee",
+        "cloud-cdn",
+        "cloud-dns",
+        "cloud-load-balancing",
+        "cloud-nat",
+        "cloud-vpn",
+        "interconnect",
+        "iam",
+        "secret-manager",
+        "kms",
+        "cloud-monitoring",
+        "cloud-logging",
+        "cloud-armor",
+        "bigquery",
+        "dataflow",
+        "dataproc",
+        "vertex-ai",
+    ];
+    let ids: std::collections::HashSet<&str> =
+        pack.shapes.iter().map(|shape| shape.id.as_str()).collect();
+    for expected in frames.iter().chain(services.iter()) {
+        assert!(ids.contains(expected), "GCP pack is missing {expected}");
+    }
+    for shape in &pack.shapes {
+        let outline = shape.parts.first().expect("first part");
+        // Every glyph after the badge/frame outline must be unique to its service.
+        let glyph: String = shape
+            .parts
+            .iter()
+            .skip(1)
+            .map(|part| part.d.as_str())
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(!glyph.is_empty(), "gcp/{} has no glyph parts", shape.id);
+        assert!(
+            seen.insert(glyph.clone(), shape.id.as_str()).is_none(),
+            "gcp/{} reuses the glyph of {}",
+            shape.id,
+            seen[&glyph]
+        );
+        if frames.contains(&shape.id.as_str()) {
+            assert_eq!(
+                outline.paint,
+                Paint::Fill,
+                "gcp/{} frame starts with its tinted fill",
+                shape.id
+            );
+            assert_eq!(shape.label.at, LabelAt::Inside, "gcp/{}", shape.id);
+            assert!(
+                shape.label.label_box.is_some(),
+                "gcp/{} frame has an inside label box",
+                shape.id
+            );
+        } else {
+            assert_eq!(
+                outline.paint,
+                Paint::Outline,
+                "gcp/{} starts with its badge outline",
+                shape.id
+            );
+        }
+    }
+    assert_eq!(pack.shapes.len(), 40, "GCP pack shape count");
 }

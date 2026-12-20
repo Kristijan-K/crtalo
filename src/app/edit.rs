@@ -7,7 +7,8 @@ use rune::TextEdit;
 /// source, or a Markdown card's text. A label is not a source: double-click still edits one,
 /// but the Edit command leaves plain labels to that gesture.
 pub fn source_of(e: &Element) -> Option<String> {
-    crate::architecture::editor_text(e)
+    crate::uml::class::editor_text(e)
+        .or_else(|| crate::architecture::editor_text(e))
         .or_else(|| {
             crate::source_element::of(e)
                 .and_then(|kind| kind.source(e))
@@ -30,6 +31,7 @@ pub fn has_source(e: &Element) -> bool {
         .as_ref()
         .is_some_and(|t| !t.row_ids.is_empty() && t.rows.first().is_some_and(|r| !r.is_empty()))
         || crate::source_element::of(e).is_some_and(|kind| kind.source(e).is_some())
+        || e.uml_class.is_some()
         || e.markdown.is_some()
         || e.code.is_some()
         || e.table.as_ref().is_some_and(|t| t.row_ids.is_empty())
@@ -383,6 +385,14 @@ impl AppState {
     }
 
     pub fn finish_text(&mut self, cancel: bool) {
+        if self.uml.inline_member.is_some() {
+            self.finish_uml_member_edit(cancel);
+            return;
+        }
+        if self.uml.inline_message.is_some() {
+            self.finish_sequence_label(cancel);
+            return;
+        }
         let id = self.edit_id.clone();
         let draft = self.draft_text.clone();
         // The charts linked to the edited element that read now; an edit must not stop them reading.
@@ -417,6 +427,11 @@ impl AppState {
                     .find(|e| e.id == id)
                     .and_then(crate::architecture::editor_text)
                     .is_some();
+                let uml = next
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .is_some_and(|e| e.kind == "uml_class");
                 if let Some(end) = connector_end {
                     if value.chars().count() > 200 {
                         self.error =
@@ -445,6 +460,12 @@ impl AppState {
                         e.connector = None;
                     }
                     self.error = None;
+                } else if uml {
+                    if let Err(error) = crate::uml::class::apply_editor(&mut next, &id, &source) {
+                        self.error = Some(error);
+                        return;
+                    }
+                    self.error = None;
                 } else if let Some(kind) = source_kind {
                     // A source that does not parse keeps its editor open, showing why.
                     let Some(at) = next.elements.iter().position(|e| e.id == id) else {
@@ -454,10 +475,11 @@ impl AppState {
                         );
                         return;
                     };
-                    let before_marks = (kind.kind() == "diagram").then(|| {
-                        let ctx = crate::source_element::Ctx::new(Some(&next), false);
-                        kind.mark_ids(&next.elements[at], &ctx)
-                    });
+                    let before_marks =
+                        matches!(kind.kind(), "diagram" | "uml_sequence").then(|| {
+                            let ctx = crate::source_element::Ctx::new(Some(&next), false);
+                            kind.mark_ids(&next.elements[at], &ctx)
+                        });
                     if let Err(error) = kind.set_source(&mut next.elements[at], source.clone()) {
                         self.error = Some(error.full());
                         return;
@@ -467,9 +489,12 @@ impl AppState {
                             let ctx = crate::source_element::Ctx::new(Some(&next), false);
                             kind.mark_ids(&next.elements[at], &ctx)
                         };
-                        if let Err(error) =
+                        let checked = if kind.kind() == "uml_sequence" {
+                            crate::uml::sequence::check_removed_marks(&next, &id, &before, &after)
+                        } else {
                             crate::diagram::check_removed_marks(&next, &id, &before, &after)
-                        {
+                        };
+                        if let Err(error) = checked {
                             self.error = Some(error);
                             return;
                         }
@@ -556,6 +581,7 @@ impl AppState {
         self.modal = Modal::None;
         self.edit.focused = false;
         self.diagram_source_closed();
+        self.uml_sequence_source_closed();
     }
 
     pub fn undo(&mut self, redo: bool) {

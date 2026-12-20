@@ -15,6 +15,7 @@ pub mod copy_import;
 #[cfg(test)]
 mod crop_check;
 mod diagram;
+mod diagram_edit;
 pub(crate) mod doc_backend;
 pub(crate) mod documents;
 mod draft;
@@ -58,12 +59,15 @@ pub(crate) mod script_service;
 mod script_spec;
 pub(crate) mod script_ts;
 pub mod segments;
+mod sequence_edit;
 mod shapes;
 pub(crate) mod skill;
 mod stamp;
 mod state;
+pub(crate) mod stencils;
 pub mod tidy;
 mod timeline_edit;
+mod uml_edit;
 mod work_mode;
 
 pub use args::Problems;

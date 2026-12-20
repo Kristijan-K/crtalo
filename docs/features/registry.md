@@ -83,6 +83,7 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `fill` | headless, editor, live | id + revision | canvas tool |
 | `letter` | headless, editor, live | id + revision | canvas tool |
 | `shapes` | headless, editor, live | id + revision | canvas tool |
+| `stencils` | headless, editor, live | id | canvas tool |
 | `diagram` | headless, editor, live | id + revision | canvas tool |
 | `look` | headless, editor, live | id | canvas tool |
 | `revise` | headless, editor, live | id + revision | canvas tool |
@@ -100,9 +101,14 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `diagram_source` | headless, editor, live | id | canvas tool |
 | `timeline_edit` | headless, editor, live | id + revision | canvas tool |
 | `chart_edit` | headless, editor, live | id + revision | canvas tool |
+| `diagram_edit` | headless, editor, live | id + revision | canvas tool |
+| `uml_edit` | headless, editor, live | id + revision | canvas tool |
+| `sequence_edit` | headless, editor, live | id + revision | canvas tool |
 | `components` | headless, editor, live | id + revision | canvas tool |
 | `finish` | headless, editor, live | id, revision optional | canvas tool |
 | `export` | headless | own | - |
+| `voices` | headless | own | - |
+| `narration_plan` | headless | own | - |
 | `workspace` | headless | own | - |
 | `wait` | headless | own | - |
 | `list` | headless | own | - |

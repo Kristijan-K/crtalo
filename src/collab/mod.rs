@@ -13,6 +13,8 @@ pub mod protocol;
 pub mod room;
 pub mod serve;
 pub mod service_host;
+pub mod web;
+pub mod web_provider;
 
 use crate::ai::Mode as AiMode;
 use crate::claims::Area;

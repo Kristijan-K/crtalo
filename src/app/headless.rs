@@ -53,8 +53,8 @@ pub struct Headless {
     /// With `--pdf-scale`: pixels per unit for each page of a PDF with pages per scene. With
     /// `--size` as well, each scene is fitted into that size instead.
     pub pdf_scale: Option<f32>,
-    /// With `--replay`: animate connector flow particles. Default on; `--replay-flow off` turns
-    /// them off for a video export.
+    /// Animate connector flow particles. Default on; `--replay-flow off` turns them off for a
+    /// video export and for a still window image's editor overlay.
     pub replay_flow: bool,
     /// With `--replay-narration`: synthesized narration timing and caption cues, written by the
     /// parent export beside the render's part file.
@@ -406,16 +406,7 @@ impl Headless {
 
 /// The viewport showing `[left, top, right, bottom]` centred and as large as fits.
 pub fn fitted(world: [f32; 4], size: [f32; 2], most: f32) -> Viewport {
-    let (w, h) = (
-        (world[2] - world[0]).max(1e-6),
-        (world[3] - world[1]).max(1e-6),
-    );
-    let zoom = (size[0] / w).min(size[1] / h).clamp(1e-9, most);
-    Viewport {
-        pan_x: size[0] / 2.0 - (world[0] + w / 2.0) * zoom,
-        pan_y: size[1] / 2.0 - (world[1] + h / 2.0) * zoom,
-        zoom,
-    }
+    crate::camera::fitted_viewport(world, size, most)
 }
 
 #[cfg(test)]

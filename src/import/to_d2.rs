@@ -550,7 +550,56 @@ pub(crate) fn print_graph(graph: &Graph) -> String {
 
 /// Prints loose elements as D2 source using the shared node/edge extraction.
 pub fn convert(elements: &[Element]) -> String {
+    if elements.len() == 1
+        && let Some(data) = elements[0].uml_sequence.as_ref()
+        && let Ok((sequence, _)) = crate::uml::sequence::parse_text(&data.text)
+    {
+        return sequence_d2(&sequence);
+    }
     print_graph(&to_mermaid::extract(elements).graph)
+}
+
+/// A native sequence element's messages as the D2 sequence subset.
+fn sequence_d2(s: &crate::import::mermaid::sequence::Sequence) -> String {
+    use crate::import::mermaid::sequence::Event;
+    let mut out = String::from("shape: sequence_diagram\n");
+    if let Some(title) = &s.title
+        && !title.trim().is_empty()
+    {
+        out.push_str(&format!("title: {}\n", d2_quote(title)));
+    }
+    for person in &s.people {
+        out.push_str(&format!(
+            "{}: {}\n",
+            d2_segment(&person.id),
+            d2_quote(&person.label)
+        ));
+    }
+    for event in &s.events {
+        let Event::Message(m) = event else {
+            continue;
+        };
+        let from = s.people.get(m.from).map_or("", |p| p.id.as_str());
+        let to = s.people.get(m.to).map_or("", |p| p.id.as_str());
+        let op = if m.both {
+            "<->"
+        } else if m.head == crate::scene::Arrowhead::None {
+            "--"
+        } else {
+            "->"
+        };
+        let label = if m.text.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", d2_quote(&m.text))
+        };
+        out.push_str(&format!(
+            "{} {op} {}{label}\n",
+            d2_segment(from),
+            d2_segment(to)
+        ));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -700,6 +749,47 @@ c <-> a {
             back.nodes.iter().any(|n| n.shape == Shape::Table && !n.erd),
             "{printed}"
         );
+    }
+
+    #[test]
+    fn uml_class_prints_as_a_d2_class_shape_and_keeps_its_kind() {
+        let imported = import::import(
+            Format::UmlClasses,
+            "classDiagram\n  class Shape {\n    <<interface>>\n    +String name\n    +area() double\n  }\n  Shape <|-- Box\n",
+            &Options::default(),
+        )
+        .unwrap();
+        let printed = convert(&imported.elements);
+        assert!(printed.contains("shape: class"), "{printed}");
+        assert!(printed.contains("Shape"), "{printed}");
+        let (model, _) = diagram::parse(DiagramLang::D2, &printed).unwrap();
+        let Model::Graph(graph) = model else {
+            panic!("D2 class graph");
+        };
+        let shape = graph
+            .nodes
+            .iter()
+            .find(|n| n.uml.as_ref().is_some_and(|d| d.name == "Shape"))
+            .unwrap_or_else(|| panic!("missing Shape class: {printed}"));
+        let data = shape.uml.as_ref().unwrap();
+        assert_eq!(data.kind, crate::scene::ClassKind::Interface);
+        assert!(data.attributes.iter().any(|m| m.text == "+String name"));
+        assert!(data.operations.iter().any(|m| m.text == "+area() double"));
+    }
+
+    #[test]
+    fn uml_sequence_prints_as_d2_sequence_messages() {
+        let imported = import::import(
+            Format::UmlSequence,
+            "sequenceDiagram\n  participant U as User\n  participant A as API\n  U->>A: GET /x\n  A-->>U: 200\n",
+            &Options::default(),
+        )
+        .unwrap();
+        let printed = convert(&imported.elements);
+        assert!(printed.contains("shape: sequence_diagram"), "{printed}");
+        assert!(printed.contains("GET /x"), "{printed}");
+        let (model, _) = diagram::parse(DiagramLang::D2, &printed).unwrap();
+        assert!(matches!(model, Model::Sequence(_)), "{printed}");
     }
 
     #[test]

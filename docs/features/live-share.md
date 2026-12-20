@@ -92,6 +92,45 @@ A guest whose link is paused stays read-only and retries quietly; when the owner
 
 **Owner window:** a drawing with an active persistent link is opened as the owner's participant, not written by the window. When the window opens it, Crtalo asks the service whether the drawing has a link. If it does and the service answers, the window joins the service's room as the owner: the drawing comes from the service, edits go through it, and the service writes the file. **Save** only confirms that the window is in step. The Share popover then shows **LIVE VIA CRTALO SERVICE**, the people in the room, and the access switch and **Kick** that the owner uses. Closing the window, or opening another drawing, leaves the room; guests stay connected. If the service is not running, the window opens the drawing as usual, saves it itself, and shows the banner **Persistent link offline: the Crtalo service is not running** with **Start service**; when the service starts, the window saves, lets go of the drawing and joins the room, with no edit lost. Creating a link from an open window joins it at once.
 
+## Browser guests and the tunnel provider
+
+A persistent link can also be opened in a browser, with no app installed. In the Share popover (as the link's owner) **Enable browser…** creates a separate web link: anyone with it can read the drawing in a browser, including hidden layers, and keep a copy. Browser guests start **view only**; **Browser guests → Can edit** raises their ceiling, but they can edit only while the room itself is **Can edit** and the drawing needs nothing their browser lacks. Raising access never upgrades a web link that was already handed out: when an escalation would newly allow editing, the web link is re-issued with a fresh secret (copy it again) and connected browser guests are ended; a downgrade revokes editing on the spot and is not undone in place by raising policy again — that device needs the fresh link too. **Rotate** gives the web link a new secret (connected browser guests are ended; the native link keeps working), **Turn off** ends browser access only, and kicking a browser guest works like kicking any guest. The computer must stay awake with the Crtalo service running.
+
+By default the web link is served by the service's own loopback listener (`http://127.0.0.1:<port>/#v1.<link>.<secret>`); the secret rides in the URL fragment, never reaches a server in a request, and every browser session is rechecked against the link record before it may view or edit. **Publish** instead sends the web address through the [OpenTunnel](https://github.com/anomalyco/opentunnel) provider (pinned SDK, one durable Crtalo profile per installation, one stable random hostname shared by published links): the provider attaches only the browser listener's loopback port — never the service's MCP/API port — TLS terminates in this process so the relay sees ciphertext, and the popover shows **Published · ready / starting / unavailable**. Unpublishing detaches the tunnel and falls back to the loopback address. Pausing, expiring, stopping all, rotating or revoking the link ends browser sessions at once; when the last published link goes away the tunnel detaches and the listener closes.
+
+Service setup (environment, all optional; browser access is off unless a link is enabled):
+
+- `CRTALO_WEB_DIR` — the browser build folder served at `/` (its `index.html` shell, scripts, wasm and fonts).
+- `CRTALO_WEB_PROVIDER=opentunnel` — publish through OpenTunnel when a link opts in. `CRTALO_WEB_API` overrides the provider API URL; `CRTALO_WEB_PROFILE_DIR` overrides the profile storage (default `<data>/opentunnel`, owner-only, separate from link records).
+- `CRTALO_WEB_ORIGIN=https://<route>.<host>` — the exact public origin allowed on upgrades when a tunnel or proxy you run yourself presents one; loopback origins always work for local use. `CRTALO_WEB_BIND` chooses the loopback listen address (default an ephemeral loopback port; non-loopback binds are refused).
+
+**Building and packaging the browser build.** The page the service serves is the wasm viewer (see `web/README.md` for the client itself): build it once with `scripts/web-build.sh` (needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the lockfile version; output in `target/web/`). The service finds that folder without configuration: an explicit `CRTALO_WEB_DIR` wins, then looks beside the binary (`<exe>/web`, `<exe>/../web` — local `target/debug`/`target/release` builds find `target/web`), then `<exe>/../share/crtalo/web`, then `target/web` under the working directory; a folder counts only if it holds `index.html` plus a `.wasm`. For an installed service, run `scripts/web-build.sh` before `bin/install`: the installer copies `target/web` into `<data>/crtalo/web` (the share layout above) when present, and skips silently when absent. Manual equivalent: build, then copy `target/web/` to `~/.local/share/crtalo/web/` (or set `CRTALO_WEB_DIR`).
+
+Isolated end-to-end setup (synthetic drawing, throwaway data folder; nothing touches your real service or profile):
+
+```sh
+cargo build --locked
+export WEBTEST=/tmp/crtalo-web-test
+mkdir -p $WEBTEST/{data,web}; chmod 700 $WEBTEST/data   # the service refuses a non-private data dir
+cp /path/to/browser-build/* $WEBTEST/web/   # index.html, js, wasm, snippets, fonts
+printf 'change-me-change-me-change-me-change-me-1234567890' > $WEBTEST/token; chmod 600 $WEBTEST/token
+env XDG_DATA_HOME=$WEBTEST/data CRTALO_WEB_DIR=$WEBTEST/web CRTALO_WEB_PROVIDER=opentunnel \
+  ./target/debug/crtalo --serve --port 7332 --data-dir $WEBTEST/data --token-file $WEBTEST/token &
+
+TOKEN=$(cat $WEBTEST/token)
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"drawing\":\"/path/to/synthetic.rune-canvas.json\",\"access\":\"can_edit\"}" \
+  http://127.0.0.1:7332/share/links            # note the returned id
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"access":"view_only","tunnel":true}' \
+  http://127.0.0.1:7332/share/links/<id>/web   # web_url is the public https://…/#v1.… address
+curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7332/share/web/teardown-profile
+```
+
+**Tearing the profile down** (`POST /share/web/teardown-profile`, or the same endpoint's refusal when no provider is configured): the tunnel detaches first, then the provider deletes the tunnel server-side and the local credentials are removed. The server delete comes first by design — if the provider API is unreachable the local profile is kept and the error is reported, rather than orphaning a live tunnel nobody can reach. After a successful teardown nothing re-attaches (and no new origin is ever published silently) until a link is explicitly published again, which provisions a fresh profile with a fresh hostname. Removing the folder yourself (`rm -rf <data>/opentunnel/crtalo`) deletes only the local credentials; the server-side tunnel then expires on the provider's terms.
+
+What the provider sees: connection metadata only (times, sizes, routes) — TLS terminates on your computer, so page content, drawing data and secrets never reach the relay in clear. Hosted pricing, rate limits and terms are the provider's and change independently of Crtalo; treat the tunnel as a convenience for reaching your own always-on service, not as hosting. See [Privacy and security](../privacy.md).
+
 ## Limits
 
 - Quick links are hosted and joined by open windows only; agent chats do not take part. Persistent links are hosted by the Crtalo service instead (see above), so guests can join with no window open on the owner's computer; the headless service still does not join a room as a guest.

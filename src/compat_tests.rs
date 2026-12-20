@@ -9,11 +9,12 @@
 use crate::packs::format::{Dash as PartDash, FillRule, LabelAt, Paint};
 use crate::persistence;
 use crate::scene::{
-    Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, CodeData, ConnectorExtras, Dash,
-    DiagramData, DiagramLang, Document, Element, Flow, FlowDirection, FlowLook, Font, Hand,
-    ImageData, LaneData, LaneOrientation, LineJump, MarkdownData, Meta, Obscure, ObscureKind,
-    PictureSource, Port, Relation, Route, SceneSettings, ShapeData, ShapePart, SourceData, Stage,
-    StencilRef, Style, TableData, TimelineData, Trace, Transition, Viewport,
+    Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, ClassKind, CodeData,
+    ConnectorExtras, Dash, DiagramData, DiagramLang, Document, Element, Flow, FlowDirection,
+    FlowLook, Font, Hand, ImageData, LaneData, LaneOrientation, LineJump, MarkdownData, Member,
+    Meta, Obscure, ObscureKind, PictureSource, Port, Relation, Route, SceneSettings, SequenceData,
+    ShapeData, ShapePart, SourceData, Stage, StencilRef, Style, TableData, TimelineData, Trace,
+    Transition, UmlClassData, Viewport,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,6 +55,7 @@ fn kitchen_sink() -> Document {
             arrow_size: Some(8.0),
             font: Some(Font::Mono),
             bold: true,
+            italic: true,
             font_size: Some(14.0),
             align: Some(Align::Right),
             text_color: Some("#101010".into()),
@@ -181,6 +183,34 @@ fn kitchen_sink() -> Document {
             keep_aspect: true,
             label_at: LabelAt::Below,
             label_box: Some([0.1, 0.2, 0.5, 0.3]),
+        }),
+        uml_class: Some(UmlClassData {
+            name: "Repository<T>".into(),
+            kind: ClassKind::Abstract,
+            stereotypes: vec!["entity".into()],
+            attributes: vec![Member {
+                id: "m_ab12cd34".into(),
+                text: "- id: OrderId".into(),
+                is_static: true,
+                is_abstract: true,
+            }],
+            operations: vec![Member {
+                id: "m_ef56gh78".into(),
+                text: "+ find(id: Id): T".into(),
+                is_static: false,
+                is_abstract: true,
+            }],
+            literals: vec![Member {
+                id: "m_ij90kl12".into(),
+                text: "PENDING".into(),
+                is_static: false,
+                is_abstract: false,
+            }],
+            hide_empty: false,
+        }),
+        uml_sequence: Some(SequenceData {
+            text: "sequenceDiagram\nA->>B: Hello\n".into(),
+            reveal: Some(0.5),
         }),
         stencil: Some(StencilRef {
             pack: "bpmn".into(),

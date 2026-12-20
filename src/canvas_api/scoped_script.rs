@@ -692,10 +692,11 @@ impl Host for ScopedHost<'_> {
             "style" => super::script_service::style(args),
             "styles.list" => super::script_service::styles_list(args),
             "templates.list" => super::script_service::templates_list(args),
+            "packs" => super::script_service::packs(args),
             "help" => super::script_checks::help(args),
             "progress" => Ok(json!({"ok": true, "progress": false})),
             other => Err(format!(
-                "crtalo.{other} is not available inside this scoped script. crtalo.skill, crtalo.style, crtalo.styles.list and crtalo.templates.list only read the skill, styles and templates; open, export, import and other service calls change things outside this draft and are refused in this run. Nothing was changed."
+                "crtalo.{other} is not available inside this scoped script. crtalo.skill, crtalo.style, crtalo.styles.list, crtalo.templates.list and crtalo.packs only read the skill, styles, templates and packs; open, export, import and other service calls change things outside this draft and are refused in this run. Nothing was changed."
             )),
         }
     }

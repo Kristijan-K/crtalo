@@ -156,6 +156,7 @@ fn label_place(
             font: geometry::font(target),
             size: geometry::font_size(target),
             weight: render::text::weight(target, 550.0),
+            italic: render::text::italic(target),
         },
         at: [0.0, 0.0],
         width: target.w.max(120.0),
@@ -244,9 +245,10 @@ pub(super) fn inline_text(
     let source_kind = crate::source_element::is_source(&target.kind);
     let chart = target.kind == "chart";
     let diagram = target.kind == "diagram";
+    let sequence = target.kind == "uml_sequence";
     // Source text is set like an ERD table's: small, left aligned, one line per statement.
     let source = erd || source_kind || code || table;
-    let font = if code || table || diagram {
+    let font = if code || table || diagram || sequence {
         Font::Mono
     } else {
         font
@@ -289,6 +291,8 @@ pub(super) fn inline_text(
         "ERD: keep #number on existing rows; + starts a new row"
     } else if diagram {
         "Diagram source · Ctrl+Enter saves"
+    } else if sequence {
+        "Sequence source · Ctrl+Enter saves"
     } else if chart {
         "Chart source · Ctrl+Enter saves"
     } else {
@@ -301,6 +305,7 @@ pub(super) fn inline_text(
     .min_h(size * 1.3)
     .on_edit(|s: &mut AppState| {
         s.diagram_source_edited();
+        s.uml_sequence_source_edited();
         &mut s.edit
     })
     // Plain Return inserts a line (overriding the field's default submit-on-Return);
@@ -324,6 +329,8 @@ pub(super) fn inline_text(
             "Keep #number to rename or reorder. New row: + name | type | PK/FK. Ctrl+Enter saves."
         } else if diagram {
             "Mermaid or D2 source: edits re-lay out the block. Ctrl+Enter saves."
+        } else if sequence {
+            "Mermaid sequenceDiagram source: participants, messages, fragments and notes. Ctrl+Enter saves."
         } else if chart {
             "Chart source: data lines and options. Ctrl+Enter saves."
         } else {
@@ -344,12 +351,17 @@ pub(super) fn inline_text(
             );
         // A refused edit or a preview that does not parse stays in the editor with its reason,
         // so nothing typed is lost.
-        let shown_error = s.diagram.preview_error.clone().or_else(|| {
-            s.error
-                .as_ref()
-                .filter(|_| source_kind || code || table || erd)
-                .cloned()
-        });
+        let shown_error = s
+            .diagram
+            .preview_error
+            .clone()
+            .or_else(|| s.uml.sequence_preview_error.clone())
+            .or_else(|| {
+                s.error
+                    .as_ref()
+                    .filter(|_| source_kind || code || table || erd)
+                    .cloned()
+            });
         if let Some(error) = shown_error {
             panel = panel.child(
                 text(error)

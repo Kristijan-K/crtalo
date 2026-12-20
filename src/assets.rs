@@ -15,7 +15,12 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
+// The browser's `std` clock panics; Rune's page clock is the same API on wasm32.
+#[cfg(target_arch = "wasm32")]
+use rune::time::Instant;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 use uuid::Uuid;
 
 /// The largest image file, in bytes.
@@ -151,6 +156,9 @@ pub struct Assets {
     temporary: bool,
     decoded: Arc<Mutex<Decoded>>,
     cache: Arc<OnceLock<ImageCache>>,
+    /// Images supplied in memory by name (the browser viewer, whose drawings carry
+    /// their images embedded). Empty on native, where folders are the only store.
+    memory: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pending: Arc<AtomicUsize>,
     waker: Arc<Mutex<Option<Waker>>>,
     /// Headless renders wait for every image instead of drawing a placeholder first.
@@ -252,6 +260,10 @@ pub fn embedded_folder() -> PathBuf {
     if let Some(folder) = EMBEDDED_FOLDER.with(|f| f.borrow().clone()) {
         return folder;
     }
+    // No app-data directory exists in a browser; embedded images arrive in memory.
+    #[cfg(target_arch = "wasm32")]
+    return PathBuf::from("embedded-assets");
+    #[cfg(not(target_arch = "wasm32"))]
     crate::app::app_data().join("embedded-assets")
 }
 
@@ -608,6 +620,7 @@ impl Assets {
             temporary: false,
             decoded: Arc::default(),
             cache: Arc::default(),
+            memory: Arc::default(),
             pending: Arc::default(),
             waker: Arc::default(),
             blocking: false,
@@ -628,6 +641,7 @@ impl Assets {
             temporary: false,
             decoded: self.decoded.clone(),
             cache: self.cache.clone(),
+            memory: self.memory.clone(),
             pending: self.pending.clone(),
             waker: self.waker.clone(),
             blocking: self.blocking,
@@ -652,6 +666,34 @@ impl Assets {
     pub fn blocking(mut self) -> Self {
         self.blocking = true;
         self
+    }
+
+    /// An `Assets` with no folder access: pictures come only from [`Self::put_memory`]
+    /// (checked against their content-hash names exactly like folder images) and are
+    /// decoded inline, since wasm32 has no image threads to hand work to. The browser
+    /// viewer loads drawings whose images are embedded in the file this way.
+    #[allow(dead_code)] // the browser viewer (lib) is the consumer.
+    pub fn in_memory() -> Self {
+        Self {
+            folder: PathBuf::from("crtalo-web-memory"),
+            embedded: PathBuf::from("crtalo-web-memory"),
+            temporary: false,
+            decoded: Arc::default(),
+            cache: Arc::default(),
+            memory: Arc::default(),
+            pending: Arc::default(),
+            waker: Arc::default(),
+            blocking: true,
+        }
+    }
+
+    /// Register one in-memory image under its content-hash `name`. The bytes are
+    /// checked (size, format, name) when the picture is first decoded, like a file.
+    #[allow(dead_code)]
+    pub fn put_memory(&self, name: &str, bytes: Vec<u8>) {
+        if let Ok(mut memory) = self.memory.lock() {
+            memory.insert(name.to_owned(), bytes);
+        }
     }
 
     pub fn set_waker(&self, waker: Waker) {
@@ -771,6 +813,27 @@ impl Assets {
         self.picture_inner(name, colors, px, fx, Some((natural, regions.to_vec())))
     }
 
+    /// Replace one raster picture's cache slot without decoding, so a test can hold a state
+    /// (Loading or Ready) under the exact key a caller uses.
+    #[cfg(test)]
+    pub(crate) fn seed_picture_slot_for_test(&self, name: &str, fx: u64, picture: Picture) {
+        let key = (self.folder.clone(), name.to_owned(), 0, 0, fx);
+        if let Ok(mut decoded) = self.decoded.lock() {
+            decoded.clock += 1;
+            let clock = decoded.clock;
+            let epoch = decoded.epoch;
+            decoded.slots.insert(
+                key,
+                Slot {
+                    picture,
+                    since: Instant::now(),
+                    used: clock,
+                    last_epoch: epoch,
+                },
+            );
+        }
+    }
+
     fn picture_inner(
         &self,
         name: &str,
@@ -838,6 +901,7 @@ impl Assets {
         drop(decoded);
         let owned = name.to_owned();
         let (cache, slots, waker) = (self.cache.clone(), self.decoded.clone(), self.waker.clone());
+        let memory = self.memory.clone();
         let blocking = self.blocking;
         let pending = self.pending.clone();
         let work_key = key.clone();
@@ -851,7 +915,13 @@ impl Assets {
                 }
             };
             let cache = cache.get_or_init(|| ImageCache::new(Arc::new(wake.clone())));
-            let picture = match load_from(&folders, &owned).and_then(|bytes| {
+            let from_memory = memory.lock().ok().and_then(|m| m.get(&owned).cloned());
+            let loaded = match from_memory {
+                Some(bytes) if matches_name(&owned, &bytes) => Ok(bytes),
+                Some(_) => Err(format!("The image {owned} does not match its name")),
+                None => load_from(&folders, &owned),
+            };
+            let picture = match loaded.and_then(|bytes| {
                 // Files may have been put there by someone else, so check them again.
                 inspect(&bytes, false).map(|found| (bytes, found))
             }) {
@@ -976,8 +1046,9 @@ fn processed_picture(
 }
 
 /// Decode PNG, JPEG or WebP bytes to upright RGBA8 with the same EXIF orientation and limits the
-/// renderer uses for an unprocessed picture.
-fn decode_raster_rgba(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+/// renderer uses for a picture. Exports use it too, so effects and redactions apply in the same
+/// upright frame the editor draws.
+pub(crate) fn decode_raster_rgba(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     use image::ImageDecoder as _;
     let format =
         image::guess_format(bytes).map_err(|e| format!("The image cannot be read: {e}"))?;

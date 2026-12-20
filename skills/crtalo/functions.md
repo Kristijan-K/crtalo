@@ -19,6 +19,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `fill` | tool | `canvas.fill` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `letter` | tool | `canvas.letter` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `shapes` | tool | `canvas.shapes` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
+| `stencils` | tool | `canvas.stencils` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
 | `diagram` | tool | `canvas.diagram` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `look` | tool | `canvas.look` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
 | `revise` | tool | `canvas.revise` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
@@ -36,9 +37,14 @@ Each row is one registry operation and the function or functions that call it. A
 | `diagram_source` | tool | `canvas.diagram_source` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
 | `timeline_edit` | tool | `canvas.timeline_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `chart_edit` | tool | `canvas.chart_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `diagram_edit` | tool | `canvas.diagram_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `uml_edit` | tool | `canvas.uml_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `sequence_edit` | tool | `canvas.sequence_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `components` | tool | `canvas.components` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `finish` | tool | `canvas.finish` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `export` | service | `crtalo.export` | service-level runs only: a drawing run refuses it | outside |
+| `voices` | service | `crtalo.voices` | service-level runs and drawing runs | read |
+| `narration_plan` | service | `crtalo.narration_plan` | service-level runs and drawing runs | read |
 | `workspace` | service | `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status` | see each function's section | see each function's section |
 | `wait` | service | `crtalo.wait` | service-level runs and drawing runs | read |
 | `list` | service | `crtalo.list` | service-level runs and drawing runs | read |
@@ -53,7 +59,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze`, `crtalo.help`, `crtalo.progress` | see each function's section | see each function's section |
+| `script` | service | `crtalo.packs`, `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze`, `crtalo.help`, `crtalo.progress` | see each function's section | see each function's section |
 
 ## canvas: drawing tools
 
@@ -117,6 +123,18 @@ Shapes and bound arrows.
 canvas.shapes({ shapes: [{ id: 'web', kind: 'rect', at: [40, 200], box: [120, 60], label: 'Web' }, { id: 'api', kind: 'rect', at: [220, 200], box: [120, 60], label: 'API' }, { id: 'db', kind: 'rect', at: [400, 200], box: [120, 60], label: 'DB' }], arrows: [{ id: 'web-api', from: 'web', to: 'api', flow: { look: 'comet' } }, { id: 'api-db', from: 'api', to: 'db', flow: { look: 'comet', scenes: ['s2'] } }] }); canvas.scenes({ set: [{ id: 's2', at: [0, 0], box: [600, 400], label: 'Part 2' }] }); return canvas.ids()
 ```
 
+### `canvas.stencils`
+
+Search installed shape packs for path stencils and icons.
+
+- Arguments: `category` (string), `limit` (integer), `pack` (string), `query` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: read
+
+```js
+return canvas.stencils({ query: 'gateway', pack: 'bpmn', limit: 5 }).length
+```
+
 ### `canvas.diagram`
 
 Edit ERD fields, lane membership and swimlane order atomically.
@@ -147,7 +165,7 @@ _Run on a drawing draft by the test suite: Its picture is rendered by the render
 
 Change parts in place.
 
-- Arguments: `back` (array), `backward` (array), `boolean` (array), `delete` (array), `duplicate` (array), `flip` (array), `forward` (array), `front` (array), `group` (array), `hide` (array), `lock` (array), `match` (array), `move` (array), `recolor` (array), `replace` (array), `rotate` (array), `scale` (array), `show` (array), `style` (array), `ungroup` (array), `unlock` (array)
+- Arguments: `back` (array), `backward` (array), `boolean` (array), `delete` (array), `duplicate` (array), `flip` (array), `forward` (array), `front` (array), `group` (array), `hide` (array), `lock` (array), `match` (array), `move` (array), `ports` (array), `recolor` (array), `replace` (array), `rotate` (array), `scale` (array), `show` (array), `stencil` (array), `style` (array), `ungroup` (array), `unlock` (array)
 - Works in: headless drawing runs; editor agent runs; live window runs (every mode)
 - Effect: edit
 
@@ -169,14 +187,14 @@ canvas.place({ markdown: '# Title', at: [40, 200], box: [300, 160], element_id: 
 
 ### `canvas.place`
 
-Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template or import on the canvas.
+Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template, diagram block, native UML sequence or import on the canvas.
 
-- Arguments: `alt` (string), `at` (array), `box` (value), `chart` (value), `code` (string), `colors` (object), `compose` (string), `element_id` (string), `excalidraw` (string), `group` (string), `hand` (string), `highlight` (array), `image` (value), `lang` (string), `markdown` (string), `mermaid` (string), `openapi` (string), `plain` (boolean), `sql` (string), `stamp` (string), `svg` (string), `table` (string), `template` (string), `timeline` (string), `title` (string)
+- Arguments: `alt` (string), `at` (array), `box` (value), `chart` (value), `code` (string), `colors` (object), `compose` (string), `diagram` (object), `element_id` (string), `excalidraw` (string), `group` (string), `hand` (string), `highlight` (array), `image` (value), `keep` (boolean), `lang` (string), `markdown` (string), `mermaid` (string), `openapi` (string), `plain` (boolean), `sql` (string), `stamp` (string), `svg` (string), `table` (string), `template` (string), `timeline` (string), `title` (string), `uml_sequence` (string)
 - Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram)
 - Effect: edit
 
 ```js
-canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); return canvas.ids()
+canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); canvas.place({ uml_sequence: 'sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello', at: [40, 420] }); return canvas.ids()
 ```
 
 ### `canvas.pins`
@@ -309,6 +327,42 @@ Edit a chart's type, data, series and options in place; keeps its id, box and ar
 
 ```js
 canvas.place({ chart: { type: 'bar', categories: ['A', 'B'], series: [{ name: 'Sales', values: [3, 5] }] }, at: [40, 200], box: [400, 300], element_id: 'chart' }); canvas.chart_edit({ element_id: 'chart', ops: [{ op: 'set_value', series: 'Sales', category: 'A', value: 4 }] }); return canvas.ids()
+```
+
+### `canvas.diagram_edit`
+
+Edit a diagram block in place: its source text, language, layout direction, dragged node positions, or convert it to loose shapes.
+
+- Arguments: `convert` (string), `direction` (string), `element_id` (string, required), `lang` (string), `place` (object), `relayout` (boolean), `text` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+const p = canvas.place({ diagram: { lang: 'mermaid', text: 'flowchart LR\n  A[Start] --> B[End]' }, at: [40, 200], box: [400, 240], element_id: 'flow' }); canvas.diagram_edit({ element_id: 'flow', text: 'flowchart LR\n  A[Start] --> B[End]\n  B --> C[Done]', direction: 'down' }); return canvas.ids()
+```
+
+### `canvas.uml_edit`
+
+Edit a UML class in place: add attributes or operations, remove members, rename the class, change its kind, or replace its whole editor text (#n markers keep member ids).
+
+- Arguments: `add_attribute` (value), `add_operation` (value), `element_id` (string, required), `kind` (string), `remove` (value), `rename` (string), `text` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+canvas.shapes({ shapes: [{ id: 'Order', kind: 'uml_class', at: [100, 100], uml: { name: 'Order', kind: 'class', attributes: ['- id: OrderId'], operations: ['+ place(): void'] } }] }); canvas.uml_edit({ element_id: 'Order', add_attribute: '- total: Money' }); return canvas.ids()
+```
+
+### `canvas.sequence_edit`
+
+Edit a UML sequence in place: replace its whole Mermaid sequenceDiagram source, or append one message.
+
+- Arguments: `add_message` (object), `element_id` (string, required), `text` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+canvas.place({ uml_sequence: 'sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello', at: [600, 200], element_id: 'seq' }); canvas.sequence_edit({ element_id: 'seq', add_message: { from: 'B', to: 'A', label: 'Hi', kind: 'reply' } }); return canvas.ids()
 ```
 
 ### `canvas.components`
@@ -789,7 +843,7 @@ const d = crtalo.open({ title: 'Wait' }); return crtalo.wait({ id: d.id, seconds
 
 Export png, svg, pdf, mp4 or gif.
 
-- Arguments: `camera` (string), `captions` (boolean), `chrome` (boolean), `crop` (string), `flow` (boolean), `format` (string, required), `height` (integer), `id` (string, required), `pages` (string), `paper` (string), `rest` (string), `scale` (number), `scene_hold` (number), `scope` (string), `seconds` (number), `show_tip` (boolean), `speed` (number), `style` (string), `theme` (string), `ui_script` (array), `width` (integer)
+- Arguments: `camera` (string), `captions` (boolean), `chrome` (boolean), `crop` (string), `flow` (boolean), `format` (string, required), `height` (integer), `id` (string, required), `narration` (boolean), `pages` (string), `paper` (string), `rest` (string), `scale` (number), `scene_hold` (number), `scope` (string), `seconds` (number), `show_tip` (boolean), `speed` (number), `style` (string), `subtitles` (array), `theme` (string), `ui_script` (array), `voice` (string), `width` (integer)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -798,6 +852,30 @@ const d = crtalo.open({ title: 'Export', size: [800, 600] }); return crtalo.expo
 ```
 
 _Not run by the test suite: The picture is written by a child of the running binary (`--export`), and this test binary cannot be that child. tests/script_surface.rs runs the export end to end, through the script tool._
+
+### `crtalo.voices`
+
+The configured narration voice engine, its voice ids, and the remote host narration text goes to (null for local engines and loopback servers).
+
+- Arguments: none
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.voices()
+```
+
+### `crtalo.narration_plan`
+
+A drawing's narration timing plan: per narrated scene {id, label, chars, seconds (cached or estimated at 15 chars/s), cached, start}, and the total seconds, cha….
+
+- Arguments: `id` (string, required)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.narration_plan({ id: '<drawing>' })
+```
 
 ### `crtalo.open_in_editor`
 
@@ -847,6 +925,18 @@ List the saved stamps by name, size, kind (image, shape or drawing), detail and 
 
 ```js
 return crtalo.stamps()
+```
+
+### `crtalo.packs`
+
+Installed shape packs: each pack's id, name, version, licence, whether it is enabled and its shape count, plus any broken user packs with the reason.
+
+- Arguments: none
+- Works in: service-level runs, headless drawing runs, and editor and live window runs
+- Effect: read
+
+```js
+return crtalo.packs().packs.length
 ```
 
 ### `crtalo.stamp_add`

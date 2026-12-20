@@ -413,6 +413,7 @@ impl HostSession {
             events: self.events_tx.clone(),
             waker: Arc::clone(&self.waker),
             closing: Arc::default(),
+            policy: None,
         }
     }
 
@@ -481,6 +482,7 @@ async fn run_host(
         events: events_tx,
         waker,
         closing: Arc::default(),
+        policy: None,
     };
     let mut grace = serve::SESSION_END_GRACE;
     loop {

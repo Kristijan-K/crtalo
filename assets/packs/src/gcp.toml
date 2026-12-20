@@ -1,0 +1,379 @@
+# Crtalo GCP pack source (docs/next/shape-packs.md §7.1).
+# Artwork rules:
+# - Draw each pictogram from the service's concept only (a microchip with a cube for compute, a
+#   bucket for object storage, f(x) for functions, a balance scale for load balancing, a safe for
+#   secrets). Never open, trace or reuse vendor SVG geometry, colour schemes or logos (no GCP
+#   logo, no vendor icon tiles or gradients, no Kubernetes seven-spoke wheel).
+# - Our own single flat accent colour ($gcp) is used only for the badge and frame fill.
+# - Labels carry the real service names as plain words; keywords include concept words.
+# - Every service has its own distinct original glyph.
+id = "gcp"
+name = "GCP"
+version = "1.0.0"
+description = "Original Crtalo pictograms for Google Cloud Platform (GCP): boundaries, compute, containers, storage, databases, integration, networking, security, management and analytics/AI in one consistent line-icon style."
+accent = "gcp"
+badge = "rounded"
+
+# Our own single flat accent tint, used only for the badge and frame fill.
+[tokens]
+gcp = "#d9f1e6"
+
+[[categories]]
+id = "boundaries"
+name = "Boundaries"
+
+[[categories]]
+id = "compute"
+name = "Compute"
+
+[[categories]]
+id = "containers"
+name = "Containers"
+
+[[categories]]
+id = "storage"
+name = "Storage"
+
+[[categories]]
+id = "databases"
+name = "Databases"
+
+[[categories]]
+id = "integration"
+name = "Integration"
+
+[[categories]]
+id = "networking"
+name = "Networking"
+
+[[categories]]
+id = "security"
+name = "Security & identity"
+
+[[categories]]
+id = "management"
+name = "Management"
+
+[[categories]]
+id = "analytics"
+name = "Analytics & AI"
+
+# ---------------- boundaries ----------------
+
+[[shapes]]
+id = "organization"
+name = "Organization"
+category = "boundaries"
+kind = "frame"
+size = [460, 300]
+label_box = [0.05, 0.06, 0.70, 0.14]
+emblem = "gcp-organization"
+emblem_box = [0.79, 0.04, 0.19, 0.34]
+keywords = ["organization", "organisation", "org", "company", "tenant", "folder", "hierarchy", "root", "boundary", "container", "frame", "gcp"]
+
+[[shapes]]
+id = "project"
+name = "Project"
+category = "boundaries"
+kind = "frame"
+size = [400, 270]
+label_box = [0.05, 0.06, 0.70, 0.14]
+emblem = "gcp-project"
+emblem_box = [0.79, 0.04, 0.19, 0.34]
+keywords = ["project", "folder", "workspace", "tenant", "billing", "boundary", "container", "frame", "gcp"]
+
+[[shapes]]
+id = "region"
+name = "Region"
+category = "boundaries"
+kind = "frame"
+size = [360, 240]
+label_box = [0.05, 0.06, 0.70, 0.14]
+emblem = "gcp-region"
+emblem_box = [0.79, 0.04, 0.19, 0.34]
+keywords = ["region", "geography", "location", "data center", "datacenter", "boundary", "container", "frame", "gcp"]
+
+[[shapes]]
+id = "zone"
+name = "Zone"
+category = "boundaries"
+kind = "frame"
+size = [300, 190]
+label_box = [0.05, 0.06, 0.70, 0.14]
+emblem = "gcp-zone"
+emblem_box = [0.79, 0.04, 0.19, 0.34]
+keywords = ["zone", "availability zone", "az", "failure domain", "location", "data center", "datacenter", "boundary", "container", "frame", "gcp"]
+
+[[shapes]]
+id = "vpc"
+name = "VPC"
+category = "boundaries"
+kind = "frame"
+size = [340, 220]
+label_box = [0.05, 0.06, 0.70, 0.14]
+emblem = "gcp-vpc"
+emblem_box = [0.79, 0.04, 0.19, 0.34]
+keywords = ["vpc", "virtual private cloud", "virtual network", "network", "private network", "isolation", "boundary", "container", "frame", "gcp"]
+
+# ---------------- compute ----------------
+
+[[shapes]]
+id = "compute-engine"
+name = "Compute Engine"
+category = "compute"
+pictogram = "gcp-compute-engine"
+keywords = ["compute engine", "gce", "vm", "virtual machine", "instances", "compute", "server", "iaas", "processor", "chip", "cube"]
+
+[[shapes]]
+id = "managed-instance-groups"
+name = "Managed Instance Groups"
+category = "compute"
+pictogram = "gcp-managed-instance-groups"
+keywords = ["managed instance groups", "managed instance group", "mig", "migs", "autoscaling", "autoscaler", "scale", "replicas", "instances", "instance group", "compute", "vm"]
+
+[[shapes]]
+id = "cloud-functions"
+name = "Cloud Functions"
+category = "compute"
+pictogram = "gcp-cloud-functions"
+keywords = ["cloud functions", "functions", "function", "serverless", "faas", "event", "f(x)", "code", "compute"]
+
+[[shapes]]
+id = "app-engine"
+name = "App Engine"
+category = "compute"
+pictogram = "gcp-app-engine"
+keywords = ["app engine", "appengine", "application", "web app", "paas", "hosting", "serverless", "platform", "engine", "browser", "compute"]
+
+# ---------------- containers ----------------
+
+[[shapes]]
+id = "gke"
+name = "GKE"
+category = "containers"
+pictogram = "gcp-gke"
+keywords = ["gke", "google kubernetes engine", "kubernetes", "k8s", "cluster", "containers", "orchestration", "managed kubernetes", "nodes"]
+
+[[shapes]]
+id = "cloud-run"
+name = "Cloud Run"
+category = "containers"
+pictogram = "gcp-cloud-run"
+keywords = ["cloud run", "serverless", "containers", "container", "docker", "runtime", "paas", "knative", "scale", "run"]
+
+# ---------------- storage ----------------
+
+[[shapes]]
+id = "cloud-storage"
+name = "Cloud Storage"
+category = "storage"
+pictogram = "gcp-cloud-storage"
+keywords = ["cloud storage", "gcs", "object storage", "bucket", "blob", "objects", "storage", "unstructured", "files", "data lake"]
+
+[[shapes]]
+id = "persistent-disk"
+name = "Persistent Disk"
+category = "storage"
+pictogram = "gcp-persistent-disk"
+keywords = ["persistent disk", "pd", "disk", "disks", "block storage", "ssd", "volume", "storage", "platter", "drive"]
+
+[[shapes]]
+id = "filestore"
+name = "Filestore"
+category = "storage"
+pictogram = "gcp-filestore"
+keywords = ["filestore", "file storage", "shared files", "file share", "nas", "nfs", "smb", "filesystem", "network storage", "storage"]
+
+# ---------------- databases ----------------
+
+[[shapes]]
+id = "cloud-sql"
+name = "Cloud SQL"
+category = "databases"
+pictogram = "gcp-cloud-sql"
+keywords = ["cloud sql", "sql", "relational", "database", "mysql", "postgres", "postgresql", "sql server", "managed database", "db", "databases"]
+
+[[shapes]]
+id = "spanner"
+name = "Spanner"
+category = "databases"
+pictogram = "gcp-spanner"
+keywords = ["spanner", "cloud spanner", "distributed sql", "globally consistent", "relational", "sharded", "scale out", "database", "sql", "db", "databases"]
+
+[[shapes]]
+id = "firestore"
+name = "Firestore"
+category = "databases"
+pictogram = "gcp-firestore"
+keywords = ["firestore", "document database", "documents", "nosql", "document store", "database", "db", "mobile", "realtime", "databases"]
+
+[[shapes]]
+id = "bigtable"
+name = "Bigtable"
+category = "databases"
+pictogram = "gcp-bigtable"
+keywords = ["bigtable", "cloud bigtable", "wide column", "wide-column", "columnar", "nosql", "database", "db", "grid", "table", "databases"]
+
+[[shapes]]
+id = "memorystore"
+name = "Memorystore"
+category = "databases"
+pictogram = "gcp-memorystore"
+keywords = ["memorystore", "cache", "in-memory", "redis", "memcached", "memory", "key value", "kv", "fast", "lightning", "databases"]
+
+# ---------------- integration ----------------
+
+[[shapes]]
+id = "pub-sub"
+name = "Pub/Sub"
+category = "integration"
+pictogram = "gcp-pub-sub"
+keywords = ["pub/sub", "pubsub", "pub sub", "queue", "topic", "messaging", "message", "publish", "subscribe", "fanout", "events", "integration"]
+
+[[shapes]]
+id = "eventarc"
+name = "Eventarc"
+category = "integration"
+pictogram = "gcp-eventarc"
+keywords = ["eventarc", "events", "event routing", "event", "trigger", "routing", "arc", "integration", "pubsub", "audit"]
+
+[[shapes]]
+id = "workflows"
+name = "Workflows"
+category = "integration"
+pictogram = "gcp-workflows"
+keywords = ["workflows", "workflow", "orchestration", "automation", "pipeline", "steps", "flow", "state machine", "logic", "integration"]
+
+# ---------------- networking ----------------
+
+[[shapes]]
+id = "api-gateway"
+name = "API Gateway"
+category = "networking"
+pictogram = "gcp-api-gateway"
+keywords = ["api gateway", "gateway", "api", "rest", "http", "endpoint", "proxy", "routing", "arch", "networking"]
+
+[[shapes]]
+id = "apigee"
+name = "Apigee"
+category = "networking"
+pictogram = "gcp-apigee"
+keywords = ["apigee", "api management", "api", "proxy", "gateway", "developer", "portal", "analytics", "exchange", "networking"]
+
+[[shapes]]
+id = "cloud-cdn"
+name = "Cloud CDN"
+category = "networking"
+pictogram = "gcp-cloud-cdn"
+keywords = ["cloud cdn", "cdn", "content delivery", "edge", "cache", "distribution", "network", "fast", "globe", "networking"]
+
+[[shapes]]
+id = "cloud-dns"
+name = "Cloud DNS"
+category = "networking"
+pictogram = "gcp-cloud-dns"
+keywords = ["cloud dns", "dns", "domain", "domain name", "name resolution", "records", "nameserver", "address", "resolver", "networking"]
+
+[[shapes]]
+id = "cloud-load-balancing"
+name = "Cloud Load Balancing"
+category = "networking"
+pictogram = "gcp-cloud-load-balancing"
+keywords = ["cloud load balancing", "load balancing", "load balancer", "lb", "balancer", "traffic", "distribution", "scale", "balance", "networking"]
+
+[[shapes]]
+id = "cloud-nat"
+name = "Cloud NAT"
+category = "networking"
+pictogram = "gcp-cloud-nat"
+keywords = ["cloud nat", "nat", "network address translation", "egress", "outbound", "ip", "gateway", "internet", "private", "networking"]
+
+[[shapes]]
+id = "cloud-vpn"
+name = "Cloud VPN"
+category = "networking"
+pictogram = "gcp-cloud-vpn"
+keywords = ["cloud vpn", "vpn", "virtual private network", "tunnel", "encrypted", "site to site", "ipsec", "padlock", "connection", "networking"]
+
+[[shapes]]
+id = "interconnect"
+name = "Interconnect"
+category = "networking"
+pictogram = "gcp-interconnect"
+keywords = ["interconnect", "dedicated", "private link", "fiber", "on premise", "on-premises", "hybrid", "network", "connection", "networking"]
+
+# ---------------- security & identity ----------------
+
+[[shapes]]
+id = "iam"
+name = "IAM"
+category = "security"
+pictogram = "gcp-iam"
+keywords = ["iam", "identity", "access", "management", "user", "permissions", "auth", "authentication", "authorization", "policy", "security"]
+
+[[shapes]]
+id = "secret-manager"
+name = "Secret Manager"
+category = "security"
+pictogram = "gcp-secret-manager"
+keywords = ["secret manager", "secrets", "secret", "vault", "safe", "keyhole", "credentials", "passwords", "tokens", "security", "encryption"]
+
+[[shapes]]
+id = "kms"
+name = "KMS"
+category = "security"
+pictogram = "gcp-kms"
+keywords = ["kms", "cloud kms", "key management", "encryption", "keys", "key", "crypto", "cryptography", "hsm", "security"]
+
+[[shapes]]
+id = "cloud-armor"
+name = "Cloud Armor"
+category = "security"
+pictogram = "gcp-cloud-armor"
+keywords = ["cloud armor", "armor", "firewall", "waf", "shield", "security", "ddos", "bricks", "wall", "protection", "rules"]
+
+# ---------------- management ----------------
+
+[[shapes]]
+id = "cloud-monitoring"
+name = "Cloud Monitoring"
+category = "management"
+pictogram = "gcp-cloud-monitoring"
+keywords = ["cloud monitoring", "monitoring", "observability", "metrics", "alerts", "pulse", "heartbeat", "dashboard", "telemetry", "management"]
+
+[[shapes]]
+id = "cloud-logging"
+name = "Cloud Logging"
+category = "management"
+pictogram = "gcp-cloud-logging"
+keywords = ["cloud logging", "logging", "logs", "log", "audit", "log sink", "console", "management", "observability", "monitoring"]
+
+# ---------------- analytics & AI ----------------
+
+[[shapes]]
+id = "bigquery"
+name = "BigQuery"
+category = "analytics"
+pictogram = "gcp-bigquery"
+keywords = ["bigquery", "analytics", "data warehouse", "warehouse", "olap", "query", "sql", "bi", "big data", "chart", "magnifier"]
+
+[[shapes]]
+id = "dataflow"
+name = "Dataflow"
+category = "analytics"
+pictogram = "gcp-dataflow"
+keywords = ["dataflow", "data flow", "streaming", "stream", "pipeline", "etl", "data processing", "batch", "analytics"]
+
+[[shapes]]
+id = "dataproc"
+name = "Dataproc"
+category = "analytics"
+pictogram = "gcp-dataproc"
+keywords = ["dataproc", "spark", "hadoop", "cluster", "big data", "processing", "mapreduce", "analytics", "sparkle", "nodes"]
+
+[[shapes]]
+id = "vertex-ai"
+name = "Vertex AI"
+category = "analytics"
+pictogram = "gcp-vertex-ai"
+keywords = ["vertex ai", "vertex", "ai", "machine learning", "ml", "artificial intelligence", "model", "training", "neural network", "sparkle", "generative ai"]

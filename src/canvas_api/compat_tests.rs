@@ -38,6 +38,8 @@ fn every_editing_tool_is_refused_with_the_editor_message() {
         "edit_content",
         "timeline_edit",
         "chart_edit",
+        "uml_edit",
+        "sequence_edit",
         "finish",
     ];
     for name in editing {

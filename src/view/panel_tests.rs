@@ -4697,6 +4697,16 @@ fn files_external_join_link_paste_stays_inside_dialog_and_keeps_paste_button() {
 
 #[test]
 fn modals_banners_and_popovers_keep_text_inside_cards() {
+    // This matrix builds several complete editor runtimes in one debug stack frame.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(check_modal_layouts)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_modal_layouts() {
     use crate::app::{Modal, Popover};
     use crate::file_lease::{Held, Holder};
 
@@ -4808,6 +4818,104 @@ fn the_error_banner_has_a_close_button_that_dismisses_it() {
         assert!(rt.state.error.is_none(), "{w}x{h}: the error is dismissed");
         assert!(!has(&rt, "error-banner"), "{w}x{h}: the banner is gone");
     }
+}
+
+#[test]
+fn the_export_dialog_offers_narration_and_subtitle_toggles_for_narrated_videos() {
+    let mut s = state();
+    for i in 0..2 {
+        let mut scene = crate::scene::Element::new("scene", i as f32 * 500.0, 0.0);
+        scene.id = format!("s{i}");
+        (scene.w, scene.h) = (400.0, 300.0);
+        scene.label = Some(format!("Part {}", i + 1));
+        scene.scene = Some(crate::scene::SceneSettings {
+            order: i as u32 + 1,
+            narration: Some("a".repeat(30)),
+            ..Default::default()
+        });
+        s.store.document.elements.push(scene);
+    }
+    s.settings.voice.engine = crate::ai::VoiceEngine::Command;
+    s.open_export(crate::app::ExportFormat::Mp4);
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    rt.frame(0.02);
+    for key in [
+        "export-narration",
+        "export-narration-summary",
+        "export-subtitles-burned",
+        "export-subtitles-track",
+        "export-subtitles-files",
+    ] {
+        assert!(has(&rt, key), "{key} is missing from the export dialog");
+    }
+    assert!(rt.state.export.narration);
+    assert!(texts_of(&rt).iter().any(|text| text == "On"));
+    assert!(
+        texts_of(&rt)
+            .iter()
+            .any(|text| text.starts_with("Narration: 2 scenes · about ")),
+        "{:?}",
+        texts_of(&rt)
+    );
+    click(&mut rt, "export-subtitles-burned");
+    click(&mut rt, "export-subtitles-track");
+    click(&mut rt, "export-subtitles-files");
+    assert!(!rt.state.export.narration_burned);
+    assert!(rt.state.export.narration_track && rt.state.export.narration_files);
+    click(&mut rt, "export-narration");
+    assert!(!rt.state.export.narration);
+    assert!(texts_of(&rt).iter().any(|text| text == "Off"));
+
+    // A still, or a drawing without narration, does not offer the row.
+    rt.update(|s, _| s.set_export_format(crate::app::ExportFormat::Png));
+    rt.frame(0.02);
+    assert!(!has(&rt, "export-narration"));
+    rt.update(|s, _| {
+        s.close_export();
+        s.store.document.elements.clear();
+        s.open_export(crate::app::ExportFormat::Mp4);
+    });
+    rt.frame(0.02);
+    assert!(!has(&rt, "export-narration"));
+}
+
+#[test]
+fn the_export_dialog_warns_about_a_remote_speech_host_and_shows_the_estimate() {
+    let mut s = state();
+    for i in 0..5 {
+        let mut scene = crate::scene::Element::new("scene", i as f32 * 500.0, 0.0);
+        scene.id = format!("s{i}");
+        (scene.w, scene.h) = (400.0, 300.0);
+        scene.scene = Some(crate::scene::SceneSettings {
+            order: i as u32 + 1,
+            narration: Some("a".repeat(216)),
+            ..Default::default()
+        });
+        s.store.document.elements.push(scene);
+    }
+    s.settings.voice.engine = crate::ai::VoiceEngine::Http;
+    s.settings.voice.http = crate::ai::HttpVoice {
+        base_url: "https://api.openai.com/v1".into(),
+        model: "gpt-4o-mini-tts".into(),
+        ..Default::default()
+    };
+    s.open_export(crate::app::ExportFormat::Mp4);
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    rt.frame(0.02);
+    assert!(has(&rt, "export-narration-warning"));
+    let texts = texts_of(&rt);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "Narration: 5 scenes · about 1:12"),
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "Narration text is sent to api.openai.com"),
+        "{texts:?}"
+    );
 }
 
 #[test]

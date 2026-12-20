@@ -675,7 +675,7 @@ pub(super) fn picture_file(e: &Element, assets: &[PathBuf]) -> Option<(&'static 
     let mut picture = if vector {
         rasterize_svg(&bytes, [e.w, e.h], crop)?
     } else {
-        image::load_from_memory(&bytes).ok()?.to_rgba8()
+        crate::assets::decode_raster_rgba(&bytes).ok()?
     };
     crate::picture_fx::apply(&mut picture, data.natural, &data.obscure);
     black_out(&mut picture, &data.redact);
@@ -877,11 +877,16 @@ fn label_text(out: &mut String, e: &Element, theme: &Theme) {
         return;
     }
     let line = size * crate::render::text::LINE;
+    let style = if placed.look.italic {
+        " font-style='italic'"
+    } else {
+        ""
+    };
     for (i, text) in placed.lines.iter().enumerate() {
         let y = e.y + placed.at[1] + (i as f32 + 0.5) * line;
         let _ = writeln!(
             out,
-            "<text x='{x:.2}' y='{y:.2}' font-family='{family}' font-size='{size:.2}' font-weight='{:.0}' fill='{}' text-anchor='{anchor}' dominant-baseline='middle' xml:space='preserve'>{}</text>",
+            "<text x='{x:.2}' y='{y:.2}' font-family='{family}' font-size='{size:.2}' font-weight='{:.0}'{style} fill='{}' text-anchor='{anchor}' dominant-baseline='middle' xml:space='preserve'>{}</text>",
             placed.look.weight,
             css(color),
             esc(text)

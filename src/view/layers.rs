@@ -389,7 +389,7 @@ fn layer_row(s: &AppState, p: &Palette, slot: RowSlot) -> El {
                     p,
                     "Bring forward",
                 )
-                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     s.selected = vec![id_up.clone()];
                     s.run(Command::BringForward, tx);
                 }),
@@ -402,7 +402,7 @@ fn layer_row(s: &AppState, p: &Palette, slot: RowSlot) -> El {
                     p,
                     "Send backward",
                 )
-                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     s.selected = vec![id_down.clone()];
                     s.run(Command::SendBackward, tx);
                 }),

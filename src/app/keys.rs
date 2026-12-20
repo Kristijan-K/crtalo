@@ -40,8 +40,35 @@ fn toggle_popover(s: &mut AppState, target: Popover, open: impl FnOnce(&mut AppS
 }
 
 fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.modal != Modal::None || s.popover != Some(Popover::DiagramMenu) {
+    if s.modal != Modal::None {
         return false;
+    }
+    if s.popover != Some(Popover::DiagramMenu) {
+        s.uml.submenu_open = false;
+        return false;
+    }
+    if s.uml.submenu_open {
+        let Key::Text(c) = &ev.key else {
+            return false;
+        };
+        if !unmodified(ev) {
+            return false;
+        }
+        match c.as_str() {
+            "c" => {
+                s.popover = None;
+                s.uml.submenu_open = false;
+                s.insert("uml_class");
+            }
+            "s" => {
+                s.popover = None;
+                s.uml.submenu_open = false;
+                s.insert("uml_sequence");
+            }
+            "y" | "b" => s.uml.submenu_open = false,
+            _ => return false,
+        }
+        return true;
     }
     if matches!(&ev.key, Key::Text(c) if c.as_bytes() == [0x60]) && !ev.mods.alt && !has_cmd(ev) {
         s.popover = None;
@@ -77,9 +104,14 @@ fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.popover = None;
             s.insert("diagram");
         }
+        "y" => s.uml.submenu_open = true,
         "u" => {
             s.popover = None;
             s.modal = Modal::Picker;
+        }
+        "s" => {
+            s.popover = None;
+            s.open_shapes_panel();
         }
         "i" => {
             s.popover = None;
@@ -168,6 +200,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.modal == Modal::None && s.popover.is_none() && s.clear_diagram_inner() {
             return true;
         }
+        if s.modal == Modal::None && s.popover.is_none() && s.cancel_sequence_add() {
+            return true;
+        }
         // Escape closes the inspector before the AI panel and the region, once
         // dialogs and presentations (handled below) are out of the way.
         if s.modal == Modal::None
@@ -203,7 +238,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.modal = Modal::None
             }
             Modal::Welcome => s.welcome_skip(),
-            Modal::None if s.popover.take().is_some() => {}
+            Modal::None if s.popover.take().is_some() => {
+                s.shapes_panel.query.focused = false;
+                s.shapes_panel.manager_open = false;
+                s.shapes_panel.replace_mode = false;
+            }
             Modal::None if s.merge.as_ref().is_some_and(|r| r.edit.is_some()) => {
                 s.merge_cancel_edit()
             }
@@ -901,7 +940,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "/" => {
                 toggle_popover(s, Popover::DiagramMenu, |s| {
                     s.popover = Some(Popover::DiagramMenu);
+                    s.uml.submenu_open = false;
                 });
+                if s.popover != Some(Popover::DiagramMenu) {
+                    s.uml.submenu_open = false;
+                }
                 true
             }
             "[" => {
@@ -975,6 +1018,7 @@ impl AppState {
             || self.command_palette.query.focused
             || self.command_palette.replace.focused
             || self.command_palette.template_name.focused
+            || (self.popover == Some(Popover::Shapes) && self.shapes_panel.query.focused)
             || self.automation_text_focused()
     }
 

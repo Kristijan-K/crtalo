@@ -17,7 +17,7 @@ mod openapi;
 pub(crate) mod preflight;
 pub(crate) mod route;
 mod sql;
-mod svg;
+pub(crate) mod svg;
 pub(crate) mod table;
 pub(crate) mod text;
 mod timeline;
@@ -47,6 +47,10 @@ pub enum Format {
     DiagramBlock(DiagramLang),
     /// Loose shapes read from a diagram's source, by language.
     DiagramShapes(DiagramLang),
+    /// Native UML class elements read from a Mermaid class diagram.
+    UmlClasses,
+    /// One native UML sequence element from a Mermaid sequence diagram.
+    UmlSequence,
     /// A Mermaid diagram drawn as a picture. Not a reading of text: only the paste chooser offers it.
     Picture,
     Crtalo,
@@ -199,6 +203,8 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
     let mut canvas = match format {
         Format::Picture => return Err("A picture is not read from text".into()),
         Format::DiagramBlock(lang) => return diagram_block(lang, source, options),
+        Format::UmlClasses => uml_classes(source, options.hand)?,
+        Format::UmlSequence => uml_sequence(source, options.hand)?,
         Format::DiagramShapes(lang) => match lang {
             DiagramLang::Mermaid => match chart::from_mermaid(source, options.hand) {
                 Some(canvas) => canvas?,
@@ -264,6 +270,36 @@ fn diagram_block(lang: DiagramLang, source: &str, options: &Options) -> Result<I
         elements: vec![e],
         warnings,
     })
+}
+
+/// Native UML class elements from a Mermaid class diagram.
+fn uml_classes(source: &str, hand: Hand) -> Result<build::Canvas, String> {
+    let source = mermaid::open(source).ok_or("This is not a Mermaid class diagram")?;
+    if source.kind != mermaid::Kind::Class {
+        return Err("This is not a Mermaid class diagram".into());
+    }
+    let graph = mermaid::class::parse(&source);
+    if graph.nodes.is_empty() {
+        return Err("This Mermaid class diagram has nothing to draw".into());
+    }
+    preflight::graph(graph.nodes.len(), graph.edges.len())?;
+    Ok(build::build(&graph, hand))
+}
+
+/// One native UML sequence element from Mermaid `sequenceDiagram` source.
+fn uml_sequence(source: &str, hand: Hand) -> Result<build::Canvas, String> {
+    let text = source.trim().to_owned();
+    let (_, warnings) = crate::uml::sequence::parse_text(&text).map_err(|err| err.full())?;
+    let mut e = Element::new("uml_sequence", 0.0, 0.0);
+    if let Some(data) = e.uml_sequence.as_mut() {
+        data.text = text;
+    }
+    crate::uml::sequence::sync_size(&mut e);
+    e.hand = Some(hand);
+    let mut canvas = build::Canvas::new(hand);
+    canvas.elements.push(e);
+    canvas.warnings.extend(warnings);
+    Ok(canvas)
 }
 
 /// Loose shapes from a D2 source, using the same parser and graph builder as a D2 block.
@@ -364,6 +400,8 @@ fn format_name(format: Format) -> &'static str {
     match format {
         Format::DiagramBlock(_) => "diagram",
         Format::DiagramShapes(lang) => lang.name(),
+        Format::UmlClasses => "uml_classes",
+        Format::UmlSequence => "uml_sequence",
         Format::Picture => "picture",
         Format::Crtalo => "crtalo",
         Format::Excalidraw => "excalidraw",
@@ -474,6 +512,101 @@ mod api_tests {
             .validate()
             .unwrap();
         }
+    }
+
+    #[test]
+    fn native_uml_readings_and_loose_shapes_stay_distinct() {
+        let class_source = "classDiagram\n  class Animal {\n    <<abstract>>\n    +String name\n    +speak()*\n  }\n  class Duck {\n    +quack()\n  }\n  Animal <|-- Duck\n  Car *-- Wheel\n  Pond o-- Duck\n  Customer \"1\" --> \"*\" Ticket\n";
+        let native = import(Format::UmlClasses, class_source, &Options::default()).unwrap();
+        let classes: Vec<_> = native
+            .elements
+            .iter()
+            .filter(|e| e.kind == "uml_class")
+            .collect();
+        assert!(
+            classes.iter().any(|e| {
+                e.uml_class.as_ref().is_some_and(|d| {
+                    d.name == "Animal" && d.kind == crate::scene::ClassKind::Abstract
+                })
+            }),
+            "Animal is a native UML class"
+        );
+        let name_of = |id: &str| {
+            native
+                .elements
+                .iter()
+                .find(|e| e.id == id)
+                .and_then(|e| e.uml_class.as_ref())
+                .map(|d| d.name.as_str())
+                .unwrap_or("")
+        };
+        let relation = |relation: crate::scene::Relation| {
+            native
+                .elements
+                .iter()
+                .find(|e| e.connector.as_ref().and_then(|c| c.relation) == Some(relation))
+                .unwrap_or_else(|| panic!("missing {relation:?} connector"))
+        };
+        let generalization = relation(crate::scene::Relation::Generalization);
+        assert_eq!(
+            generalization.style.arrow_end,
+            Some(crate::scene::Arrowhead::TriangleOpen)
+        );
+        let bindings = generalization.bindings.as_ref().unwrap();
+        assert_eq!(name_of(bindings.start_id.as_deref().unwrap()), "Duck");
+        assert_eq!(name_of(bindings.end_id.as_deref().unwrap()), "Animal");
+        let comp = relation(crate::scene::Relation::Composition);
+        assert_eq!(
+            comp.style.arrow_start,
+            Some(crate::scene::Arrowhead::Diamond)
+        );
+        let agg = relation(crate::scene::Relation::Aggregation);
+        assert_eq!(
+            agg.style.arrow_start,
+            Some(crate::scene::Arrowhead::DiamondOpen)
+        );
+        let directed = relation(crate::scene::Relation::Directed);
+        assert_eq!(
+            directed.connector.as_ref().unwrap().start_label.as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            directed.connector.as_ref().unwrap().end_label.as_deref(),
+            Some("*")
+        );
+        let loose = import(Format::Mermaid, class_source, &Options::default()).unwrap();
+        assert!(
+            loose.elements.iter().all(|e| e.kind != "uml_class"),
+            "the loose reading keeps plain shapes"
+        );
+        assert!(loose.elements.iter().any(|e| e.kind == "table"));
+        assert!(loose.elements.iter().all(|e| e.connector.is_none()));
+
+        let sequence = "sequenceDiagram\n  participant U as User\n  participant A as API\n  activate A\n  U->>+A: GET /login\n  alt ok\n    A-->>-U: 200\n  end\n";
+        let native = import(Format::UmlSequence, sequence, &Options::default()).unwrap();
+        assert_eq!(native.elements.len(), 1);
+        let e = &native.elements[0];
+        assert_eq!(e.kind, "uml_sequence");
+        assert_eq!(e.uml_sequence.as_ref().unwrap().text, sequence.trim());
+        let ctx = crate::source_element::Ctx::new(None, false);
+        let children = crate::source_element::of(e)
+            .unwrap()
+            .expand(e, &ctx, None)
+            .unwrap();
+        assert!(
+            children
+                .iter()
+                .any(|c| c.id.starts_with(&format!("{}/f/", e.id)))
+        );
+        assert!(
+            children
+                .iter()
+                .any(|c| c.id.starts_with(&format!("{}/a/", e.id)))
+        );
+        assert!(children.iter().filter(|c| c.kind == "arrow").count() >= 2);
+        let loose = import(Format::Mermaid, sequence, &Options::default()).unwrap();
+        assert!(loose.elements.iter().all(|e| e.kind != "uml_sequence"));
+        assert!(loose.elements.iter().any(|e| e.kind == "arrow"));
     }
 
     #[test]

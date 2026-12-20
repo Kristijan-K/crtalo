@@ -93,6 +93,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         "canvas.shapes({ shapes: [{ id: 'web', kind: 'rect', at: [40, 200], box: [120, 60], label: 'Web' }, { id: 'api', kind: 'rect', at: [220, 200], box: [120, 60], label: 'API' }, { id: 'db', kind: 'rect', at: [400, 200], box: [120, 60], label: 'DB' }], arrows: [{ id: 'web-api', from: 'web', to: 'api', flow: { look: 'comet' } }, { id: 'api-db', from: 'api', to: 'db', flow: { look: 'comet', scenes: ['s2'] } }] }); canvas.scenes({ set: [{ id: 's2', at: [0, 0], box: [600, 400], label: 'Part 2' }] }); return canvas.ids()",
     ),
     (
+        "canvas.stencils",
+        "return canvas.stencils({ query: 'gateway', pack: 'bpmn', limit: 5 }).length",
+    ),
+    (
         "canvas.diagram",
         "canvas.shapes({ shapes: [{ id: 'users', kind: 'erd_table', at: [40, 200], label: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }] }] }); canvas.diagram({ tables: [{ id: 'users', title: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }, { name: 'email', type: 'text' }] }] }); return canvas.ids()",
     ),
@@ -110,7 +114,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "canvas.place",
-        "canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); return canvas.ids()",
+        "canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); canvas.place({ uml_sequence: 'sequenceDiagram\\nparticipant A as Alice\\nparticipant B as Bob\\nA->>B: Hello', at: [40, 420] }); return canvas.ids()",
     ),
     (
         "canvas.pins",
@@ -148,6 +152,18 @@ const EXAMPLES: &[(&str, &str)] = &[
     (
         "canvas.chart_edit",
         "canvas.place({ chart: { type: 'bar', categories: ['A', 'B'], series: [{ name: 'Sales', values: [3, 5] }] }, at: [40, 200], box: [400, 300], element_id: 'chart' }); canvas.chart_edit({ element_id: 'chart', ops: [{ op: 'set_value', series: 'Sales', category: 'A', value: 4 }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.diagram_edit",
+        "const p = canvas.place({ diagram: { lang: 'mermaid', text: 'flowchart LR\\n  A[Start] --> B[End]' }, at: [40, 200], box: [400, 240], element_id: 'flow' }); canvas.diagram_edit({ element_id: 'flow', text: 'flowchart LR\\n  A[Start] --> B[End]\\n  B --> C[Done]', direction: 'down' }); return canvas.ids()",
+    ),
+    (
+        "canvas.uml_edit",
+        "canvas.shapes({ shapes: [{ id: 'Order', kind: 'uml_class', at: [100, 100], uml: { name: 'Order', kind: 'class', attributes: ['- id: OrderId'], operations: ['+ place(): void'] } }] }); canvas.uml_edit({ element_id: 'Order', add_attribute: '- total: Money' }); return canvas.ids()",
+    ),
+    (
+        "canvas.sequence_edit",
+        "canvas.place({ uml_sequence: 'sequenceDiagram\\nparticipant A as Alice\\nparticipant B as Bob\\nA->>B: Hello', at: [600, 200], element_id: 'seq' }); canvas.sequence_edit({ element_id: 'seq', add_message: { from: 'B', to: 'A', label: 'Hi', kind: 'reply' } }); return canvas.ids()",
     ),
     (
         "canvas.diagram_source",
@@ -295,6 +311,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "crtalo.export",
         "const d = crtalo.open({ title: 'Export', size: [800, 600] }); return crtalo.export({ id: d.id, format: 'png', width: 400 })",
     ),
+    ("crtalo.voices", "return crtalo.voices()"),
+    (
+        "crtalo.narration_plan",
+        "return crtalo.narration_plan({ id: '<drawing>' })",
+    ),
     (
         "crtalo.open_in_editor",
         "const d = crtalo.open({ title: 'Editor' }); return crtalo.open_in_editor({ id: d.id })",
@@ -308,6 +329,7 @@ const EXAMPLES: &[(&str, &str)] = &[
         "return crtalo.preview.discard({ id: '<drawing>', preview_token: '<preview_token>' })",
     ),
     ("crtalo.stamps", "return crtalo.stamps()"),
+    ("crtalo.packs", "return crtalo.packs().packs.length"),
     (
         "crtalo.stamp_add",
         "return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })",
@@ -663,6 +685,7 @@ const SCOPED_READS: &[&str] = &[
     "style",
     "styles.list",
     "templates.list",
+    "packs",
     "help",
     "progress",
 ];
@@ -831,6 +854,7 @@ pub(crate) fn operations() -> Vec<Operation> {
             _ if function.js == "documents.prepare" => "`ticket`, `selection` (1-based unit ordinals) and optional `options` (`conversion`, `scenes`, `notes`)".to_owned(),
             _ if function.js == "documents.discard" => "`ticket`".to_owned(),
             _ if function.js == "templates.list" => "none".to_owned(),
+            _ if function.js == "packs" => "none".to_owned(),
             _ if function.js == "templates.create" => "{name (string, required), from (string), summary (string)}".to_owned(),
             _ if function.js == "templates.open" => "{slug (string, required)}".to_owned(),
             _ if function.js == "templates.delete" => "{slug (string, required)}".to_owned(),

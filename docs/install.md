@@ -64,7 +64,7 @@ Clone the repository and run `bin/install` on Linux or macOS, or `powershell -Ex
 
 ## Linux distributions
 
-The Linux release binary is built on Ubuntu 22.04. It links against only libc, libm and libgcc_s, so it needs **glibc 2.35 or newer**. The GUI libraries (Wayland, X11, Vulkan, fontconfig, xkbcommon) are loaded at runtime, so they do not have to be present at build time, but they must be installed to run the app.
+The Linux release binary is built on Ubuntu 22.04. It targets **glibc 2.35 or newer**. See the runtime requirements below for desktop libraries.
 
 | Distribution | Works |
 |---|---|
@@ -85,7 +85,7 @@ There are no distribution packages, so installs and updates come from the releas
 
 ## Runtime requirements
 
-- A **Vulkan or OpenGL driver** (Mesa, or your GPU vendor's driver). Without one, the window will not open.
+- A **Vulkan driver** (Mesa or your GPU vendor’s driver) is recommended. Rune can fall back to CPU rendering when Vulkan is unavailable.
 - **X11 or Wayland.** Both are supported. Tablets work best through XWayland (see [Current limitations](limitations.md)).
 - **fontconfig** and **xkbcommon** on a desktop install. They are normally present already.
 - Optional: **ffmpeg** with libx264, for MP4 and GIF replays and exports.
@@ -230,7 +230,7 @@ Drawings are never kept in those folders, so this command does not delete them e
 
 ## Troubleshooting
 
-**The window does not open, or it fails when it starts with a graphics error.** Install a Vulkan or OpenGL driver for your graphics card (see [Runtime requirements](#runtime-requirements)). On a virtual machine, GPU acceleration is often missing. The app needs a real graphics driver.
+**The window does not open, or it fails when it starts with a graphics error.** Check the [desktop libraries](#runtime-requirements) and install a Vulkan driver if available. If you set `WGPU_ADAPTER_NAME`, unset it to allow CPU fallback.
 
 **The binary fails with a `GLIBC_2.35 not found` error.** Your distribution is older than the supported versions in [Linux distributions](#linux-distributions). Use a supported release, or build from source against your system's glibc.
 

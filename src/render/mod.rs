@@ -1593,6 +1593,10 @@ fn parts(
         "text" => label(local, e, theme).into_iter().collect(),
         "sticky" => vec![turn(cards::sticky(local, e, theme), e)],
         "scene" => Vec::new(),
+        "frame" if e.shape.is_some() => {
+            let children = crate::shape::expand(e).unwrap_or_default();
+            expanded_parts(local, &children, theme, version, mine)
+        }
         "frame" => vec![turn(cards::frame(local, e, theme), e)],
         "lane" => vec![turn(cards::lane(local, e, theme), e)],
         kind if crate::source_element::is_source(kind) => {
@@ -1962,6 +1966,8 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         chart,
         diagram,
         shape,
+        uml_class,
+        uml_sequence,
         stencil,
         ports,
         source: _,
@@ -1983,6 +1989,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         arrow_size,
         font,
         bold,
+        italic,
         font_size,
         align,
         text_color,
@@ -2031,6 +2038,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     (
         font,
         bold,
+        italic,
         align,
         text_color,
         bits(fill_angle),
@@ -2113,6 +2121,11 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         shape.keep_aspect.hash(state);
         (shape.label_at as u8).hash(state);
         shape.label_box.map(|b| b.map(f32::to_bits)).hash(state);
+    }
+    uml_class.hash(state);
+    if let Some(sequence) = uml_sequence {
+        sequence.text.hash(state);
+        sequence.reveal.map(f32::to_bits).hash(state);
     }
     if let Some(stencil) = stencil {
         (&stencil.pack, &stencil.id, &stencil.version).hash(state);

@@ -278,6 +278,18 @@ mod place_parity_tests {
                 ),
                 ("template", json!({"template": "Retro"})),
                 ("mermaid", json!({"mermaid": "flowchart LR\nA-->B"})),
+                (
+                    "diagram",
+                    json!({"diagram": {"lang": "mermaid", "text": "flowchart LR\nA-->B"}}),
+                ),
+                (
+                    "diagram",
+                    json!({"diagram": {"lang": "d2", "text": "a -> b: uses"}}),
+                ),
+                (
+                    "keep",
+                    json!({"mermaid": "flowchart LR\nA-->B", "keep": true}),
+                ),
                 ("svg", json!({"svg": svg})),
                 ("sql", json!({"sql": "CREATE TABLE users (id INT);"})),
                 ("sql", json!({"ddl": "CREATE TABLE users (id INT);"})),
@@ -290,6 +302,10 @@ mod place_parity_tests {
                 (
                     "chart",
                     json!({"chart": crate::chart::EXAMPLE, "at": [100, 100]}),
+                ),
+                (
+                    "uml_sequence",
+                    json!({"uml_sequence": "sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello", "at": [100, 100]}),
                 ),
                 (
                     "at",

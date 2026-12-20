@@ -45,11 +45,16 @@ pub(super) fn text_block(out: &mut String, b: &Block) {
         Align::Center => ("middle", b.left + b.width / 2.0),
         Align::Right => ("end", b.left + b.width),
     };
+    let style = if b.look.italic {
+        " font-style='italic'"
+    } else {
+        ""
+    };
     for (i, t) in b.lines.iter().enumerate() {
         let y = b.top + (i as f32 + 0.5) * line;
         let _ = writeln!(
             out,
-            "<text x='{x:.2}' y='{y:.2}' font-family='{}' font-size='{:.2}' font-weight='{:.0}' fill='{}' text-anchor='{anchor}' dominant-baseline='middle' xml:space='preserve'>{}</text>",
+            "<text x='{x:.2}' y='{y:.2}' font-family='{}' font-size='{:.2}' font-weight='{:.0}'{style} fill='{}' text-anchor='{anchor}' dominant-baseline='middle' xml:space='preserve'>{}</text>",
             family(b.look.font),
             b.look.size,
             b.look.weight,
@@ -71,9 +76,14 @@ pub(super) fn hand_block(out: &mut String, b: &Block) {
 
 /// A run of one line of text on a single centre line, with its own colour.
 fn run(out: &mut String, text: &str, x: f32, y: f32, look: Type, color: Color) {
+    let style = if look.italic {
+        " font-style='italic'"
+    } else {
+        ""
+    };
     let _ = writeln!(
         out,
-        "<text x='{x:.2}' y='{y:.2}' font-family='{}' font-size='{:.2}' font-weight='{:.0}' fill='{}' text-anchor='start' dominant-baseline='middle' xml:space='preserve'>{}</text>",
+        "<text x='{x:.2}' y='{y:.2}' font-family='{}' font-size='{:.2}' font-weight='{:.0}'{style} fill='{}' text-anchor='start' dominant-baseline='middle' xml:space='preserve'>{}</text>",
         family(look.font),
         look.size,
         look.weight,
@@ -130,6 +140,7 @@ pub(super) fn frame_title(out: &mut String, e: &Element, theme: &Theme) {
         font: geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0).min(FRAME_TITLE - 4.0),
         weight: 600.0,
+        italic: text::italic(e),
     };
     let width = e.w.max(40.0);
     let lines = text::wrap(title, look, width, 1);
@@ -209,6 +220,7 @@ pub(super) fn table(out: &mut String, e: &Element, theme: &Theme) {
                 size
             },
             weight: if heading { 600.0 } else { 450.0 },
+            italic: text::italic(e),
         };
         let color = theme.table_cell_text(e, heading, header);
         let spanning = r < header_rows && spans_all(row, &layout);
@@ -262,6 +274,7 @@ pub(super) fn lane(out: &mut String, e: &Element, theme: &Theme) {
         font: geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),
         weight: 600.0,
+        italic: text::italic(e),
     };
     let width = (bw - 20.0).max(1.0);
     let wrapped = text::wrap(e.label.as_deref().unwrap_or(""), look, width, 3);
@@ -456,17 +469,20 @@ pub(super) fn markdown(out: &mut String, e: &Element, theme: &Theme) {
                     font: Font::Sans,
                     size: 18.0,
                     weight: 600.0,
+                    italic: false,
                 }
             }
             MarkdownKind::Body => Type {
                 font: Font::Sans,
                 size: geometry::MARKDOWN_BODY,
                 weight: 400.0,
+                italic: false,
             },
             MarkdownKind::Code => Type {
                 font: Font::Mono,
                 size: geometry::MARKDOWN_CODE,
                 weight: 400.0,
+                italic: false,
             },
         };
         let step = look.size * text::LINE;
@@ -566,11 +582,13 @@ pub(super) fn code(out: &mut String, e: &Element, theme: &Theme) {
         font: Font::Mono,
         size: 12.0,
         weight: 400.0,
+        italic: false,
     };
     let small = Type {
         font: Font::Sans,
         size: 11.0,
         weight: 450.0,
+        italic: false,
     };
     let caption_width = if caption.is_empty() || e.w < 200.0 {
         0.0
@@ -634,8 +652,10 @@ fn code_lines(
     let spans = if text_color.is_some() {
         Vec::new()
     } else {
-        look.syntax
-            .spans(&syntax::highlight(code.lang.as_deref(), &body), 0)
+        look.syntax.spans(
+            &syntax::Highlighter::builtin().highlight(code.lang.as_deref(), &body),
+            0,
+        )
     };
     let step = layout.line_height;
     let mut start = 0;

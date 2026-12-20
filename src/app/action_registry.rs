@@ -87,6 +87,8 @@ pub enum ActionKind {
     Template(String),
     /// A recent drawing by path.
     Recent(std::path::PathBuf),
+    /// Insert a shape-pack stencil at the view centre.
+    Stencil { pack: String, id: String },
     /// Window-level work that needs the transaction or a direct call.
     Ui(UiAction),
 }
@@ -157,6 +159,8 @@ pub enum UiAction {
     CopyAsD2,
     /// Replace the selected loose shapes with one editable diagram block.
     DiagramBlockFromSelection,
+    /// Open the searchable Shapes panel.
+    Shapes,
 }
 
 /// Adds or replaces an action by id. The registration hook other features call when they build
@@ -173,6 +177,22 @@ pub fn register_action(list: &mut Vec<Action>, action: Action) {
 pub fn extension_actions() -> Vec<Action> {
     use ActionKind::Command as C;
     vec![
+        Action::plain(
+            "insert.shapes",
+            "Shapes…",
+            "Insert",
+            "shape packs stencils icons library flowchart bpmn uml c4 cloud network search",
+            Some("S"),
+            ActionKind::Ui(UiAction::Shapes),
+        ),
+        Action::plain(
+            "shape.change",
+            "Change shape…",
+            "Shapes",
+            "replace swap stencil icon shape keep connections",
+            None,
+            C(Command::ChangeShape),
+        ),
         Action::plain(
             "components.library",
             "Components",
@@ -762,6 +782,14 @@ pub fn builtin_actions() -> Vec<Action> {
             "untrace restore opacity lock",
             Some("Alt+X"),
             C(Command::StopTracing),
+        ),
+        Action::plain(
+            "edit.change-icon-look",
+            "Change look",
+            "Edit",
+            "icon ink picture swap toggle hand drawn faithful",
+            None,
+            C(Command::ChangeIconLook),
         ),
         // Arrange
         Action::plain(
@@ -1560,6 +1588,54 @@ pub fn all_actions(s: &AppState) -> Vec<Action> {
     for extra in extension_actions() {
         register_action(&mut list, extra);
     }
+    {
+        let mut slot = s.shapes_registry.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(crate::packs::Registry::load());
+        }
+    }
+    let shapes_registry = s.shapes_registry.borrow();
+    if let Some(registry) = shapes_registry.as_ref() {
+        for pack in registry.packs() {
+            if !pack.enabled {
+                continue;
+            }
+            for shape in &pack.shapes {
+                if shape.kind == crate::packs::format::ShapeType::Component {
+                    continue;
+                }
+                let category = shape
+                    .category
+                    .as_deref()
+                    .and_then(|id| {
+                        pack.meta
+                            .categories
+                            .iter()
+                            .find(|c| c.id == id)
+                            .map(|c| c.name.clone())
+                    })
+                    .unwrap_or_default();
+                let keywords = format!(
+                    "shape stencil pack icon {} {} {}",
+                    pack.meta.name,
+                    category,
+                    shape.keywords.join(" ")
+                );
+                list.push(Action::new(
+                    format!("shape.{}.{}", pack.meta.id, shape.id),
+                    shape.name.clone(),
+                    "Shapes",
+                    keywords,
+                    None,
+                    ActionKind::Stencil {
+                        pack: pack.meta.id.clone(),
+                        id: shape.id.clone(),
+                    },
+                ));
+            }
+        }
+    }
+    drop(shapes_registry);
     for user in &s.user_templates {
         list.push(Action::new(
             format!("template.{}", user.slug),
@@ -1606,6 +1682,30 @@ pub fn availability(s: &AppState, action: &Action) -> Result<(), String> {
                 return Ok(());
             }
             Err(command_reason(s, command).unwrap_or_else(|| "Not available right now".into()))
+        }
+        ActionKind::Stencil { pack, id } => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if let Some(message) = crate::scene::read_only_refusal(&s.store.document) {
+                Err(message)
+            } else {
+                let reg = s.shapes_registry.borrow();
+                let available = reg.as_ref().is_some_and(|reg| {
+                    reg.packs().iter().any(|p| {
+                        p.enabled
+                            && p.meta.id == *pack
+                            && p.shapes.iter().any(|shape| {
+                                shape.id == *id
+                                    && shape.kind != crate::packs::format::ShapeType::Component
+                            })
+                    })
+                });
+                if available {
+                    Ok(())
+                } else {
+                    Err("That shape pack is not enabled".into())
+                }
+            }
         }
         ActionKind::Tool(_)
         | ActionKind::InsertStatic(_)
@@ -1712,6 +1812,7 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
         }
         UiAction::Replay
         | UiAction::AskAi
+        | UiAction::Shapes
         | UiAction::ComponentPicker
         | UiAction::Stamps
         | UiAction::ToggleLayers
@@ -1975,6 +2076,11 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
         Command::StopTracing => {
             (!s.selected_picture_traced()).then(|| "Select a traced picture".to_owned())
         }
+        Command::ChangeIconLook => {
+            (!s.can_change_icon_look()).then(|| "Select an unlocked icon".to_owned())
+        }
+        Command::ChangeShape => (!s.can_change_shape())
+            .then(|| "Select an unlocked shape, rect, ellipse, diamond or icon".to_owned()),
         Command::InsertLane { .. } | Command::MoveLane { .. } => {
             (!s.can(command)).then(|| "Select a lane".to_owned())
         }
@@ -2115,6 +2221,10 @@ pub fn execute(s: &mut AppState, action: &Action, tx: &mut Tx) {
             let path = path.clone();
             s.open_recent(path);
         }
+        ActionKind::Stencil { pack, id } => {
+            let (pack, id) = (pack.clone(), id.clone());
+            s.insert_stencil_at_view_centre(&pack, &id);
+        }
         ActionKind::Ui(ui) => execute_ui(s, *ui, tx),
     }
 }
@@ -2223,6 +2333,11 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::DuplicateStyle => s.run_style_command(super::style_ui::StyleCommand::Duplicate),
         UiAction::EditStyleBoard => s.run_style_command(super::style_ui::StyleCommand::Edit),
         UiAction::DeleteStyle => s.run_style_command(super::style_ui::StyleCommand::Delete),
+        UiAction::Shapes => {
+            if s.modal == Modal::None {
+                s.open_shapes_panel();
+            }
+        }
         UiAction::ComponentPicker => {
             if s.modal == Modal::None {
                 s.modal = Modal::Picker;

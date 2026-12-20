@@ -693,6 +693,7 @@ pub fn inspect_document_for_target(
     // and text clipping among them is blocking, so no cap may hide one.
     build_labels(&mut ctx);
     check_tables(&mut ctx);
+    check_uml(&mut ctx);
     // Off-page only means something against an explicit page crop. A drawing
     // inspection has no assumed boundary, and a scene inspection judges
     // clipping per scene below.
@@ -1029,6 +1030,7 @@ fn connector_label(ctx: &mut Ctx, i: usize, e: &Element, content: &str, centre: 
         font: crate::geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),
         weight: text::weight(e, 500.0),
+        italic: text::italic(e),
     };
     let width = 180.0_f32.max(look.size * 8.0);
     // The renderer centres a connector label on the midpoint *along the
@@ -1117,6 +1119,7 @@ fn check_tables(ctx: &mut Ctx) {
             font: crate::geometry::font(e),
             size,
             weight: 450.0,
+            italic: text::italic(e),
         };
         let mut clipped = 0_usize;
         let mut worst: Option<(usize, usize, usize, usize)> = None;
@@ -1685,17 +1688,43 @@ fn virtual_label_rect(e: &Element) -> Option<Rect> {
     ])
 }
 
-/// The visible text labels inside a source element, with their glyph rectangles.
-pub(crate) fn source_labels(doc: &Document, dark: bool, i: usize) -> Vec<(String, Rect)> {
-    let e = &doc.elements[i];
+/// Expands a source element into ordinary parts, recursing through nested source elements
+/// (a diagram block's UML class or state pack shape children).
+fn source_ordinary_parts(
+    e: &Element,
+    ctx: &crate::source_element::Ctx,
+    out: &mut Vec<Element>,
+    depth: u32,
+) {
     let Some(kind) = crate::source_element::of(e) else {
-        return Vec::new();
+        out.push(e.clone());
+        return;
     };
-    let source = crate::source_element::Ctx::new(Some(doc), dark);
-    let parts = match kind.expand(e, &source, kind.reveal(e)) {
+    if depth >= 4 {
+        return;
+    }
+    let parts = match kind.expand(e, ctx, kind.reveal(e)) {
         Ok(parts) => parts,
         Err(err) => kind.error_parts(e, &err),
     };
+    for part in parts {
+        if crate::source_element::of(&part).is_some() {
+            source_ordinary_parts(&part, ctx, out, depth + 1);
+        } else {
+            out.push(part);
+        }
+    }
+}
+
+/// The visible text labels inside a source element, with their glyph rectangles.
+pub(crate) fn source_labels(doc: &Document, dark: bool, i: usize) -> Vec<(String, Rect)> {
+    let e = &doc.elements[i];
+    if crate::source_element::of(e).is_none() {
+        return Vec::new();
+    }
+    let source = crate::source_element::Ctx::new(Some(doc), dark);
+    let mut parts = Vec::new();
+    source_ordinary_parts(e, &source, &mut parts, 0);
     parts
         .iter()
         .filter(|part| part.kind == "text")
@@ -2862,6 +2891,345 @@ fn check_bindings(ctx: &mut Ctx) {
                 });
             }
         }
+    }
+}
+
+/// UML class and relationship lint: unnamed or clipped class boxes, relationship presets whose
+/// heads no longer match their meaning, generalization cycles and a composed class with two
+/// wholes. All are advisory findings with ids and a suggested fix.
+fn check_uml(ctx: &mut Ctx) {
+    use crate::scene::{Arrowhead, Relation};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let doc = ctx.doc;
+    let mut class_data: BTreeMap<&str, &crate::scene::UmlClassData> = BTreeMap::new();
+    for i in 0..doc.elements.len() {
+        if !ctx.visible(i) {
+            continue;
+        }
+        let e = &doc.elements[i];
+        if e.kind != "uml_class" {
+            continue;
+        }
+        let Some(data) = e.uml_class.as_ref() else {
+            continue;
+        };
+        class_data.insert(e.id.as_str(), data);
+        let centre = ctx.centre(i);
+        if data.name.trim().is_empty() {
+            ctx.push(Finding {
+                code: "uml_unnamed_class".into(),
+                severity: Severity::Warning,
+                ids: vec![e.id.clone()],
+                at: Some(centre),
+                rect: Some(to_rect(ctx.bounds[i])),
+                say: format!(
+                    "{} has no class name, so readers cannot tell what it represents.",
+                    e.id
+                ),
+                fix: json!({"tool": "revise", "replace": [{"id": e.id, "label": "ClassName"}]}),
+                details: json!({"reason": "unnamed_class"}),
+            });
+        }
+        let clipped = crate::uml::class::clipped_labels(e);
+        if !clipped.is_empty() {
+            let needed = crate::uml::class::needed_width(e);
+            ctx.push(Finding {
+                code: "label_clipped".into(),
+                severity: Severity::Warning,
+                ids: vec![e.id.clone()],
+                at: Some(centre),
+                rect: Some(to_rect(ctx.bounds[i])),
+                say: format!(
+                    "{} clips {} label{} with an ellipsis because the box is too narrow. Widen it or shorten the text.",
+                    e.id,
+                    clipped.len(),
+                    if clipped.len() == 1 { "" } else { "s" }
+                ),
+                fix: json!({"tool": "revise", "replace": [{"id": e.id, "box": [r2(needed), r2(e.h)]}]}),
+                details: json!({
+                    "reason": "class_label",
+                    "labels": clipped.iter().take(6).collect::<Vec<_>>(),
+                    "needed_width": r2(needed),
+                }),
+            });
+        }
+    }
+    if class_data.is_empty() {
+        return;
+    }
+
+    struct Edge {
+        id: String,
+        relation: Relation,
+        start: String,
+        end: String,
+    }
+    let mut edges: Vec<Edge> = Vec::new();
+    for (i, e) in doc.elements.iter().enumerate() {
+        if !ctx.visible(i) || !crate::geometry::is_connector(e) {
+            continue;
+        }
+        let Some(relation) = e.connector.as_ref().and_then(|c| c.relation) else {
+            continue;
+        };
+        let (_, preset_tail, preset_head, _) = crate::uml::relation::preset(relation);
+        let expected = [
+            preset_tail.unwrap_or(Arrowhead::None),
+            preset_head.unwrap_or(Arrowhead::None),
+        ];
+        let actual = crate::geometry::heads(e);
+        if actual != expected {
+            let name = |head: Arrowhead| format!("{:?}", head);
+            let expected_tail = name(expected[0]);
+            let expected_head = name(expected[1]);
+            ctx.push(Finding {
+                code: "uml_relation_heads_mismatch".into(),
+                severity: Severity::Warning,
+                ids: vec![e.id.clone()],
+                at: Some(ctx.centre(i)),
+                rect: Some(to_rect(ctx.bounds[i])),
+                say: format!(
+                    "{} says it is a {} but its heads are {} at the start and {} at the end; the relation expects {} and {}.",
+                    e.id,
+                    crate::uml::relation::title(relation).to_lowercase(),
+                    name(actual[0]),
+                    name(actual[1]),
+                    expected_tail,
+                    expected_head
+                ),
+                fix: json!({
+                    "action": format!(
+                        "Reapply the {} relation to {}, or change the relation to match its heads.",
+                        crate::uml::relation::title(relation),
+                        e.id
+                    )
+                }),
+                details: json!({
+                    "relation": relation.name(),
+                    "start": actual[0].name(),
+                    "end": actual[1].name(),
+                    "expected_start": expected[0].name(),
+                    "expected_end": expected[1].name(),
+                }),
+            });
+        }
+        if let Some(bindings) = &e.bindings
+            && let (Some(start), Some(end)) = (&bindings.start_id, &bindings.end_id)
+            && start != end
+            && class_data.contains_key(start.as_str())
+            && class_data.contains_key(end.as_str())
+        {
+            edges.push(Edge {
+                id: e.id.clone(),
+                relation,
+                start: start.clone(),
+                end: end.clone(),
+            });
+        }
+    }
+
+    // Generalization edges run child -> parent. A cycle means no class can be the root.
+    let mut adjacency: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    for edge in &edges {
+        if edge.relation == Relation::Generalization {
+            adjacency
+                .entry(edge.start.as_str())
+                .or_default()
+                .push((edge.end.as_str(), edge.id.as_str()));
+        }
+    }
+    let mut cycles: Vec<Vec<(String, String)>> = Vec::new();
+    let mut seen_cycles: BTreeSet<Vec<String>> = BTreeSet::new();
+    let mut color: BTreeMap<&str, u8> = BTreeMap::new();
+    let mut stack: Vec<(&str, String)> = Vec::new();
+    fn dfs<'a>(
+        node: &'a str,
+        adjacency: &BTreeMap<&'a str, Vec<(&'a str, &'a str)>>,
+        color: &mut BTreeMap<&'a str, u8>,
+        stack: &mut Vec<(&'a str, String)>,
+        cycles: &mut Vec<Vec<(String, String)>>,
+        seen: &mut BTreeSet<Vec<String>>,
+    ) {
+        color.insert(node, 1);
+        if let Some(next) = adjacency.get(node) {
+            for &(to, connector) in next {
+                match color.get(to).copied().unwrap_or(0) {
+                    1 => {
+                        if let Some(pos) = stack.iter().position(|(id, _)| *id == to) {
+                            let mut members = Vec::new();
+                            for (j, (id, _)) in stack.iter().enumerate().skip(pos) {
+                                let edge = if j == stack.len() - 1 {
+                                    connector.to_owned()
+                                } else {
+                                    stack[j + 1].1.clone()
+                                };
+                                members.push((id.to_string(), edge));
+                            }
+                            members.push((stack[pos].0.to_string(), connector.to_owned()));
+                            let _ = members.pop();
+                            let mut key: Vec<String> =
+                                members.iter().map(|(class, _)| class.clone()).collect();
+                            key.sort();
+                            key.dedup();
+                            if seen.insert(key) {
+                                cycles.push(members);
+                            }
+                        }
+                    }
+                    0 => {
+                        stack.push((to, connector.to_owned()));
+                        dfs(to, adjacency, color, stack, cycles, seen);
+                        stack.pop();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        color.insert(node, 2);
+    }
+    let nodes: Vec<&str> = adjacency.keys().copied().collect();
+    for node in nodes {
+        if color.get(node).copied().unwrap_or(0) == 0 {
+            stack.push((node, String::new()));
+            dfs(
+                node,
+                &adjacency,
+                &mut color,
+                &mut stack,
+                &mut cycles,
+                &mut seen_cycles,
+            );
+            stack.pop();
+        }
+    }
+    for cycle in cycles {
+        let members: Vec<(String, String)> = cycle
+            .into_iter()
+            .filter(|(class, _)| class_data.contains_key(class.as_str()))
+            .collect();
+        if members.len() < 2 {
+            continue;
+        }
+        let mut wanted: HashSet<&str> = HashSet::new();
+        for (class, connector) in &members {
+            wanted.insert(class.as_str());
+            wanted.insert(connector.as_str());
+        }
+        let ids: Vec<String> = doc
+            .elements
+            .iter()
+            .filter(|e| wanted.contains(e.id.as_str()))
+            .map(|e| e.id.clone())
+            .collect();
+        let path: Vec<String> = members
+            .iter()
+            .map(|(class, _)| {
+                let name = class_data
+                    .get(class.as_str())
+                    .map(|d| d.name.as_str())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or(class);
+                name.to_owned()
+            })
+            .collect();
+        let first = &members[0].0;
+        let centre = ctx.by_id.get(first.as_str()).map(|&i| ctx.centre(i));
+        let rect = ctx
+            .by_id
+            .get(first.as_str())
+            .map(|&i| to_rect(ctx.bounds[i]));
+        ctx.push(Finding {
+            code: "uml_inheritance_cycle".into(),
+            severity: Severity::Warning,
+            ids,
+            at: centre,
+            rect,
+            say: format!(
+                "Generalization forms a cycle: {} -> {}. A class cannot inherit from itself.",
+                path.join(" -> "),
+                path.first().cloned().unwrap_or_default()
+            ),
+            fix: json!({"action": format!(
+                "Remove or reverse one generalization arrow in the cycle {}.",
+                path.join(" -> ")
+            )}),
+            details: json!({
+                "reason": "inheritance_cycle",
+                "classes": members.iter().map(|(class, _)| class).collect::<Vec<_>>(),
+                "connectors": members.iter().map(|(_, arrow)| arrow).collect::<Vec<_>>(),
+            }),
+        });
+    }
+
+    // A part class composed by more than one whole (supporting its end placement, the composition
+    // diamond sits at the whole's start).
+    let mut owners: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    for edge in &edges {
+        if edge.relation == Relation::Composition {
+            owners
+                .entry(edge.end.as_str())
+                .or_default()
+                .push((edge.start.as_str(), edge.id.as_str()));
+        }
+    }
+    for (part, list) in owners {
+        let unique_wholes: BTreeSet<&str> = list.iter().map(|(whole, _)| *whole).collect();
+        if unique_wholes.len() < 2 {
+            continue;
+        }
+        let mut wanted: HashSet<&str> = HashSet::new();
+        wanted.insert(part);
+        for (whole, connector) in &list {
+            wanted.insert(*whole);
+            wanted.insert(*connector);
+        }
+        let ids: Vec<String> = doc
+            .elements
+            .iter()
+            .filter(|e| wanted.contains(e.id.as_str()))
+            .map(|e| e.id.clone())
+            .collect();
+        let part_name = class_data
+            .get(part)
+            .map(|d| d.name.as_str())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(part);
+        let wholes: Vec<String> = list
+            .iter()
+            .map(|(whole, _)| {
+                class_data
+                    .get(whole)
+                    .map(|d| d.name.as_str())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or(whole)
+                    .to_owned()
+            })
+            .collect();
+        let centre = ctx.by_id.get(part).map(|&i| ctx.centre(i));
+        let rect = ctx.by_id.get(part).map(|&i| to_rect(ctx.bounds[i]));
+        ctx.push(Finding {
+            code: "uml_composition_two_owners".into(),
+            severity: Severity::Warning,
+            ids,
+            at: centre,
+            rect,
+            say: format!(
+                "{} is composed by more than one whole ({}); a part normally belongs to one composition.",
+                part_name,
+                wholes.join(", ")
+            ),
+            fix: json!({"action": format!(
+                "Keep one composition to {}, or change the others to aggregation or association.",
+                part_name
+            )}),
+            details: json!({
+                "reason": "composition_two_owners",
+                "part": part,
+                "owners": unique_wholes.iter().copied().collect::<Vec<_>>(),
+                "connectors": list.iter().map(|(_, arrow)| *arrow).collect::<Vec<_>>(),
+            }),
+        });
     }
 }
 

@@ -86,6 +86,84 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
     }
     body = body.child(small(p, "THEME")).child(themes);
 
+    if s.export_offers_narration() {
+        let mut line = row()
+            .gap(6.0)
+            .center_y()
+            .flex_wrap()
+            .child(small(p, "NARRATION"))
+            .child(
+                button(
+                    p,
+                    if s.export.narration { "On" } else { "Off" },
+                    s.export.narration,
+                )
+                .key("export-narration")
+                .label(if s.export.narration {
+                    "Turn narration off"
+                } else {
+                    "Turn narration on"
+                })
+                .help("Speak each scene's narration with the voice configured in Settings > Voice")
+                .on_press(|s: &mut AppState| s.toggle_export_narration()),
+            );
+        if let Some(summary) = s.export_narration_summary() {
+            line = line.child(small(p, summary).key("export-narration-summary"));
+        }
+        body = body.child(line);
+        let dim = !s.export.narration;
+        let mut subtitles = row()
+            .gap(6.0)
+            .center_y()
+            .flex_wrap()
+            .child(small(p, "SUBTITLES"));
+        for (active, label, key, help) in [
+            (
+                s.export.narration_burned,
+                "Burned",
+                "export-subtitles-burned",
+                "Burn the spoken caption into the picture",
+            ),
+            (
+                s.export.narration_track,
+                "Track",
+                "export-subtitles-track",
+                "Add a mov_text subtitle stream to the MP4",
+            ),
+            (
+                s.export.narration_files,
+                ".srt/.vtt",
+                "export-subtitles-files",
+                "Write .srt and .vtt files beside the MP4",
+            ),
+        ] {
+            let mut control = button(p, label, active).key(key).label(help).help(help);
+            control = match key {
+                "export-subtitles-burned" => {
+                    control.on_press(|s: &mut AppState| s.toggle_export_narration_burned())
+                }
+                "export-subtitles-track" => {
+                    control.on_press(|s: &mut AppState| s.toggle_export_narration_track())
+                }
+                _ => control.on_press(|s: &mut AppState| s.toggle_export_narration_files()),
+            };
+            if dim {
+                control = control.opacity(0.55);
+            }
+            subtitles = subtitles.child(control);
+        }
+        body = body.child(subtitles);
+        if let Some(warning) = s.export_narration_warning() {
+            body = body.child(
+                text(warning)
+                    .key("export-narration-warning")
+                    .font(type_::LABEL)
+                    .color(rune::color::hex("#d1443c").unwrap_or(p.accent))
+                    .wrap(),
+            );
+        }
+    }
+
     if s.export.format.is_video() {
         let style = s.export_style();
         let pace_mode = s.export_pace();
@@ -262,7 +340,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             button(p, "Export", true)
                 .key("export-start")
                 .label("Choose a file and export")
-                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.start_export(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.start_export(tx)),
         );
     let card = panel(p)
         .key("export-dialog")
@@ -512,11 +590,7 @@ fn slide_time_row(s: &AppState, p: &Palette) -> El {
                 .fill(p.wash),
         )
         .child(
-            super::muted_wrap(
-                p,
-                "slide time s · 0.5 to 120 · blank = each scene's own",
-            )
-            .grow(1.0),
+            super::muted_wrap(p, "slide time s · 0.5 to 120 · blank = each scene's own").grow(1.0),
         )
 }
 
@@ -605,11 +679,7 @@ fn size_row(s: &AppState, p: &Palette) -> El {
             .child(small(p, "px"));
     } else {
         row = row.child(
-            super::muted_wrap(
-                p,
-                "The drawing's own proportions, longest side 1600 px",
-            )
-            .grow(1.0),
+            super::muted_wrap(p, "The drawing's own proportions, longest side 1600 px").grow(1.0),
         );
     }
     row

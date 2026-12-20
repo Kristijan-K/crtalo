@@ -506,6 +506,15 @@ pub(super) enum Gesture {
         start: Point,
         moved: bool,
     },
+    /// Dragging a message inside a selected UML sequence reorders its source line.
+    SequenceMessage {
+        before: Document,
+        active: ActiveEdit,
+        id: String,
+        message: usize,
+        start: Point,
+        moved: bool,
+    },
     /// Dragging a smart elbow's interior segment handle to pin that segment on the grid.
     PinSegment {
         before: Document,
@@ -571,6 +580,13 @@ pub(super) enum Gesture {
         image: String,
         start: Point,
         current: Point,
+    },
+    /// Dragging a Shapes panel tile towards the canvas: inserts that stencil at `at` (world)
+    /// when released, or cancels when Esc is pressed.
+    ShapeDrop {
+        pack: String,
+        id: String,
+        at: Point,
     },
 }
 
@@ -1238,6 +1254,37 @@ impl AppState {
             });
             return;
         }
+        // The sequence bar's + Message picker consumes lifeline clicks until both ends are picked.
+        if self.uml.sequence_add.is_some() && self.tool == Tool::Select {
+            let sequence_id = self
+                .uml
+                .sequence_add
+                .as_ref()
+                .map(|pending| pending.sequence_id.clone())
+                .unwrap_or_default();
+            let picked = self
+                .store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == sequence_id && e.kind == "uml_sequence")
+                .and_then(|e| {
+                    if e.locked {
+                        None
+                    } else {
+                        crate::uml::sequence::participant_at(e, point).map(|pid| (pid, e.locked))
+                    }
+                });
+            match picked {
+                Some((pid, _)) => self.uml_sequence_pick_participant(pid, point),
+                None => {
+                    self.error = Some(
+                        "Click a participant box or lifeline to choose the message end.".into(),
+                    );
+                }
+            }
+            return;
+        }
         if self.image_tool_down(point, mods.alt) {
             return;
         }
@@ -1445,6 +1492,48 @@ impl AppState {
             self.begin_diagram_node_drag(block_id, node_id, point);
             return;
         }
+        // With a UML sequence selected, a press on one of its messages starts a reorder drag; a
+        // double-click still falls through to edit that message's label or the whole source.
+        if drag.clicks < 2
+            && self.selected.len() == 1
+            && self.tool == Tool::Select
+            && let Some(seq_id) = self.selected.first().cloned()
+            && self
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == seq_id && e.kind == "uml_sequence" && !e.locked)
+            && self.unlocked_hit(point[0], point[1]).as_deref() == Some(seq_id.as_str())
+        {
+            let zoom = self.store.document.viewport.zoom.max(0.01);
+            let hit = self
+                .store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == seq_id && e.kind == "uml_sequence")
+                .and_then(|e| {
+                    crate::uml::sequence::message_hit(e, point, 8.0 / zoom)
+                        .or_else(|| crate::uml::sequence::message_label_hit(e, point, 2.0 / zoom))
+                });
+            if let Some(message) = hit {
+                let before = self.store.document.clone();
+                let before_key = self.alloc_snapshot_key();
+                let edited_ids: HashSet<String> = HashSet::from([seq_id.clone()]);
+                let active =
+                    ActiveEdit::for_edited(&before, before_key, &edited_ids, &self.selected);
+                self.gesture = Some(Gesture::SequenceMessage {
+                    before,
+                    active,
+                    id: seq_id,
+                    message,
+                    start: point,
+                    moved: false,
+                });
+                return;
+            }
+        }
         // Smart elbow segment handles: double-clicking the pinned segment releases it; dragging
         // a handle pins that segment on the grid.
         if drag.clicks >= 2
@@ -1491,6 +1580,29 @@ impl AppState {
                 return;
             }
             if drag.clicks >= 2 {
+                if let Some(member) = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id && e.kind == "uml_class")
+                    .and_then(|e| crate::uml::class::member_at(e, point))
+                {
+                    self.begin_uml_member_edit(&id, &member);
+                    return;
+                }
+                let zoom = self.store.document.viewport.zoom.max(0.01);
+                let message_label = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id && e.kind == "uml_sequence")
+                    .and_then(|e| crate::uml::sequence::message_label_hit(e, point, 3.0 / zoom));
+                if let Some(index) = message_label {
+                    self.begin_uml_message_edit(&id, index);
+                    return;
+                }
                 // A double-click on a chart's title or an axis title edits it inline; on a
                 // legend entry, it opens the series the entry names in the Series panel.
                 match self.chart_double_click_at(&id, point) {
@@ -1945,6 +2057,22 @@ impl AppState {
                     }
                 }
             }
+            Some(Gesture::SequenceMessage {
+                before,
+                id,
+                message,
+                start,
+                moved,
+                ..
+            }) => {
+                let zoom = self.store.document.viewport.zoom.max(0.01);
+                if travel(point, *start) * zoom > 3.0 {
+                    *moved = true;
+                    self.store.document =
+                        crate::uml::sequence::reorder_for_point(before, id, *message, point)
+                            .unwrap_or_else(|| before.clone());
+                }
+            }
             Some(Gesture::PinSegment {
                 id,
                 segment,
@@ -2061,6 +2189,7 @@ impl AppState {
                 live = true;
             }
             Some(Gesture::Laser) => self.push_laser_point(point),
+            Some(Gesture::ShapeDrop { .. }) => {}
             None => {}
         }
         live
@@ -2125,6 +2254,23 @@ impl AppState {
                 let after = std::mem::replace(&mut self.store.document, before);
                 if !drag.cancelled() && moved {
                     self.commit(after);
+                }
+            }
+            Some(Gesture::SequenceMessage {
+                before,
+                id,
+                message,
+                moved,
+                ..
+            }) => {
+                let _live = std::mem::replace(&mut self.store.document, before);
+                if !drag.cancelled() && moved {
+                    let base = self.store.document.clone();
+                    let after = crate::uml::sequence::reorder_for_point(&base, &id, message, point)
+                        .unwrap_or_else(|| base.clone());
+                    if after != base {
+                        self.commit(after);
+                    }
                 }
             }
             Some(Gesture::PinSegment {
@@ -2953,6 +3099,7 @@ impl AppState {
             | Gesture::PinSegment { before, .. }
             | Gesture::ConnectorPoint { before, .. }
             | Gesture::DiagramNode { before, .. }
+            | Gesture::SequenceMessage { before, .. }
             | Gesture::ShapeDrag { before, .. }
             | Gesture::Erase { before, .. },
         ) = self.gesture.take()
@@ -3605,6 +3752,7 @@ impl AppState {
             | Some(Gesture::Rotate { active, .. })
             | Some(Gesture::ConnectorPoint { active, .. })
             | Some(Gesture::DiagramNode { active, .. })
+            | Some(Gesture::SequenceMessage { active, .. })
             | Some(Gesture::PinSegment { active, .. })
             | Some(Gesture::ShapeDrag { active, .. }) => Some(ActiveManipulation {
                 affected_set: &active.affected_set,
@@ -3633,6 +3781,7 @@ impl AppState {
             | Some(Gesture::Rotate { before, active, .. })
             | Some(Gesture::ConnectorPoint { before, active, .. })
             | Some(Gesture::DiagramNode { before, active, .. })
+            | Some(Gesture::SequenceMessage { before, active, .. })
             | Some(Gesture::PinSegment { before, active, .. })
             | Some(Gesture::ShapeDrag { before, active, .. }) => Some(ActiveEditView {
                 before,

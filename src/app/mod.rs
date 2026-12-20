@@ -13,6 +13,7 @@ pub mod command_palette;
 pub mod components;
 mod document;
 pub mod jobs;
+pub mod shapes_panel;
 pub mod share_links;
 pub(crate) use document::app_data;
 #[cfg(test)]
@@ -69,6 +70,7 @@ pub mod text;
 mod theme;
 pub mod timeline;
 pub(crate) mod tutorial_state;
+pub mod uml;
 pub mod updates;
 pub mod voice_ui;
 pub(crate) mod workspace_leases;
@@ -127,6 +129,8 @@ pub enum Popover {
     Stamps,
     /// The Components library panel: masters, instances, tokens and styles.
     Components,
+    /// The searchable shape-pack browser and pack manager.
+    Shapes,
     /// Live Share link, access control, connected peers, and disconnect.
     Share,
     /// Edit → Paste as…: the readings the clipboard offered when the menu opened.
@@ -329,6 +333,8 @@ pub struct AppState {
     pub table_edit: table::TableEditor,
     /// Diagram block editing state: inner node, warnings list and live source preview.
     pub diagram: diagram::DiagramUi,
+    /// UML class editing state: inline member row and Insert submenu.
+    pub uml: uml::UmlUi,
     /// The auto-layout panel, its captured scope and its canvas preview. Window state only: never saved or undone. See layoutui.rs.
     pub layoutui: layoutui::LayoutUi,
     draft_text: Option<Box<Element>>,
@@ -437,6 +443,10 @@ pub struct AppState {
     pub stamp_palette_edit: Vec<(TextEdit, TextEdit)>,
     /// The Components library panel's window state. See components.rs.
     pub components_panel: components::ComponentsPanelState,
+    /// Shapes panel window state. See shapes_panel.rs.
+    pub shapes_panel: shapes_panel::ShapesPanelState,
+    /// Loaded shape-pack registry, created on the first Shapes panel or palette use.
+    pub shapes_registry: RefCell<Option<crate::packs::Registry>>,
     /// The person's own hand, taught in Settings; drawn for `Hand::Mine`.
     pub mine_hand: Option<crate::ink::HandProfile>,
     /// Where the taught hand is saved; `None` uses `hand::default_path`.
@@ -838,6 +848,7 @@ impl AppState {
             chart_edit: chart::ChartEditor::default(),
             table_edit: table::TableEditor::default(),
             diagram: diagram::DiagramUi::default(),
+            uml: uml::UmlUi::default(),
             layoutui: layoutui::LayoutUi::default(),
             draft_text: None,
             popover: None,
@@ -877,6 +888,8 @@ impl AppState {
             stamp_palette_target: None,
             stamp_palette_edit: Vec::new(),
             components_panel: Default::default(),
+            shapes_panel: Default::default(),
+            shapes_registry: RefCell::new(None),
             hand_path: None,
             calibration: hand::Calibration::default(),
             image_tool: annotate::ImageTool::default(),
@@ -1616,7 +1629,7 @@ impl AppState {
             context.flow = Some(frame);
         } else if let Some(bar) = &self.replay_bar {
             context.flow = Some(bar.flow_frame());
-        } else if self.tiled_view() {
+        } else if self.tiled_view() && self.headless.replay_flow {
             context.flow = Some(crate::render::FlowFrame {
                 seconds: self.editor_flow_seconds(now),
                 clock: crate::flow::FlowClock::Always,
@@ -1841,6 +1854,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_after(wait);
     }
     let diagram_tick = s.tick_diagram_preview(now, tx);
+    let uml_tick = s.tick_uml_preview(now, tx);
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
     // so the view reruns and the tiles rasterize at the new zoom. See
     // `InteractiveCamera::zoom_settle_remaining`: wake at the remaining delay in force (the
@@ -1878,7 +1892,8 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || laser
         || flow_tick
         || motion_tick.changed
-        || diagram_tick;
+        || diagram_tick
+        || uml_tick;
     if s.tiled_view()
         && !any_changed
         && s.gesture.is_none()

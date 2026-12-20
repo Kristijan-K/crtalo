@@ -46,19 +46,21 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .key("quick-start-draw")
                 .h(42.0)
                 .help("Pen (P) — sketch anywhere on the canvas")
-                .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pen), tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
+                    s.run(Command::SelectTool(Tool::Pen), tx)
+                }),
             button(p, "Open file", false)
                 .key("quick-start-open")
                 .h(42.0)
                 .help("Open drawing (Ctrl+O) — pick a drawing file to keep working on")
-                .on_press_tx(|s: &mut AppState, tx| s.open_file(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.open_file(tx)),
         ))
         .child(pair(
             button(p, "Insert image", false)
                 .key("quick-start-image")
                 .h(42.0)
                 .help("Image (I) — insert a picture to draw over and annotate")
-                .on_press_tx(|s: &mut AppState, tx| s.choose_image(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.choose_image(tx)),
             button(p, "Ask AI", false)
                 .key("quick-start-ai")
                 .h(42.0)

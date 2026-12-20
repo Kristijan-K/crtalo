@@ -34,6 +34,19 @@ pub const SESSION_END_GRACE: Duration = Duration::from_secs(2);
 /// so it allows a loaded machine time for the guest to read the notice and close.
 pub const SESSION_END_STOP_GRACE: Duration = Duration::from_secs(6);
 
+/// Persistence-backed room policy, for persistent-link rooms only. The owner's window
+/// sends `SetAccess` over the room connection just like the owner API does not; routing
+/// both through the same `set_access` (store first — epoch bumps and credential rotation
+/// included — then room change and broadcast) means a window-driven downgrade/re-enable
+/// has exactly the API's semantics, in memory and on disk, across restarts.
+///
+/// Called with no room/peers lock held. Implementations must persist first and fail
+/// without having changed the room: the caller fails closed on `Err` (room unchanged,
+/// requester told the current access).
+pub trait RoomPolicy: Send + Sync {
+    fn set_access(&self, access: AccessMode) -> Result<(), String>;
+}
+
 /// Everything a room's connections share: the room, who is connected, the picture folders and
 /// where events go. Cloning it clones handles, not the room.
 #[derive(Clone)]
@@ -46,6 +59,9 @@ pub struct RoomIo {
     pub waker: SharedWake,
     /// Set when a persistent room is ending or unloading. Nobody is admitted to a closing room.
     pub closing: Arc<AtomicBool>,
+    /// Persistent policy hook (service rooms), or `None` for a window's quick room, where
+    /// `SetAccess` simply changes the room in memory.
+    pub policy: Option<Arc<dyn RoomPolicy>>,
 }
 
 /// What the handshake established about a guest, before the room admits it.
@@ -261,7 +277,11 @@ pub async fn serve_admitted(
 
 /// Forgets a peer whose connection has ended. Only the sender this connection registered is removed,
 /// so a newer connection of the same peer keeps its place. The room is told only if the peer left.
-fn leave(io: &RoomIo, peer_id: &str, own_tx: &tokio_mpsc::WeakUnboundedSender<ControlMsg>) {
+pub(crate) fn leave(
+    io: &RoomIo,
+    peer_id: &str,
+    own_tx: &tokio_mpsc::WeakUnboundedSender<ControlMsg>,
+) {
     let removed = {
         let was_current = io.peers.lock().is_ok_and(|mut map| {
             let current = map
@@ -334,7 +354,7 @@ fn is_owner(io: &RoomIo, peer_id: &str) -> bool {
 }
 
 /// Reads and answers one peer's relay messages until the peer leaves.
-fn handle_peer_message(peer_id: &str, msg: ControlMsg, io: &RoomIo) {
+pub(crate) fn handle_peer_message(peer_id: &str, msg: ControlMsg, io: &RoomIo) {
     let room = &io.room;
     let peers_tx = &io.peers;
     let events_tx = &io.events;
@@ -401,7 +421,28 @@ fn handle_peer_message(peer_id: &str, msg: ControlMsg, io: &RoomIo) {
         }
         ControlMsg::SetAccess { access } => {
             if is_owner(io, peer_id) {
-                set_room_access(io, access);
+                // No room/peers lock is held here (`is_owner` dropped it), so the policy
+                // callback may take the store and room locks in its own order.
+                match &io.policy {
+                    Some(policy) => match policy.set_access(access) {
+                        // The policy implementation already changed the room and broadcast
+                        // the new access to everyone (including the requester).
+                        Ok(()) => {}
+                        // Fail closed: nothing was persisted or changed; tell the
+                        // requester the access that still stands so its UI reconciles.
+                        Err(e) => {
+                            eprintln!("Crtalo: owner SetAccess was not persisted: {e}");
+                            send_to_peer(
+                                peers_tx,
+                                peer_id,
+                                ControlMsg::AccessChanged {
+                                    access: room_access(room),
+                                },
+                            );
+                        }
+                    },
+                    None => set_room_access(io, access),
+                }
             }
         }
         ControlMsg::Kick { peer_id: target } => {

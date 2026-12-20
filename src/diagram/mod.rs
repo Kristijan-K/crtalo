@@ -8,16 +8,20 @@ use crate::import::build;
 pub use crate::import::graph::Direction;
 use crate::import::graph::Graph;
 use crate::import::layout;
-use crate::import::mermaid::sequence::{self, Sequence};
+use crate::import::mermaid::sequence::Sequence;
 use crate::import::mermaid::{self, Kind as MermaidKind};
 use crate::import::preflight;
-use crate::scene::{Align, ChartData, DiagramData, DiagramLang, Document, Element, Hand, Style};
+use crate::scene::{
+    Align, ChartData, DiagramData, DiagramLang, Document, Element, Hand, SequenceData, Style,
+};
 use crate::source_element::{Ctx, Mark, SourceError, SourceKind};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub mod d2;
 #[cfg(test)]
 mod d2_tests;
+// Source export needs editor state and the native canvas API.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod print;
 
 /// Characters of source one diagram block may hold.
@@ -92,7 +96,6 @@ struct Natural {
     edges: Vec<PlacedEdge>,
     placed: Option<layout::Placed>,
     graph: Option<NaturalGraph>,
-    seq_boxes: Vec<(String, usize)>,
     span: f32,
     scale: f32,
 }
@@ -210,10 +213,14 @@ pub fn parse(lang: DiagramLang, text: &str) -> Result<(Model, Vec<String>), Sour
             "diagram source is longer than {MAX_CHARS} characters"
         )));
     }
-    match lang {
+    let mut parsed = match lang {
         DiagramLang::Mermaid => parse_mermaid(text),
         DiagramLang::D2 => d2::parse(text),
+    }?;
+    if let Model::Graph(graph) = &mut parsed.0 {
+        crate::import::mermaid::class::normalize_graph(graph);
     }
+    Ok(parsed)
 }
 
 fn node_ids_for(graph: &Graph) -> Vec<String> {
@@ -295,26 +302,6 @@ fn chart_element(
         reveal: None,
     });
     e
-}
-
-fn person_boxes(children: &[Element], sequence: &Sequence) -> Vec<Option<usize>> {
-    let mut cursor = 0;
-    sequence
-        .people
-        .iter()
-        .map(|p| {
-            for (i, child) in children.iter().enumerate().skip(cursor) {
-                if child.kind == "rect"
-                    && child.parent.is_none()
-                    && child.label.as_deref() == Some(p.label.as_str())
-                {
-                    cursor = i + 1;
-                    return Some(i);
-                }
-            }
-            None
-        })
-        .collect()
 }
 
 fn natural_graph(graph: &Graph, hand: Hand) -> Natural {
@@ -399,53 +386,164 @@ fn natural_graph(graph: &Graph, hand: Hand) -> Natural {
             cluster_ranges: drawn.cluster_ranges.clone(),
             title_range: drawn.title_range,
         }),
-        seq_boxes: Vec::new(),
         span,
         scale,
     }
 }
 
-fn natural_sequence(sequence: &Sequence, hand: Hand) -> Natural {
-    let canvas = sequence::draw(sequence, hand);
-    let mut children = canvas.elements;
-    let b = build::extent(&children);
-    let (dx, dy) = if children.is_empty() {
-        (0.0, 0.0)
-    } else {
-        (-b[0], -b[1])
-    };
-    shift_elements(&mut children, dx, dy);
-    let size = [
-        if children.is_empty() {
-            1.0
-        } else {
-            b[2].max(1.0)
-        },
-        if children.is_empty() {
-            1.0
-        } else {
-            b[3].max(1.0)
-        },
-    ];
-    let ids = person_ids(sequence);
-    let boxes = person_boxes(&children, sequence);
-    let mut seq_boxes = Vec::new();
-    let mut nodes = Vec::new();
-    for (id, found) in ids.iter().zip(&boxes) {
-        if let Some(i) = found {
-            let r = [
-                children[*i].x,
-                children[*i].y,
-                children[*i].w,
-                children[*i].h,
-            ];
-            nodes.push(PlacedNode {
-                id: id.clone(),
-                rect: r,
-            });
-            seq_boxes.push((id.clone(), *i));
+fn sequence_mermaid_text(sequence: &Sequence) -> String {
+    let mut out = String::from("sequenceDiagram\n");
+    if let Some(title) = &sequence.title
+        && !title.trim().is_empty()
+    {
+        out.push_str(&format!("title {title}\n"));
+    }
+    for person in &sequence.people {
+        let word = if person.actor { "actor" } else { "participant" };
+        out.push_str(&format!("{word} {} as {}\n", person.id, person.label));
+    }
+    let name = |v: usize| sequence.people.get(v).map(|p| p.id.as_str()).unwrap_or("");
+    for event in &sequence.events {
+        match event {
+            mermaid::sequence::Event::Message(m) => {
+                let mut to = name(m.to).to_owned();
+                if m.activate {
+                    to.insert(0, '+');
+                } else if m.deactivate {
+                    to.insert(0, '-');
+                }
+                let arrow = if m.both {
+                    if m.dashed { "<<-->>" } else { "<<->>" }
+                } else if m.head == crate::scene::Arrowhead::None {
+                    if m.dashed { "-->" } else { "->" }
+                } else if m.head == crate::scene::Arrowhead::Bar {
+                    if m.dashed { "--x" } else { "-x" }
+                } else if m.dashed {
+                    "-->>"
+                } else {
+                    "->>"
+                };
+                if m.text.is_empty() {
+                    out.push_str(&format!("{}{arrow}{to}\n", name(m.from)));
+                } else {
+                    out.push_str(&format!("{}{arrow}{to}: {}\n", name(m.from), m.text));
+                }
+            }
+            mermaid::sequence::Event::Note {
+                first,
+                last,
+                side,
+                text,
+            } => {
+                let place = match side {
+                    -1 => "left of",
+                    1 => "right of",
+                    _ => "over",
+                };
+                let names = if first == last {
+                    name(*first).to_owned()
+                } else {
+                    format!("{},{}", name(*first), name(*last))
+                };
+                out.push_str(&format!("note {place} {names}: {text}\n"));
+            }
+            mermaid::sequence::Event::Activate(v) => {
+                out.push_str(&format!("activate {}\n", name(*v)));
+            }
+            mermaid::sequence::Event::Deactivate(v) => {
+                out.push_str(&format!("deactivate {}\n", name(*v)));
+            }
+            mermaid::sequence::Event::Create(v) => {
+                out.push_str(&format!(
+                    "create participant {} as {}\n",
+                    name(*v),
+                    name(*v)
+                ));
+            }
+            mermaid::sequence::Event::Destroy(v) => {
+                out.push_str(&format!("destroy {}\n", name(*v)));
+            }
+            mermaid::sequence::Event::Open { kind, text, fill } => {
+                if kind.is_empty() {
+                    match fill {
+                        Some(color) if !color.is_empty() => {
+                            out.push_str(&format!("rect {color}\n"))
+                        }
+                        _ => out.push_str("rect\n"),
+                    }
+                } else if text.is_empty() {
+                    out.push_str(&format!("{kind}\n"));
+                } else {
+                    out.push_str(&format!("{kind} {text}\n"));
+                }
+            }
+            mermaid::sequence::Event::Else(text) => {
+                if text.is_empty() {
+                    out.push_str("else\n");
+                } else {
+                    out.push_str(&format!("else {text}\n"));
+                }
+            }
+            mermaid::sequence::Event::End => out.push_str("end\n"),
         }
     }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn uml_sequence_temp(
+    id: &str,
+    text: String,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    hand: Hand,
+    reveal: Option<f32>,
+) -> Element {
+    let mut temp = Element::new("uml_sequence", 0.0, 0.0);
+    temp.id = id.to_owned();
+    temp.x = x;
+    temp.y = y;
+    temp.w = w;
+    temp.h = h;
+    temp.hand = Some(hand);
+    temp.uml_sequence = Some(SequenceData { text, reveal });
+    temp
+}
+
+fn natural_sequence(
+    sequence: &Sequence,
+    hand: Hand,
+    text: Option<&str>,
+    owner_id: &str,
+) -> Natural {
+    let source = text
+        .filter(|text| mermaid::open(text).is_some_and(|open| open.kind == MermaidKind::Sequence))
+        .map(str::to_owned)
+        .unwrap_or_else(|| sequence_mermaid_text(sequence));
+    let mut temp = uml_sequence_temp(owner_id, source, 0.0, 0.0, 0.0, 0.0, hand, None);
+    crate::uml::sequence::sync_size(&mut temp);
+    let size = [temp.w.max(1.0), temp.h.max(1.0)];
+    let mut children =
+        crate::uml::sequence::expand(&temp, &Ctx::new(None, false), None).unwrap_or_default();
+    if !children.is_empty() {
+        let b = build::extent(&children);
+        let (dx, dy) = (-b[0], -b[1]);
+        shift_elements(&mut children, dx, dy);
+    }
+    let nodes = sequence
+        .people
+        .iter()
+        .filter_map(|person| {
+            let child_id = format!("{owner_id}/p/{}", person.id);
+            let child = children.iter().find(|c| c.id == child_id)?;
+            Some(PlacedNode {
+                id: person.id.clone(),
+                rect: [child.x, child.y, child.w, child.h],
+            })
+        })
+        .collect();
     let edges = children
         .iter()
         .enumerate()
@@ -464,9 +562,8 @@ fn natural_sequence(sequence: &Sequence, hand: Hand) -> Natural {
         edges,
         placed: None,
         graph: None,
-        seq_boxes,
         span: 0.0,
-        scale: build::scale_of(hand),
+        scale: 1.0,
     }
 }
 
@@ -499,29 +596,35 @@ fn natural_chart(dsl: &str, hand: Hand) -> Natural {
         edges: Vec::new(),
         placed: None,
         graph: None,
-        seq_boxes: Vec::new(),
         span: 0.0,
         scale: build::scale_of(hand),
     }
 }
 
-fn natural_with_hand(model: &Model, direction: Option<Direction>, hand: Hand) -> Natural {
+fn natural_with_hand(
+    model: &Model,
+    direction: Option<Direction>,
+    hand: Hand,
+    text: Option<&str>,
+    owner_id: &str,
+) -> Natural {
     match model {
         Model::Graph(graph) => {
             let mut graph = graph.clone();
+            crate::import::mermaid::class::normalize_graph(&mut graph);
             if let Some(direction) = direction {
                 graph.direction = direction;
             }
             natural_graph(&graph, hand)
         }
-        Model::Sequence(sequence) => natural_sequence(sequence, hand),
+        Model::Sequence(sequence) => natural_sequence(sequence, hand, text, owner_id),
         Model::Chart(dsl) => natural_chart(dsl, hand),
     }
 }
 
 /// Lays a diagram out in natural coordinates: its natural size, nodes, edges and children.
 pub fn layout(model: &Model, direction: Option<Direction>) -> Placed {
-    let natural = natural_with_hand(model, direction, Hand::Clean);
+    let natural = natural_with_hand(model, direction, Hand::Clean, None, "diagram");
     Placed {
         size: natural.size,
         nodes: natural.nodes,
@@ -633,40 +736,6 @@ fn remap_children(children: &mut [Element], map: &HashMap<String, String>) {
     }
 }
 
-fn sequence_id_map(
-    block: &str,
-    natural: &Natural,
-    children: &[Element],
-) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let mut person_main = HashMap::new();
-    for (pid, idx) in &natural.seq_boxes {
-        if let Some(child) = children.get(*idx) {
-            let new = format!("{block}/n/{pid}");
-            map.insert(child.id.clone(), new.clone());
-            person_main.insert(*idx, new);
-        }
-    }
-    let mut edge_count = 0usize;
-    let mut other_count = 0usize;
-    for (i, child) in children.iter().enumerate() {
-        if person_main.contains_key(&i) || map.contains_key(&child.id) {
-            continue;
-        }
-        let new = if child.kind == "arrow" {
-            let id = format!("{block}/e/{edge_count}");
-            edge_count += 1;
-            id
-        } else {
-            let id = format!("{block}/x/{}", other_count);
-            other_count += 1;
-            id
-        };
-        map.insert(child.id.clone(), new);
-    }
-    map
-}
-
 fn fit(size: [f32; 2], w: f32, h: f32) -> (f32, f32, f32) {
     let k = (w / size[0].max(0.001))
         .min(h / size[1].max(0.001))
@@ -682,6 +751,9 @@ pub fn expand(e: &Element, ctx: &Ctx, reveal: Option<f32>) -> Result<Vec<Element
     let (model, _warnings) = parse(data.lang, &data.text)?;
     let reveal = reveal.or(data.reveal);
     let hand = e.hand.unwrap_or(Hand::Clean);
+    if matches!(model, Model::Sequence(_)) {
+        return expand_sequence(e, ctx, reveal);
+    }
     if let Model::Chart(dsl) = &model {
         let temp = chart_element(&e.id, e.x, e.y, e.w, e.h, dsl, Some(hand));
         let mut temp = temp;
@@ -702,7 +774,7 @@ pub fn expand(e: &Element, ctx: &Ctx, reveal: Option<f32>) -> Result<Vec<Element
         return Ok(children);
     }
 
-    let mut natural = natural_with_hand(&model, data.direction, hand);
+    let mut natural = natural_with_hand(&model, data.direction, hand, Some(&data.text), &e.id);
     let (ox, oy, k) = fit(natural.size, e.w, e.h);
 
     if let Some(ng) = natural.graph.take() {
@@ -765,9 +837,6 @@ pub fn expand(e: &Element, ctx: &Ctx, reveal: Option<f32>) -> Result<Vec<Element
         }
         let map = graph_id_map_from_children(&e.id, &ng, &natural.children);
         remap_children(&mut natural.children, &map);
-    } else {
-        let map = sequence_id_map(&e.id, &natural, &natural.children);
-        remap_children(&mut natural.children, &map);
     }
 
     let mut overflow = false;
@@ -820,6 +889,76 @@ pub fn expand(e: &Element, ctx: &Ctx, reveal: Option<f32>) -> Result<Vec<Element
     let theme = crate::render::Theme::on_paper(None, ctx.dark);
     crate::contrast::adapt_imported_elements(&mut natural.children, &theme);
     Ok(natural.children)
+}
+
+/// Expands a sequence block through the native UML sequence renderer, scaled to the block box.
+fn expand_sequence(
+    e: &Element,
+    ctx: &Ctx,
+    reveal: Option<f32>,
+) -> Result<Vec<Element>, SourceError> {
+    let data = e
+        .diagram
+        .as_ref()
+        .ok_or_else(|| SourceError::new("this diagram block has no source"))?;
+    let source = if data.lang == DiagramLang::Mermaid
+        && mermaid::open(&data.text).is_some_and(|open| open.kind == MermaidKind::Sequence)
+    {
+        data.text.clone()
+    } else {
+        let (model, _) = parse(data.lang, &data.text)?;
+        let Model::Sequence(sequence) = model else {
+            return Err(SourceError::new(
+                "this diagram block is not a sequence diagram",
+            ));
+        };
+        sequence_mermaid_text(&sequence)
+    };
+    let hand = e.hand.unwrap_or(Hand::Clean);
+    let mut temp = uml_sequence_temp(
+        &e.id,
+        source,
+        e.x,
+        e.y,
+        e.w,
+        e.h,
+        hand,
+        reveal.or(data.reveal),
+    );
+    temp.style.opacity = e.style.opacity;
+    let mut children = crate::uml::sequence::expand(&temp, ctx, reveal.or(data.reveal))?;
+    let mut overflow = false;
+    for child in &mut children {
+        if let Some(size) = child.style.font_size.as_mut()
+            && *size < 9.0
+        {
+            *size = 9.0;
+            overflow = true;
+        }
+    }
+    if overflow {
+        children.push(Element {
+            id: format!("{}/overflow", e.id),
+            kind: "text".into(),
+            x: e.x + (e.w - 22.0).max(2.0),
+            y: e.y + 4.0,
+            w: 20.0,
+            h: 16.0,
+            label: Some("…".into()),
+            style: Style {
+                stroke: "transparent".into(),
+                fill: "transparent".into(),
+                stroke_width: 0.0,
+                font_size: Some(12.0),
+                align: Some(Align::Right),
+                text_color: Some("#e03131".into()),
+                ..Style::default()
+            },
+            hand: Some(hand),
+            ..Element::default()
+        });
+    }
+    Ok(children)
 }
 
 fn model_labels(model: &Model) -> Vec<String> {
@@ -941,6 +1080,31 @@ fn replay_children(e: &Element, ctx: &Ctx) -> Vec<(Element, f32)> {
         return Vec::new();
     };
     let packed = match &model {
+        Model::Sequence(sequence) => {
+            let hand = e.hand.unwrap_or(Hand::Clean);
+            let lang = e
+                .diagram
+                .as_ref()
+                .map(|d| d.lang)
+                .unwrap_or(DiagramLang::Mermaid);
+            let text = if lang == DiagramLang::Mermaid
+                && e.diagram.as_ref().is_some_and(|d| {
+                    mermaid::open(&d.text).is_some_and(|open| open.kind == MermaidKind::Sequence)
+                }) {
+                e.diagram
+                    .as_ref()
+                    .map(|d| d.text.clone())
+                    .unwrap_or_default()
+            } else {
+                sequence_mermaid_text(sequence)
+            };
+            let mut temp = uml_sequence_temp(&e.id, text, e.x, e.y, e.w, e.h, hand, None);
+            temp.style.opacity = e.style.opacity;
+            if let Some(kind) = crate::source_element::of(&temp) {
+                return kind.replay_parts(&temp, ctx);
+            }
+            Vec::new()
+        }
         Model::Chart(dsl) => {
             let hand = e.hand.unwrap_or(Hand::Clean);
             let mut temp = chart_element(&e.id, e.x, e.y, e.w, e.h, dsl, Some(hand));
@@ -1020,7 +1184,16 @@ fn replay_children(e: &Element, ctx: &Ctx) -> Vec<(Element, f32)> {
                     ordered.push(child);
                 }
             }
-            ordered.into_iter().map(|c| (c, share)).collect()
+            let mut flat = Vec::new();
+            for child in ordered {
+                if let Some(kind) = crate::source_element::of(&child) {
+                    flat.extend(kind.replay_parts(&child, ctx).into_iter().map(|(el, _)| el));
+                } else {
+                    flat.push(child);
+                }
+            }
+            let n = flat.len().max(1) as f32;
+            flat.into_iter().map(|c| (c, 1.0 / n)).collect()
         }
         Model::Sequence(_) => {
             let block = e.id.as_str();
@@ -1093,6 +1266,16 @@ pub fn check_removed_marks(
     Ok(())
 }
 
+fn mark_child<'a>(children: &'a [Element], e: &Element, id: &str) -> Option<&'a Element> {
+    let plain = id.strip_prefix("p:").unwrap_or(id);
+    let graph_id = format!("{}/n/{}", e.id, id);
+    if let Some(child) = children.iter().find(|c| c.id == graph_id) {
+        return Some(child);
+    }
+    let participant_id = format!("{}/p/{}", e.id, plain);
+    children.iter().find(|c| c.id == participant_id)
+}
+
 /// The diagram block as a registered source kind.
 pub const KIND: DiagramKind = DiagramKind;
 pub struct DiagramKind;
@@ -1124,7 +1307,7 @@ impl SourceKind for DiagramKind {
         let (model, warnings) = parse(lang, &text)?;
         let ids: HashSet<String> = model_mark_ids(&model).into_iter().collect();
         let hand = e.hand.unwrap_or(Hand::Clean);
-        let natural = natural_with_hand(&model, direction, hand);
+        let natural = natural_with_hand(&model, direction, hand, Some(&text), &e.id);
         let aspect = natural.size[1] / natural.size[0].max(0.001);
         let data = e.diagram.get_or_insert_with(|| DiagramData {
             lang,
@@ -1197,8 +1380,7 @@ impl SourceKind for DiagramKind {
             return crate::chart::mark_point(&temp, id);
         }
         let children = expand(e, ctx, None).ok()?;
-        let child_id = format!("{}/n/{}", e.id, id);
-        let child = children.iter().find(|c| c.id == child_id)?;
+        let child = mark_child(&children, e, id)?;
         Some([child.x + child.w / 2.0, child.y + child.h / 2.0])
     }
 
@@ -1211,8 +1393,7 @@ impl SourceKind for DiagramKind {
             return crate::chart::mark_point(&temp, id);
         }
         let children = expand(e, ctx, None).ok()?;
-        let child_id = format!("{}/n/{}", e.id, id);
-        let child = children.iter().find(|c| c.id == child_id)?;
+        let child = mark_child(&children, e, id)?;
         Some(geometry::edge(child, towards))
     }
 
@@ -1444,13 +1625,178 @@ mod tests {
         );
         let ctx = Ctx::new(None, false);
         let children = expand(&seq, &ctx, None).unwrap();
-        assert!(children.iter().any(|c| c.id == "seq/n/U"));
-        assert!(children.iter().any(|c| c.id == "seq/n/A"));
+        assert!(children.iter().any(|c| c.id == "seq/p/U"));
+        assert!(children.iter().any(|c| c.id == "seq/p/A"));
         assert!(children.iter().filter(|c| c.kind == "arrow").count() >= 2);
         let pie = block("p1", "pie title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85\n");
         let children = expand(&pie, &ctx, None).unwrap();
         assert!(!children.is_empty());
         assert!(children.iter().all(|c| c.id.starts_with("p1/ch/")));
+    }
+
+    #[test]
+    fn class_block_expands_to_uml_classes_with_relations_and_multiplicities() {
+        let text = "classDiagram\n  class Animal {\n    <<abstract>>\n    +String name\n    +speak()*\n  }\n  class Duck {\n    +quack()\n  }\n  Animal <|-- Duck\n  Car *-- Wheel\n  Pond o-- Duck\n  Customer \"1\" --> \"*\" Ticket\n";
+        let e = block("cls", text);
+        let ctx = Ctx::new(None, false);
+        let children = expand(&e, &ctx, None).unwrap();
+        let animal = children
+            .iter()
+            .find(|c| c.id == "cls/n/Animal")
+            .expect("Animal class child");
+        assert_eq!(animal.kind, "uml_class");
+        let data = animal.uml_class.as_ref().expect("class data");
+        assert_eq!(data.name, "Animal");
+        assert_eq!(data.kind, crate::scene::ClassKind::Abstract);
+        assert_eq!(data.attributes[0].text, "+String name");
+        assert!(data.operations[0].is_abstract);
+        assert!(
+            children
+                .iter()
+                .any(|c| c.id == "cls/n/Duck" && c.kind == "uml_class")
+        );
+        let arrow = |from: &str, to: &str| {
+            children
+                .iter()
+                .find(|c| {
+                    c.kind == "arrow"
+                        && c.bindings.as_ref().is_some_and(|b| {
+                            b.start_id.as_deref() == Some(from) && b.end_id.as_deref() == Some(to)
+                        })
+                })
+                .unwrap_or_else(|| panic!("arrow {from} -> {to}"))
+        };
+        let generalization = arrow("cls/n/Duck", "cls/n/Animal");
+        assert_eq!(
+            generalization.connector.as_ref().and_then(|c| c.relation),
+            Some(crate::scene::Relation::Generalization)
+        );
+        assert_eq!(
+            generalization.style.arrow_end,
+            Some(crate::scene::Arrowhead::TriangleOpen)
+        );
+        let composition = arrow("cls/n/Car", "cls/n/Wheel");
+        assert_eq!(
+            composition.connector.as_ref().and_then(|c| c.relation),
+            Some(crate::scene::Relation::Composition)
+        );
+        assert_eq!(
+            composition.style.arrow_start,
+            Some(crate::scene::Arrowhead::Diamond)
+        );
+        let aggregation = arrow("cls/n/Pond", "cls/n/Duck");
+        assert_eq!(
+            aggregation.connector.as_ref().and_then(|c| c.relation),
+            Some(crate::scene::Relation::Aggregation)
+        );
+        assert_eq!(
+            aggregation.style.arrow_start,
+            Some(crate::scene::Arrowhead::DiamondOpen)
+        );
+        let directed = arrow("cls/n/Customer", "cls/n/Ticket");
+        assert_eq!(
+            directed.connector.as_ref(),
+            Some(&crate::scene::ConnectorExtras {
+                relation: Some(crate::scene::Relation::Directed),
+                start_label: Some("1".into()),
+                end_label: Some("*".into()),
+            })
+        );
+        assert_eq!(directed.label, None, "no separate multiplicity text");
+    }
+
+    #[test]
+    fn state_block_uses_uml_pack_shapes_and_transition_relations() {
+        let text = "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy : go\n  Busy --> [*]\n";
+        let e = block("st", text);
+        let ctx = Ctx::new(None, false);
+        let children = expand(&e, &ctx, None).unwrap();
+        let stencil = |shape_id: &str| {
+            children.iter().any(|c| {
+                c.kind == "shape"
+                    && c.stencil
+                        .as_ref()
+                        .is_some_and(|s| s.pack == "uml" && s.id == shape_id)
+            })
+        };
+        assert!(stencil("initial"), "initial state uses the pack shape");
+        assert!(stencil("final"), "final state uses the pack shape");
+        assert!(stencil("state"), "states use the pack shape");
+        let idle = children
+            .iter()
+            .find(|c| c.id == "st/n/Idle")
+            .expect("Idle shape");
+        assert_eq!(idle.kind, "shape");
+        assert_eq!(idle.label.as_deref(), Some("Idle"));
+        assert!(
+            children.iter().filter(|c| c.kind == "arrow").all(|c| c
+                .connector
+                .as_ref()
+                .and_then(|x| x.relation)
+                == Some(crate::scene::Relation::Transition))
+        );
+    }
+
+    #[test]
+    fn sequence_block_renders_fragments_and_activation_bars_and_replays_top_to_bottom() {
+        let text = "sequenceDiagram\n  participant U as User\n  participant A as API\n  activate A\n  U->>+A: POST /login\n  alt ok\n    A-->>-U: 200\n  else bad\n    A-->>U: 500\n  end\n";
+        let e = block("sq", text);
+        let ctx = Ctx::new(None, false);
+        let children = expand(&e, &ctx, None).unwrap();
+        assert!(children.iter().any(|c| c.id == "sq/p/U"));
+        assert!(children.iter().any(|c| c.id == "sq/p/A"));
+        assert!(
+            children
+                .iter()
+                .any(|c| c.id.starts_with("sq/f/") && c.label.as_deref() == Some("alt")),
+            "fragment frame draws: {:?}",
+            children
+                .iter()
+                .map(|c| (&c.id, &c.label))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            children
+                .iter()
+                .any(|c| c.id.starts_with("sq/a/") && c.kind == "rect"),
+            "activation bar draws"
+        );
+        assert_eq!(children.iter().filter(|c| c.kind == "arrow").count(), 3);
+        let kind = crate::source_element::of(&e).unwrap();
+        let parts = kind.replay_parts(&e, &ctx);
+        let participants_at = parts
+            .iter()
+            .position(|(c, _)| c.id == "sq/p/U")
+            .expect("participants replayed");
+        let arrows: Vec<&Element> = parts
+            .iter()
+            .filter(|(c, _)| c.kind == "arrow")
+            .map(|(c, _)| c)
+            .collect();
+        assert_eq!(arrows.len(), 3, "messages replayed");
+        let first_arrow = parts.iter().position(|(c, _)| c.kind == "arrow").unwrap();
+        assert!(participants_at < first_arrow, "participants come first");
+        assert!(arrows[0].y <= arrows[1].y && arrows[1].y <= arrows[2].y);
+    }
+
+    #[test]
+    fn d2_class_shape_expands_to_a_uml_class() {
+        let mut e = block("d2c", "");
+        if let Some(d) = e.diagram.as_mut() {
+            d.lang = DiagramLang::D2;
+            d.text = "Shape: {\n  shape: class\n  name: string\n  area(): float\n}\n".into();
+        }
+        let ctx = Ctx::new(None, false);
+        let children = expand(&e, &ctx, None).unwrap();
+        let shape = children
+            .iter()
+            .find(|c| c.id == "d2c/n/Shape")
+            .expect("Shape class child");
+        assert_eq!(shape.kind, "uml_class");
+        let data = shape.uml_class.as_ref().expect("class data");
+        assert_eq!(data.name, "Shape");
+        assert_eq!(data.attributes[0].text, "name: string");
+        assert_eq!(data.operations[0].text, "area(): float");
     }
 
     #[test]

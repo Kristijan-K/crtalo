@@ -214,6 +214,8 @@ pub const KINDS: &[&dyn SourceKind] = &[
     &crate::chart::KIND,
     &crate::diagram::KIND,
     &crate::shape::KIND,
+    &crate::uml::class::KIND,
+    &crate::uml::sequence::KIND,
 ];
 
 /// The source kind of an element, by its `kind`.
@@ -284,11 +286,14 @@ mod tests {
             let name = kind.kind();
             let mut doc = probe_document(name);
             let e = &mut doc.elements[0];
-            if name == "shape" {
-                assert!(kind.source(e).is_none());
+            if kind.source(e).is_none() {
                 assert!(kind.set_source(e, "x".into()).is_err());
                 kind.clear(e);
-                assert!(e.shape.is_none(), "shape clears its payload");
+                if name == "shape" {
+                    assert!(e.shape.is_none(), "shape clears its payload");
+                } else if name == "uml_class" {
+                    assert!(e.uml_class.is_none(), "class clears its payload");
+                }
                 continue;
             }
             let original = kind.source(e).expect("source").to_owned();
@@ -327,7 +332,10 @@ mod tests {
             assert_eq!(of(e).map(|k| k.kind()), Some(name), "{name} dispatches");
             assert!(is_source(name));
             assert_eq!(named(name).map(|k| k.kind()), Some(name));
-            assert_eq!(kind.title().to_uppercase(), name.to_uppercase());
+            assert_eq!(
+                kind.title().to_uppercase().replace(' ', "_"),
+                name.to_uppercase()
+            );
 
             if let Some(source) = kind.source(e) {
                 assert!(!source.is_empty(), "{name} has source");

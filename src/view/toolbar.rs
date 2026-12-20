@@ -779,7 +779,7 @@ fn more_tool_button(p: &Palette, s: &AppState, item: &ToolSpec, btn: f32) -> El 
     } else {
         button
     };
-    button.on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx))
+    button.on_press(move |s: &mut AppState, tx: &mut rune::Tx| run_more(s, action, tx))
 }
 
 pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
@@ -873,6 +873,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
             .help("Insert diagrams, tables, notes and UI components (/)")
             .child(text("Insert ▾").font(type_::LABEL).color(p.ink))
             .on_press(|s: &mut AppState| {
+                s.uml.submenu_open = false;
                 s.popover = if s.popover == Some(Popover::DiagramMenu) {
                     None
                 } else {
@@ -917,7 +918,7 @@ pub(super) fn more_flyout(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 .child(text(name).font(p.font_body()).color(p.ink).truncate())
                 .child(el().grow(1.0))
                 .child(menu_keycap(p, &format!("more-{key}"), shortcut))
-                .on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx)),
+                .on_press(move |s: &mut AppState, tx: &mut rune::Tx| run_more(s, action, tx)),
         );
     }
     let y = layout.y + 48.0;
@@ -1104,7 +1105,7 @@ fn menu_item(p: &Palette, key: &'static str, label: &str, shortcut: &'static str
 }
 
 /// Insert is anchored to the end of the toolbar, independently of the File menu.
-pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
+pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
     use crate::app::InsertKind;
     use crate::scene::LaneOrientation;
     let item = |key: &'static str, label: &'static str, shortcut: &'static str| {
@@ -1114,6 +1115,12 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
         .key("diagram-menu-list")
         .padding(6.0)
         .gap(1.0)
+        .child(
+            item("insert-shapes", "Shapes", "S").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.open_shapes_panel();
+            }),
+        )
         .child(
             item("insert-horizontal-lanes", "Horizontal swimlanes", "Alt+H").on_press(
                 |s: &mut AppState| {
@@ -1176,12 +1183,12 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
                 }
             }),
         )
-        .child(
-            item("insert-image", "Image", "I").on_press_tx(|s: &mut AppState, tx| {
+        .child(item("insert-image", "Image", "I").on_press(
+            |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.run(Command::ImportImage, tx);
-            }),
-        )
+            },
+        ))
         .child(
             item("diagram-auto-layout", "Auto-layout", "Alt+Shift+L").on_press(
                 |s: &mut AppState| {
@@ -1200,7 +1207,38 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
                 s.popover = None;
                 s.open_components_library();
             }),
+        )
+        .child(
+            item("insert-uml", "UML \u{25b8}", "Y").on_press(|s: &mut AppState| {
+                s.uml.submenu_open = true;
+            }),
         );
+    let body = if uml_open {
+        col()
+            .key("diagram-menu-list")
+            .padding(6.0)
+            .gap(1.0)
+            .child(
+                item("insert-uml-back", "‹ Insert", "")
+                    .on_press(|s: &mut AppState| s.uml.submenu_open = false),
+            )
+            .child(
+                item("insert-uml-class", "Class", "C").on_press(|s: &mut AppState| {
+                    s.popover = None;
+                    s.uml.submenu_open = false;
+                    s.insert("uml_class");
+                }),
+            )
+            .child(
+                item("insert-uml-sequence", "Sequence", "S").on_press(|s: &mut AppState| {
+                    s.popover = None;
+                    s.uml.submenu_open = false;
+                    s.insert("uml_sequence");
+                }),
+            )
+    } else {
+        body
+    };
     let layout = placement(w);
     let y = layout.y + 48.0;
     let menu_w = menu_width(p, MENU_W_INSERT, w);
@@ -1289,21 +1327,21 @@ pub(super) fn file_menu(
                 s.new_document();
             }),
         )
-        .child(
-            item("menu-open", "Open", "Ctrl+O").on_press_tx(|s: &mut AppState, tx| {
+        .child(item("menu-open", "Open", "Ctrl+O").on_press(
+            |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.open_file(tx);
-            }),
-        )
-        .child(
-            item("menu-open-external", "Open external…", "").on_press_tx(|s: &mut AppState, tx| {
+            },
+        ))
+        .child(item("menu-open-external", "Open external…", "").on_press(
+            |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.open_external_dialog(tx);
-            }),
-        )
+            },
+        ))
         .child(
-            item("menu-import-document", "Import document…", "").on_press_tx(
-                |s: &mut AppState, tx| {
+            item("menu-import-document", "Import document…", "").on_press(
+                |s: &mut AppState, tx: &mut rune::Tx| {
                     s.popover = None;
                     s.open_doc_import_picker(tx);
                 },
@@ -1346,30 +1384,30 @@ pub(super) fn file_menu(
                 s.save_drawing();
             }),
         )
-        .child(item("menu-save-as", "Save as", "Ctrl+Shift+S").on_press_tx(
-            |s: &mut AppState, tx| {
+        .child(item("menu-save-as", "Save as", "Ctrl+Shift+S").on_press(
+            |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.save_as(tx);
             },
         ))
-        .child(
-            item("menu-merge", "Merge drawing…", "").on_press_tx(|s: &mut AppState, tx| {
+        .child(item("menu-merge", "Merge drawing…", "").on_press(
+            |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.merge_drawing(tx, false);
-            }),
-        )
-        .child(
-            item("menu-compare", "Compare with…", "").on_press_tx(|s: &mut AppState, tx| {
+            },
+        ))
+        .child(item("menu-compare", "Compare with…", "").on_press(
+            |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.merge_drawing(tx, true);
-            }),
-        )
-        .child(
-            item("menu-share", "Share live…", "").on_press_tx(|s: &mut AppState, tx| {
+            },
+        ))
+        .child(item("menu-share", "Share live…", "").on_press(
+            |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.start_share(tx);
-            }),
-        )
+            },
+        ))
         .child(
             item("menu-live-connections", "Live connections…", "").on_press(|s: &mut AppState| {
                 s.popover = None;
@@ -1404,12 +1442,12 @@ pub(super) fn file_menu(
                 s.open_history();
             }),
         )
-        .child(
-            item("menu-present", "Present", "F5").on_press_tx(|s: &mut AppState, tx| {
+        .child(item("menu-present", "Present", "F5").on_press(
+            |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.start_presenting(tx);
-            }),
-        )
+            },
+        ))
         .child(
             item("menu-presentation-settings", "Presentation settings…", "").on_press(
                 |s: &mut AppState| {

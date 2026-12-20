@@ -41,6 +41,7 @@ mod replay_bar;
 mod scene_preview;
 mod scenes;
 mod setup_wizard;
+mod shapes_panel;
 mod share;
 mod stamps;
 mod style_bar;
@@ -50,6 +51,7 @@ mod template_bar;
 mod timeline_panel;
 mod toolbar;
 mod tutorial_browser;
+mod uml_panel;
 mod updates;
 #[cfg(test)]
 mod updates_tests;
@@ -353,6 +355,7 @@ const CHROME_KEYS: &[&str] = &[
     "palette-set-popover",
     "stamps",
     "components-panel",
+    "shapes-panel",
     "share-popover",
     "style-board-bar",
     "template-board-bar",
@@ -600,6 +603,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         if let Some(bar) = table_editor::bar(s, w, &p) {
             root = root.child(bar);
         }
+        if let Some(bar) = uml_panel::bar(s, w, &p) {
+            root = root.child(bar);
+        }
         if let Some(tip) = chart_panel::hover(s, &p) {
             root = root.child(tip);
         }
@@ -617,7 +623,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             el().key("popover-scrim")
                 .absolute(0.0, 0.0)
                 .size(w, h)
-                .on_press(|s: &mut AppState| s.popover = None),
+                .on_press(|s: &mut AppState| {
+                    s.popover = None;
+                    s.uml.submenu_open = false;
+                    s.shapes_panel.query.focused = false;
+                    s.shapes_panel.manager_open = false;
+                    s.shapes_panel.replace_mode = false;
+                }),
         );
     }
     match s.popover {
@@ -634,11 +646,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::PresentationSettings) => {
             root = root.child(presentation_settings::popover(s, &p, w, h, context.canvas));
         }
-        Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p, w, h)),
+        Some(Popover::DiagramMenu) => {
+            root = root.child(toolbar::diagram_menu(&p, w, h, s.uml.submenu_open))
+        }
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p, w)),
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(s, w, &p)),
         Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p, w, h)),
         Some(Popover::Components) => root = root.child(components_panel::popover(s, &p, w, h)),
+        Some(Popover::Shapes) => root = root.child(shapes_panel::popover(s, &p, w, h)),
         Some(Popover::MoreTools) => {
             root = root.child(toolbar::more_flyout(s, &p, w, h));
         }
@@ -684,6 +699,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             tutorial_category,
             demo,
         ));
+    } else if s.modal == Modal::Text && s.uml.inline_member.is_some() {
+        root = uml_panel::inline_row(root, s, w, h, &p);
+    } else if s.modal == Modal::Text && s.uml.inline_message.is_some() {
+        root = uml_panel::inline_sequence_label(root, s, w, h, &p);
     } else if s.modal == Modal::Text {
         root = inline_text::inline_text(root, s, w, h, &p, &theme);
     } else if s.modal == Modal::Replay {
@@ -876,6 +895,8 @@ const MENU: &[(&str, Command)] = &[
     ("Detach component", Command::DetachComponent),
     ("Components", Command::ComponentLibrary),
     ("Stop tracing", Command::StopTracing),
+    ("Change look", Command::ChangeIconLook),
+    ("Change shape…", Command::ChangeShape),
     ("Release pinned segment", Command::UnpinSegment),
     ("Renumber pins", Command::RenumberPins),
     ("Edit pin note", Command::EditPinNote),
@@ -919,7 +940,7 @@ fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
                 .label(*label)
                 .focusable(true)
                 .child(text(*label).font(p.font_body()).color(p.ink).truncate())
-                .on_press_tx(move |s: &mut AppState, tx| {
+                .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                     s.context_menu = None;
                     s.run(command.clone(), tx);
                 }),
