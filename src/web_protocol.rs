@@ -1,43 +1,40 @@
-//! Browser live-room protocol (milestones B–D, `docs/next/web-share.md`).
+//! Browser live-room protocol, read-only (milestones B/C client, `docs/next/web-share.md`).
 //!
 //! The wire contract the browser speaks to the service's `/v1/live` WebSocket:
 //! internally tagged JSON (`type` in PascalCase, snake_case fields), small frames
-//! first. This module is the browser-side mirror of that contract, kept outside
-//! `crate::collab` so the wasm build links no tokio/iroh: the delta shape is the same
-//! JSON `collab::SyncDelta` carries (upserts/deletes/z_order/meta/library/embed_assets),
-//! and `apply`/`between` mirror its logic using the shared `scene` helpers
-//! (`detach_deleted`, `upgrade_on_edit`) exactly as the native side does. If the
-//! service's delta gains a field, add it in both places.
+//! first. The browser client is view-only by design: it joins, applies the
+//! snapshot and sequenced commits, fetches referenced images, and sends presence.
+//! It never submits edits.
+//!
+//! The delta shape mirrors `collab::SyncDelta` JSON-identically (upserts/deletes/
+//! z_order/meta/library/embed_assets), outside `crate::collab` so the wasm build
+//! links no tokio/iroh; `apply` mirrors the native logic using the shared `scene`
+//! helpers (`detach_deleted`, `upgrade_on_edit`). If the service's delta gains a
+//! field, add it in both places.
 //!
 //! `LiveClient` is the pure session state machine (no sockets, no Rune): the wasm
-//! shell feeds it decoded frames and acts on its effects (send this text, fetch this
-//! asset, redraw). Server state (`server_doc` at `server_seq`) is kept apart from the
-//! optimistic `pending` edits so a reject or a reconnect snapshot can recompute the
-//! visible document exactly, and unsent edits survive a reconnect for explicit
-//! reconciliation instead of being silently replayed or dropped.
+//! shell feeds it decoded frames and acts on its effects (send this text, fetch
+//! this asset, redraw). A sequence gap forces a full-snapshot resync (rejoin):
+//! the shell closes and reopens the socket, and the next Welcome replaces the
+//! document wholesale.
 
 use crate::scene::{Document, Element, Meta, detach_deleted, required_features, upgrade_on_edit};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The largest control frame the client accepts, mirroring the service's bound family.
 pub const MAX_CONTROL_BYTES: usize = 24 * 1024 * 1024;
 /// The largest asset (base64 inflates by a third, plus envelope headroom).
 pub const MAX_ASSET_BYTES: usize = (crate::assets::MAX_BYTES as usize) + 64 * 1024;
 
-/// What a web guest may do in the room. The strings are the wire values.
+/// The room access the service reports. The browser client is read-only either way;
+/// the value is carried for the status line only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WebAccess {
     #[serde(rename = "view_only")]
     ViewOnly,
     #[serde(rename = "can_edit")]
     CanEdit,
-}
-
-impl WebAccess {
-    pub fn can_edit(self) -> bool {
-        self == WebAccess::CanEdit
-    }
 }
 
 /// The element-level delta on the wire: JSON-identical to `collab::SyncDelta`.
@@ -66,75 +63,8 @@ pub struct WebLibrarySnapshot {
 }
 
 impl WebSyncDelta {
-    /// The minimal delta from `before` to `after` (the native `between`, mirrored).
-    pub fn between(before: &Document, after: &Document) -> Self {
-        let old_map: HashMap<&str, &Element> =
-            before.elements.iter().map(|e| (e.id.as_str(), e)).collect();
-        let new_ids: HashSet<&str> = after.elements.iter().map(|e| e.id.as_str()).collect();
-
-        let upserts: Vec<Element> = after
-            .elements
-            .iter()
-            .filter(|e| old_map.get(e.id.as_str()) != Some(e))
-            .cloned()
-            .collect();
-        let deletes: Vec<String> = before
-            .elements
-            .iter()
-            .filter(|e| !new_ids.contains(e.id.as_str()))
-            .map(|e| e.id.clone())
-            .collect();
-
-        let expected_ids: Vec<&str> = before
-            .elements
-            .iter()
-            .map(|e| e.id.as_str())
-            .filter(|id| new_ids.contains(id))
-            .chain(
-                after
-                    .elements
-                    .iter()
-                    .map(|e| e.id.as_str())
-                    .filter(|id| !old_map.contains_key(id)),
-            )
-            .collect();
-        let actual_ids: Vec<&str> = after.elements.iter().map(|e| e.id.as_str()).collect();
-        let z_order = (expected_ids != actual_ids)
-            .then(|| after.elements.iter().map(|e| e.id.clone()).collect());
-
-        let meta = (before.meta != after.meta).then(|| after.meta.clone());
-        let library = (before.components != after.components
-            || before.tokens != after.tokens
-            || before.named_styles != after.named_styles)
-            .then(|| WebLibrarySnapshot {
-                components: after.components.clone(),
-                tokens: after.tokens.clone(),
-                named_styles: after.named_styles.clone(),
-            });
-        let embed_assets =
-            (before.embed_assets != after.embed_assets).then_some(after.embed_assets);
-
-        Self {
-            upserts,
-            deletes,
-            z_order,
-            meta,
-            library,
-            embed_assets,
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.upserts.is_empty()
-            && self.deletes.is_empty()
-            && self.z_order.is_none()
-            && self.meta.is_none()
-            && self.library.is_none()
-            && self.embed_assets.is_none()
-    }
-
     /// Applies this delta onto `doc`, preserving `doc.viewport`, and validates the
-    /// result — the native `SyncDelta::apply`, mirrored field for field.
+    /// result \u{2014} the native `SyncDelta::apply`, mirrored field for field.
     pub fn apply(&self, doc: &Document, detach_dangling: bool) -> Result<Document, String> {
         let mut next = doc.clone();
         if !self.deletes.is_empty() {
@@ -219,7 +149,8 @@ impl WebSyncDelta {
     }
 }
 
-/// One framed text message between browser and service.
+/// One framed text message between browser and service. The read-only client sends
+/// only `Join` and presence/asset requests; there is no edit submission message.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum WebMsg {
@@ -241,11 +172,6 @@ pub enum WebMsg {
         seq: u64,
         author_id: String,
         op_id: String,
-        delta: WebSyncDelta,
-    },
-    OpSubmit {
-        op_id: String,
-        base_seq: u64,
         delta: WebSyncDelta,
     },
     OpReject {
@@ -280,7 +206,7 @@ pub enum WebMsg {
 
 impl WebMsg {
     /// Parses one control frame. Unknown `type`s are ignored by the caller checking
-    /// `Unknown`, per the contract; malformed JSON is an `Err`.
+    /// `None`, per the contract; malformed JSON is an `Err`.
     pub fn parse(text: &str) -> Result<Option<WebMsg>, String> {
         if text.len() > MAX_CONTROL_BYTES {
             return Err("The message is too large".to_string());
@@ -294,7 +220,6 @@ impl WebMsg {
             "Join",
             "Welcome",
             "Commit",
-            "OpSubmit",
             "OpReject",
             "AccessChanged",
             "Ended",
@@ -343,12 +268,11 @@ pub fn parse_invitation(fragment: &str) -> Option<Invitation> {
     })
 }
 
-/// One local edit submitted (or awaiting reconciliation) against the server sequence.
-#[derive(Clone, Debug)]
-pub struct PendingOp {
-    pub op_id: String,
-    pub base_seq: u64,
-    pub delta: WebSyncDelta,
+/// One peer's last presence frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RemotePresence {
+    pub cursor: Option<[f32; 2]>,
+    pub selected: Vec<String>,
 }
 
 /// Where the live session stands, for the status line.
@@ -371,15 +295,9 @@ pub enum LiveStatus {
     },
 }
 
-/// One peer's last presence frame.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RemotePresence {
-    pub cursor: Option<[f32; 2]>,
-    pub selected: Vec<String>,
-}
-
-/// The pure live-session client. Feed it frames and transport events; it returns the
-/// JSON texts to send and keeps the visible document exact.
+/// The pure live-session client. Feed it frames and transport events; it returns
+/// the JSON texts to send and keeps the visible document exact. Read-only: the
+/// visible document is always the server document at the current sequence.
 #[derive(Clone, Debug)]
 pub struct LiveClient {
     pub status: LiveStatus,
@@ -389,16 +307,8 @@ pub struct LiveClient {
     instance: Option<String>,
     server_doc: Option<Document>,
     server_seq: u64,
-    pending: Vec<PendingOp>,
-    /// Unacked edits survived a reconnect: resend explicitly or discard, never either silently.
-    needs_reconciliation: bool,
-    last_reject: Option<String>,
-    /// The op_id of the one submitted-but-unacked edit, if any. The service requires
-    /// `base_seq` to equal its current sequence, so edits transmit one at a time:
-    /// later edits queue behind the in-flight one and go out on its ack.
-    in_flight: Option<String>,
     /// Latest presence per peer id, as relayed by the service.
-    peers: std::collections::BTreeMap<String, RemotePresence>,
+    peers: BTreeMap<String, RemotePresence>,
     /// Asset names already requested and not yet received, in request order.
     wanted_assets: Vec<String>,
     /// Asset names the shell has registered into its image store.
@@ -425,11 +335,7 @@ impl LiveClient {
             instance: None,
             server_doc: None,
             server_seq: 0,
-            pending: Vec::new(),
-            needs_reconciliation: false,
-            last_reject: None,
-            in_flight: None,
-            peers: std::collections::BTreeMap::new(),
+            peers: BTreeMap::new(),
             wanted_assets: Vec::new(),
             held_assets: BTreeSet::new(),
         }
@@ -446,40 +352,14 @@ impl LiveClient {
         }
     }
 
-    pub fn can_edit_document(&self) -> bool {
-        self.access().is_some_and(|a| a.can_edit())
+    /// The current server sequence (0 before the first Welcome).
+    pub fn seq(&self) -> u64 {
+        self.server_seq
     }
 
-    /// The document to show: the server state with every pending edit folded over it.
+    /// The document to show: the server document at the current sequence.
     pub fn visible_document(&self) -> Option<Document> {
-        let mut doc = self.server_doc.clone()?;
-        for op in &self.pending {
-            match op.delta.apply(&doc, true) {
-                Ok(next) => doc = next,
-                // A pending edit that no longer applies (its base moved) stays queued for
-                // the server's reject; showing the last good fold keeps the view sane.
-                Err(_) => break,
-            }
-        }
-        Some(doc)
-    }
-
-    /// The sequence a new local edit is based on: everything acknowledged plus our own
-    /// unacked edits already folded into the visible document.
-    pub fn base_seq(&self) -> u64 {
-        self.server_seq + self.pending.len() as u64
-    }
-
-    pub fn pending_count(&self) -> usize {
-        self.pending.len()
-    }
-
-    pub fn needs_reconciliation(&self) -> bool {
-        self.needs_reconciliation
-    }
-
-    pub fn last_reject(&self) -> Option<&str> {
-        self.last_reject.as_deref()
+        self.server_doc.clone()
     }
 
     /// The Join frame to send on a fresh socket, if this client has an invitation.
@@ -497,9 +377,7 @@ impl LiveClient {
         )
     }
 
-    /// The socket opened (or reopened): status moves, and the caller sends `join_text`.
-    /// A rejoin after a welcome keeps pending edits and flags them for reconciliation
-    /// once the new snapshot lands.
+    /// The socket opened (or reopened): the caller sends `join_text`.
     pub fn on_connected(&mut self) {
         if self.invitation.is_none() {
             return;
@@ -510,8 +388,8 @@ impl LiveClient {
         };
     }
 
-    /// The socket closed. Returns `true` when the shell should reconnect (any state but
-    /// terminal/ended/rejected/local).
+    /// The socket closed. Returns `true` when the shell should reconnect (any state
+    /// but terminal/ended/rejected/local).
     pub fn on_disconnected(&mut self) -> bool {
         match self.status {
             LiveStatus::Local | LiveStatus::Ended { .. } | LiveStatus::Rejected { .. } => false,
@@ -528,8 +406,9 @@ impl LiveClient {
         }
     }
 
-    /// Handles one server frame. Returns texts to send back (usually none, or asset
-    /// requests). Unknown types never reach here (`WebMsg::parse` filters them).
+    /// Handles one server frame. Returns texts to send back (asset requests after a
+    /// document change, or the internal resync sentinel on a sequence gap).
+    /// Unknown types never reach here (`WebMsg::parse` filters them).
     pub fn on_message(&mut self, msg: WebMsg) -> Vec<String> {
         match msg {
             WebMsg::Welcome {
@@ -539,83 +418,41 @@ impl LiveClient {
                 instance,
                 snapshot,
             } => {
-                // A rejoin (including after a sequence gap cleared the server doc)
-                // is any welcome after we already held a peer identity.
-                let rejoined = self.peer_id.is_some();
                 self.peer_id = Some(peer_id);
                 self.instance = Some(instance);
                 self.server_doc = Some(snapshot);
                 self.server_seq = seq;
                 self.status = LiveStatus::Live { access };
-                self.in_flight = None;
-                self.last_reject = None;
-                // Pending edits from before a reconnect are preserved, not resent:
-                // the user reconciles them explicitly against this snapshot.
-                self.needs_reconciliation = rejoined && !self.pending.is_empty();
                 self.asset_requests()
             }
-            WebMsg::Commit {
-                seq,
-                author_id: _,
-                op_id,
-                delta,
-            } => {
-                if seq != self.server_seq + 1 {
-                    self.in_flight = None;
-                    // A gap: the fold can no longer be trusted. The shell resyncs by
-                    // rejoining for a full snapshot (see `needs_resync` callers).
-                    self.status = LiveStatus::Reconnecting { attempt: 1 };
-                    self.server_doc = None;
-                    return vec!["\u{1}resync".to_string()];
-                }
+            WebMsg::Commit { seq, .. } if seq != self.server_seq + 1 => {
+                // A gap: the document can no longer be trusted. The shell resyncs by
+                // rejoining for a full snapshot (see the resync sentinel).
+                self.status = LiveStatus::Reconnecting { attempt: 1 };
+                self.server_doc = None;
+                self.server_seq = 0;
+                vec!["\u{1}resync".to_string()]
+            }
+            WebMsg::Commit { seq, delta, .. } => {
                 if let Some(doc) = &self.server_doc
                     && let Ok(next) = delta.apply(doc, true)
                 {
                     self.server_doc = Some(next);
                     self.server_seq = seq;
                 }
-                if let Some(pos) = self.pending.iter().position(|p| p.op_id == op_id) {
-                    self.pending.remove(pos);
-                }
-                if self.in_flight.as_deref() == Some(op_id.as_str()) {
-                    self.in_flight = None;
-                }
-                let mut sends = self.asset_requests();
-                sends.extend(self.try_transmit());
-                sends
-            }
-            WebMsg::OpReject { op_id, reason } => {
-                self.pending.retain(|p| p.op_id != op_id);
-                if self.in_flight.as_deref() == Some(op_id.as_str()) {
-                    self.in_flight = None;
-                }
-                self.last_reject = Some(reason);
-                self.try_transmit()
+                self.asset_requests()
             }
             WebMsg::AccessChanged { access } => {
                 if self.is_live() {
-                    // A downgrade invalidates outstanding edit grants: pending edits are
-                    // dropped back to the server document, never silently kept.
-                    if !access.can_edit() {
-                        self.pending.clear();
-                        self.in_flight = None;
-                        self.needs_reconciliation = false;
-                    }
                     self.status = LiveStatus::Live { access };
                 }
                 Vec::new()
             }
             WebMsg::Ended { reason } => {
-                self.pending.clear();
-                self.in_flight = None;
-                self.needs_reconciliation = false;
                 self.status = LiveStatus::Ended { reason };
                 Vec::new()
             }
             WebMsg::Rejected { reason } => {
-                self.pending.clear();
-                self.in_flight = None;
-                self.needs_reconciliation = false;
                 self.status = LiveStatus::Rejected { reason };
                 Vec::new()
             }
@@ -629,83 +466,17 @@ impl LiveClient {
                 }
                 Vec::new()
             }
-            // Frames a guest never receives: nothing to fold.
+            // Frames a guest never receives, or rejects for ops it never sends.
             WebMsg::Join { .. }
-            | WebMsg::OpSubmit { .. }
+            | WebMsg::OpReject { .. }
             | WebMsg::AssetGet { .. }
             | WebMsg::Asset { .. } => Vec::new(),
         }
     }
 
-    /// Queues one local edit (already applied by the caller to its working document).
-    /// Returns the OpSubmit text to send when this edit is the one in flight; edits
-    /// behind an unacked op queue silently and transmit on its ack (the service
-    /// requires `base_seq` to equal its current sequence, so parallel submits with
-    /// guessed bases would be refused). `op_id` carries the caller's unique id.
-    pub fn submit(&mut self, op_id: String, delta: WebSyncDelta) -> Option<String> {
-        if !self.can_edit_document() || delta.is_empty() {
-            return None;
-        }
-        self.pending.push(PendingOp {
-            op_id,
-            base_seq: self.server_seq,
-            delta,
-        });
-        self.try_transmit().pop()
-    }
-
-    /// Sends the head pending op if none is in flight, stamping it with the current
-    /// server sequence. Returns the texts to send (at most one).
-    fn try_transmit(&mut self) -> Vec<String> {
-        if self.in_flight.is_some() || !self.is_live() || self.needs_reconciliation {
-            return Vec::new();
-        }
-        let Some(op) = self.pending.first_mut() else {
-            return Vec::new();
-        };
-        op.base_seq = self.server_seq;
-        self.in_flight = Some(op.op_id.clone());
-        vec![
-            WebMsg::OpSubmit {
-                op_id: op.op_id.clone(),
-                base_seq: op.base_seq,
-                delta: op.delta.clone(),
-            }
-            .to_text(),
-        ]
-    }
-
-    /// Latest presence by peer id (peers that stopped sending stay until pruned by
-    /// the shell's clock; see `prune_peers`).
-    pub fn peers(&self) -> &std::collections::BTreeMap<String, RemotePresence> {
-        &self.peers
-    }
-
-    /// Drops peers whose ids are not in `fresh` (the shell's staleness set).
-    pub fn prune_peers(&mut self, fresh: &HashSet<String>) {
-        self.peers.retain(|id, _| fresh.contains(id));
-    }
-
-    /// Resends every preserved pending edit against the current server sequence, in
-    /// order. Returns the OpSubmit texts. Only valid after a re-welcome flagged
-    /// reconciliation; the edits keep their op_ids (the server dedupes by author+op).
-    pub fn resend_pending(&mut self) -> Vec<String> {
-        self.needs_reconciliation = false;
-        self.in_flight = None;
-        // One at a time: each ack transmits the next at the then-current sequence.
-        self.try_transmit()
-    }
-
-    /// Drops every pending edit; the visible document falls back to the server state.
-    pub fn discard_pending(&mut self) {
-        self.pending.clear();
-        self.in_flight = None;
-        self.needs_reconciliation = false;
-    }
-
-    /// Asset names the visible document references that `have` does not hold and that
-    /// were not already requested. The shell sends an AssetGet per name and registers
-    /// each `Asset` reply into its image store; `note_asset` clears the want.
+    /// Asset names the visible document references that the shell does not hold and
+    /// that were not already requested. The shell sends an AssetGet per name and
+    /// registers each `Asset` reply into its image store; `note_asset` clears the want.
     pub fn asset_requests(&mut self) -> Vec<String> {
         let Some(doc) = self.visible_document() else {
             return Vec::new();
@@ -716,7 +487,6 @@ impl LiveClient {
                 wanted.insert(image.asset.clone());
             }
         }
-        // Components can reference pictures too (their masters' elements).
         for master in &doc.components {
             for e in &master.elements {
                 if let Some(image) = &e.image {
@@ -729,7 +499,7 @@ impl LiveClient {
         self.wanted_assets.extend(wanted.iter().cloned());
         wanted
             .into_iter()
-            .map(|name| WebMsg::AssetGet { name: name.clone() }.to_text())
+            .map(|name| WebMsg::AssetGet { name }.to_text())
             .collect()
     }
 
@@ -737,6 +507,16 @@ impl LiveClient {
     pub fn note_asset(&mut self, name: &str) {
         self.held_assets.insert(name.to_string());
         self.wanted_assets.retain(|n| n != name);
+    }
+
+    /// Latest presence by peer id.
+    pub fn peers(&self) -> &BTreeMap<String, RemotePresence> {
+        &self.peers
+    }
+
+    /// Drops peers whose ids are not in `fresh` (the shell's staleness set).
+    pub fn prune_peers(&mut self, fresh: &HashSet<String>) {
+        self.peers.retain(|id, _| fresh.contains(id));
     }
 
     pub fn presence_text(cursor: Option<[f32; 2]>, selected: Vec<String>) -> String {
@@ -812,8 +592,8 @@ mod tests {
         assert_eq!(value["link"], "lnk_1");
         assert_eq!(value["features"], serde_json::json!([]));
 
-        let welcome = welcome(3, WebAccess::CanEdit, doc(vec![rect("a", 0.0, "A")]));
-        let text = welcome.to_text();
+        let w = welcome(3, WebAccess::CanEdit, doc(vec![rect("a", 0.0, "A")]));
+        let text = w.to_text();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["type"], "Welcome");
         assert_eq!(value["access"], "can_edit");
@@ -821,8 +601,14 @@ mod tests {
         assert!(value["snapshot"]["elements"].is_array());
 
         // Unknown message types parse to None (ignored), known ones round-trip.
+        // The read-only client has no OpSubmit: that frame type is unknown to it.
         assert!(
             WebMsg::parse(r#"{"type":"SomethingElse","x":1}"#)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            WebMsg::parse(r#"{"type":"OpSubmit","op_id":"o","base_seq":0,"delta":{}}"#)
                 .unwrap()
                 .is_none()
         );
@@ -844,34 +630,27 @@ mod tests {
     }
 
     #[test]
-    fn delta_between_and_apply_round_trip() {
+    fn delta_apply_upserts_and_deletes() {
         let before = doc(vec![rect("a", 0.0, "A"), rect("b", 120.0, "B")]);
-        let mut after = before.clone();
-        after.elements[0].label = Some("A2".to_string());
-        after.elements[1].x += 30.0;
-        after.elements.push(rect("c", 240.0, "C"));
-        let delta = WebSyncDelta::between(&before, &after);
-        assert_eq!(delta.deletes.len(), 0);
-        assert_eq!(delta.upserts.len(), 3);
+        let mut moved = rect("a", 30.0, "A");
+        moved.label = Some("A2".to_string());
+        let delta = WebSyncDelta {
+            upserts: vec![moved, rect("c", 240.0, "C")],
+            deletes: vec!["b".to_string()],
+            ..Default::default()
+        };
         let applied = delta.apply(&before, true).expect("applies");
-        let ids = |d: &Document| d.elements.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(&applied), ids(&after));
+        let ids: Vec<&str> = applied.elements.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "c"]);
         assert_eq!(applied.elements[0].label.as_deref(), Some("A2"));
-
-        let mut shrunk = after.clone();
-        shrunk.elements.retain(|e| e.id != "b");
-        let delta = WebSyncDelta::between(&after, &shrunk);
-        assert_eq!(delta.deletes, vec!["b".to_string()]);
-        let applied = delta.apply(&after, true).expect("applies");
-        assert_eq!(ids(&applied), ids(&shrunk));
+        assert_eq!(applied.elements[0].x, 30.0);
     }
 
     #[test]
-    fn session_fold_submit_ack_reject_and_resync() {
-        let secret = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    fn session_welcome_commit_gap_and_rejoin() {
         let inv = Invitation {
             link: "lnk_1".to_string(),
-            secret: secret.to_string(),
+            secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
         };
         let mut client = LiveClient::new(Some(inv), "Guest");
         assert_eq!(client.status, LiveStatus::Connecting);
@@ -883,105 +662,78 @@ mod tests {
         );
 
         let base = doc(vec![rect("a", 0.0, "A")]);
-        client.on_message(welcome(1, WebAccess::CanEdit, base.clone()));
+        client.on_message(welcome(1, WebAccess::ViewOnly, base.clone()));
         assert!(client.is_live());
-        assert!(client.can_edit_document());
+        assert_eq!(client.seq(), 1);
+        assert_eq!(client.visible_document().unwrap().elements.len(), 1);
 
-        // A local edit folds optimistically over the server doc.
-        let mut edited = client.visible_document().expect("visible");
-        edited.elements[0].x += 50.0;
-        let delta = WebSyncDelta::between(&base, &edited);
-        let text = client.submit("op-1".to_string(), delta).expect("submits");
-        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["base_seq"], 1);
-        assert_eq!(client.visible_document().unwrap().elements[0].x, 50.0);
-        assert_eq!(client.base_seq(), 2);
-
-        // The server's commit for our op acknowledges it; the fold is unchanged.
-        let server_delta = WebSyncDelta::between(&base, &edited);
+        // An in-order commit applies and advances the sequence.
+        let delta = WebSyncDelta {
+            upserts: vec![rect("b", 120.0, "B")],
+            ..Default::default()
+        };
         client.on_message(WebMsg::Commit {
             seq: 2,
-            author_id: "peer-1".to_string(),
-            op_id: "op-1".to_string(),
-            delta: server_delta,
+            author_id: "peer-2".to_string(),
+            op_id: "op-9".to_string(),
+            delta,
         });
-        assert_eq!(client.pending_count(), 0);
-        assert_eq!(client.visible_document().unwrap().elements[0].x, 50.0);
+        assert_eq!(client.seq(), 2);
+        assert_eq!(client.visible_document().unwrap().elements.len(), 2);
 
-        // A rejected op rolls the visible doc back to the server state.
-        let mut edited2 = client.visible_document().unwrap();
-        edited2.elements[0].x += 10.0;
-        let server_now = client.visible_document().unwrap();
-        let delta2 = WebSyncDelta::between(&server_now, &edited2);
-        client.submit("op-2".to_string(), delta2).expect("submits");
-        assert_eq!(client.visible_document().unwrap().elements[0].x, 60.0);
-        client.on_message(WebMsg::OpReject {
-            op_id: "op-2".to_string(),
-            reason: "view-only now".to_string(),
-        });
-        assert_eq!(client.visible_document().unwrap().elements[0].x, 50.0);
-        assert_eq!(client.last_reject(), Some("view-only now"));
-
-        // A sequence gap forces a full-snapshot resync and keeps pending edits flagged.
-        let mut edited3 = client.visible_document().unwrap();
-        edited3.elements[0].x += 5.0;
-        let delta3 = WebSyncDelta::between(&client.visible_document().unwrap(), &edited3);
-        client.submit("op-3".to_string(), delta3).expect("submits");
+        // A sequence gap forces a full-snapshot resync.
         let sends = client.on_message(WebMsg::Commit {
             seq: 9,
-            author_id: "other".to_string(),
+            author_id: "peer-2".to_string(),
             op_id: "op-x".to_string(),
             delta: WebSyncDelta::default(),
         });
         assert_eq!(sends, vec!["\u{1}resync".to_string()]);
         assert!(matches!(client.status, LiveStatus::Reconnecting { .. }));
-        // The fresh snapshot arrives (rejoin): pending preserved for reconciliation.
-        client.on_message(welcome(9, WebAccess::CanEdit, edited3.clone()));
-        assert!(client.needs_reconciliation());
-        assert_eq!(client.pending_count(), 1);
-        let resends = client.resend_pending();
-        assert_eq!(resends.len(), 1);
-        let value: serde_json::Value = serde_json::from_str(&resends[0]).unwrap();
-        assert_eq!(value["base_seq"], 9);
-        assert_eq!(value["op_id"], "op-3");
-        assert!(!client.needs_reconciliation());
+        assert!(client.visible_document().is_none());
+
+        // The fresh snapshot after rejoin replaces the document wholesale.
+        let fresh = doc(vec![rect("z", 0.0, "Z")]);
+        client.on_message(welcome(9, WebAccess::ViewOnly, fresh));
+        assert!(client.is_live());
+        assert_eq!(client.seq(), 9);
+        assert_eq!(client.visible_document().unwrap().elements[0].id, "z");
     }
 
     #[test]
-    fn submits_serialize_one_in_flight_with_current_base() {
+    fn access_changes_are_status_only() {
         let inv = Invitation {
             link: "lnk_1".to_string(),
             secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
         };
         let mut client = LiveClient::new(Some(inv), "Guest");
         let base = doc(vec![rect("a", 0.0, "A")]);
-        client.on_message(welcome(5, WebAccess::CanEdit, base.clone()));
-        let mut e1 = base.clone();
-        e1.elements[0].x += 10.0;
-        let d1 = WebSyncDelta::between(&base, &e1);
-        let first = client
-            .submit("op-1".to_string(), d1.clone())
-            .expect("head transmits");
-        let v: serde_json::Value = serde_json::from_str(&first).unwrap();
-        assert_eq!(v["base_seq"], 5);
-        // Second edit queues behind the unacked first.
-        let mut e2 = e1.clone();
-        e2.elements[0].x += 10.0;
-        let d2 = WebSyncDelta::between(&e1, &e2);
-        assert!(client.submit("op-2".to_string(), d2).is_none());
-        assert_eq!(client.pending_count(), 2);
-        // Acking the first transmits the second at the new sequence.
-        let sends = client.on_message(WebMsg::Commit {
-            seq: 6,
-            author_id: "peer-1".to_string(),
-            op_id: "op-1".to_string(),
-            delta: d1,
+        client.on_message(welcome(1, WebAccess::CanEdit, base));
+        assert_eq!(client.access(), Some(WebAccess::CanEdit));
+        client.on_message(WebMsg::AccessChanged {
+            access: WebAccess::ViewOnly,
         });
-        assert_eq!(sends.len(), 1);
-        let v: serde_json::Value = serde_json::from_str(&sends[0]).unwrap();
-        assert_eq!(v["op_id"], "op-2");
-        assert_eq!(v["base_seq"], 6);
-        // Presence from a peer is stored under its id; ours carries none.
+        assert_eq!(client.access(), Some(WebAccess::ViewOnly));
+        assert!(client.is_live());
+        client.on_message(WebMsg::Ended {
+            reason: "rotated".to_string(),
+        });
+        assert_eq!(
+            client.status,
+            LiveStatus::Ended {
+                reason: "rotated".to_string()
+            }
+        );
+        assert!(!client.on_disconnected());
+    }
+
+    #[test]
+    fn presence_is_stored_per_peer() {
+        let inv = Invitation {
+            link: "lnk_1".to_string(),
+            secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
+        };
+        let mut client = LiveClient::new(Some(inv), "Guest");
         client.on_message(WebMsg::Presence {
             peer_id: Some("peer-9".to_string()),
             cursor: Some([12.0, 34.0]),
@@ -992,32 +744,8 @@ mod tests {
         assert_eq!(peer.selected, vec!["a".to_string()]);
         let ours = LiveClient::presence_text(None, vec![]);
         assert!(!ours.contains("peer_id"));
-    }
-
-    #[test]
-    fn downgrade_drops_pending_and_view_only_cannot_submit() {
-        let inv = Invitation {
-            link: "lnk_1".to_string(),
-            secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
-        };
-        let mut client = LiveClient::new(Some(inv), "Guest");
-        let base = doc(vec![rect("a", 0.0, "A")]);
-        client.on_message(welcome(1, WebAccess::ViewOnly, base.clone()));
-        assert!(!client.can_edit_document());
-        let delta = WebSyncDelta::between(&base, &doc(vec![rect("a", 5.0, "A")]));
-        assert!(client.submit("op-1".to_string(), delta).is_none());
-
-        client.on_message(welcome(1, WebAccess::CanEdit, base.clone()));
-        let mut edited = base.clone();
-        edited.elements[0].x += 9.0;
-        let delta = WebSyncDelta::between(&base, &edited);
-        assert!(client.submit("op-9".to_string(), delta).is_some());
-        client.on_message(WebMsg::AccessChanged {
-            access: WebAccess::ViewOnly,
-        });
-        assert_eq!(client.pending_count(), 0);
-        assert_eq!(client.visible_document().unwrap().elements[0].x, 0.0);
-        assert!(!client.can_edit_document());
+        client.prune_peers(&HashSet::new());
+        assert!(client.peers().is_empty());
     }
 
     #[test]
@@ -1038,7 +766,6 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&requests[0]).unwrap();
         assert_eq!(value["type"], "AssetGet");
         assert_eq!(value["name"], "sha256-x.png");
-        // Not requested twice; held after registration.
         assert!(client.asset_requests().is_empty());
         client.note_asset("sha256-x.png");
         assert!(client.asset_requests().is_empty());
