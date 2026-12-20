@@ -420,10 +420,13 @@ impl LinkStore {
     }
 
     /// Turns browser access off and forgets its secret. Connected browser guests are ended
-    /// by the service host; native guests are unaffected.
+    /// by the service host; native guests are unaffected. Publishing stops with it:
+    /// `web_tunnel` is cleared, so re-enabling browser access later is loopback-only
+    /// until the owner explicitly publishes again.
     pub fn disable_web(&self, id: &str) -> Result<LinkRecord, String> {
         self.update(id, |record| {
             record.web_secret = None;
+            record.web_tunnel = false;
             record.web_access = WebAccess::ViewOnly;
             record.web_generation = record.web_generation.saturating_add(1);
             Ok(())
@@ -1569,6 +1572,29 @@ mod tests {
             f.store.rotate_web(&rec.id).is_err(),
             "nothing to rotate while off"
         );
+    }
+
+    #[test]
+    fn disabling_web_clears_the_tunnel_opt_in_so_reenabling_stays_local() {
+        let f = Fixture::new();
+        let rec = f.create();
+        f.store.enable_web(&rec.id).unwrap();
+        let published = f.store.set_web_tunnel(&rec.id, true).unwrap();
+        assert!(published.web_tunnel);
+        let disabled = f.store.disable_web(&rec.id).unwrap();
+        assert!(!disabled.web_enabled());
+        assert!(
+            !disabled.web_tunnel,
+            "disable stops publishing, not just browser access"
+        );
+        let reenabled = f.store.enable_web(&rec.id).unwrap();
+        assert!(reenabled.web_enabled());
+        assert!(
+            !reenabled.web_tunnel,
+            "re-enabling browser access does not silently republish"
+        );
+        // The native secret survives the whole browser cycle untouched.
+        assert_eq!(reenabled.secret, rec.secret);
     }
 
     #[test]

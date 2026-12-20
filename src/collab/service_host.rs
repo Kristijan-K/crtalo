@@ -346,6 +346,16 @@ fn serving(record: &LinkRecord, now_ms: u64) -> bool {
     record.state == LinkState::Active && now_ms < record.expires_unix_ms
 }
 
+/// Whether the configured static folder is a browser build a tunnel may expose.
+/// Without one the tunnel would publish only 404s, so publishing stays unavailable
+/// (and unprovisioned) until a build is in place; loopback serving is unaffected.
+fn browser_build_available(config: &super::web::WebConfig) -> bool {
+    config
+        .static_dir
+        .as_deref()
+        .is_some_and(super::web::is_build_dir)
+}
+
 /// The word the API and the join log use for a connection's route.
 pub fn transport_name(transport: LinkTransport) -> &'static str {
     match transport {
@@ -520,7 +530,29 @@ impl ServiceHost {
             .lock()
             .map(|inner| inner.provider_torn_down)
             .unwrap_or(false);
-        if want_tunnel && !have_session && !torn_down {
+        if want_tunnel
+            && !have_session
+            && !torn_down
+            && !browser_build_available(&self.web_config())
+        {
+            // No browser build to serve: publishing would expose only 404s, so nothing
+            // is provisioned or attached. Reported once (until it clears) as
+            // `unavailable`; the loopback listener and native links carry on, and a
+            // later refresh with a build in place attaches then.
+            let already_failed = self
+                .inner
+                .lock()
+                .map(|inner| inner.provider_failed)
+                .unwrap_or(false);
+            if !already_failed {
+                if let Ok(mut inner) = self.inner.lock() {
+                    inner.provider_failed = true;
+                }
+                eprintln!(
+                    "Crtalo service: browser tunnel unavailable: no browser build found, so the web link is not published"
+                );
+            }
+        } else if want_tunnel && !have_session && !torn_down {
             if let (Some(provider), Some(addr)) = (self.provider(), self.web_addr()) {
                 match provider.start(addr).await {
                     Ok(session) => {
@@ -641,6 +673,13 @@ impl ServiceHost {
             if let Ok(mut slot) = self.provider.write() {
                 *slot = Some(provider);
             }
+        } else if config.provider == super::web_provider::ProviderKind::Off
+            && !self.provider_injected.load(Ordering::SeqCst)
+            && let Ok(mut slot) = self.provider.write()
+        {
+            // Explicitly off (local-only): a provider built by an earlier config
+            // must not keep publishing under the new one.
+            *slot = None;
         }
         if let Ok(mut slot) = self.web_config.write() {
             *slot = config;

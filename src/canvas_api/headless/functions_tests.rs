@@ -126,7 +126,21 @@ impl Sandbox {
             self.root.join("share-provider"),
         ));
         host.set_provider_for_test(fake);
-        runtime.block_on(async { host.start().await }).unwrap();
+        // A minimal browser build, so a share example's tunnel has assets to serve.
+        let build = self.root.join("share-web-build");
+        fs::create_dir_all(&build).unwrap();
+        fs::write(build.join("index.html"), "<html>shell</html>").unwrap();
+        fs::write(build.join("app-1234abcd.wasm"), b"wasm").unwrap();
+        runtime.block_on(async {
+            host.set_web_config(crate::collab::web::WebConfig {
+                static_dir: Some(build),
+                provider: crate::collab::web_provider::ProviderKind::OpenTunnel,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            host.start().await.unwrap();
+        });
         self.service.share = Some(host);
         self.service.share_handle = Some(runtime.handle().clone());
         self.share_runtime = Some(runtime);

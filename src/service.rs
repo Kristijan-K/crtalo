@@ -516,6 +516,8 @@ pub fn run() -> Result<(), String> {
         // The browser listener's setup, from the environment: CRTALO_WEB_DIR is the static
         // build folder, CRTALO_WEB_ORIGIN the exact public origin a tunnel presents, and
         // CRTALO_WEB_BIND where to listen (loopback only; default an ephemeral loopback port).
+        // CRTALO_WEB_PROVIDER defaults to OpenTunnel (first explicit publish provisions
+        // it); `off` keeps browser access loopback-only.
         match web_config_from_env() {
             Ok(config) => {
                 if let Err(e) = share.set_web_config(config).await {
@@ -559,10 +561,11 @@ fn web_config_from_env() -> Result<crate::collab::web::WebConfig, String> {
         allowed_origin: std::env::var("CRTALO_WEB_ORIGIN")
             .ok()
             .filter(|v| !v.is_empty()),
-        provider: crate::collab::web_provider::ProviderKind::parse(
-            std::env::var("CRTALO_WEB_PROVIDER")
-                .as_deref()
-                .unwrap_or("off"),
+        // No-setup default: an unset CRTALO_WEB_PROVIDER means OpenTunnel, available
+        // for the first explicit publish (provisioned lazily then, never before).
+        // An explicit off/none keeps the service local-only.
+        provider: crate::collab::web_provider::ProviderKind::from_env_value(
+            std::env::var("CRTALO_WEB_PROVIDER").ok().as_deref(),
         )?,
         provider_api: std::env::var("CRTALO_WEB_API")
             .ok()

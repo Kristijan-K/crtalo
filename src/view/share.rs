@@ -118,6 +118,12 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         card = card.child(small(p, reason).wrap());
     }
 
+    if let Some(error) = &s.share_links.error {
+        card = card.child(text(error.clone()).font(p.font_label()).color(p.ink).wrap());
+    } else if let Some(message) = &s.share_links.message {
+        card = card.child(small(p, message.clone()).wrap());
+    }
+
     if owner && let Some(link_row) = s.active_link() {
         let id = link_row.id.clone();
         if link_row.web_enabled {

@@ -22,6 +22,7 @@ struct Fixture {
     store: LinkStore,
     registry: Registry,
     provider_dir: PathBuf,
+    build_dir: PathBuf,
 }
 
 impl Fixture {
@@ -33,8 +34,15 @@ impl Fixture {
         std::fs::create_dir_all(&root).unwrap();
         let drawing = root.join("arch.rune-canvas.json");
         persistence::write_private(&drawing, &Document::default()).unwrap();
+        // A minimal browser build (shell + a top-level .wasm): the tunnel gate
+        // refuses to expose a folder that is not a build.
+        let build_dir = root.join("web-build");
+        std::fs::create_dir_all(&build_dir).unwrap();
+        std::fs::write(build_dir.join("index.html"), "<html>shell</html>").unwrap();
+        std::fs::write(build_dir.join("app-1234abcd.wasm"), b"wasm").unwrap();
         let fixture = Self {
             provider_dir: root.join("provider-storage"),
+            build_dir,
             root: root.clone(),
             drawing,
             store: LinkStore::at(root.join("data")),
@@ -70,6 +78,16 @@ impl Fixture {
         host
     }
 
+    /// The web config these tests publish with: the fake build above. The provider
+    /// kind is OpenTunnel; the injected fake (set in `host`) wins over the built one.
+    fn build_config(&self) -> crate::collab::web::WebConfig {
+        crate::collab::web::WebConfig {
+            static_dir: Some(self.build_dir.clone()),
+            provider: crate::collab::web_provider::ProviderKind::OpenTunnel,
+            ..Default::default()
+        }
+    }
+
     async fn started(
         &self,
         fake: &Arc<FakeProvider>,
@@ -77,6 +95,7 @@ impl Fixture {
     ) -> Arc<ServiceHost> {
         let host = self.host(fake);
         host.start().await.unwrap();
+        host.set_web_config(self.build_config()).await.unwrap();
         host.enable_web(&record.id).await.unwrap();
         host
     }
@@ -155,6 +174,7 @@ async fn a_restarted_service_reuses_the_same_tunnel_origin() {
     let fake2 = Arc::new(FakeProvider::new(fixture.provider_dir.clone()));
     let host2 = fixture.host(&fake2);
     host2.start().await.unwrap();
+    host2.set_web_config(fixture.build_config()).await.unwrap();
     let origin2 = wait_status(&host2, &record.id, "ready").await;
     assert_eq!(origin1, origin2, "route reuse across restart");
     host2.stop(STOP_WITHIN).await;
@@ -321,6 +341,211 @@ async fn the_real_sdk_teardown_is_server_first_and_local_removal_works() {
         "the profile folder is gone"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn provider_from_env_defaults_to_opentunnel_only_when_unset() {
+    assert_eq!(
+        ProviderKind::from_env_value(None).unwrap(),
+        ProviderKind::OpenTunnel,
+        "unset is the no-setup default"
+    );
+    assert_eq!(
+        ProviderKind::from_env_value(Some("opentunnel")).unwrap(),
+        ProviderKind::OpenTunnel
+    );
+    // An explicit off stays local-only, in every spelling the parser accepts.
+    for off in ["off", "none", ""] {
+        assert_eq!(
+            ProviderKind::from_env_value(Some(off)).unwrap(),
+            ProviderKind::Off,
+            "{off:?} is an explicit off"
+        );
+    }
+    assert!(ProviderKind::from_env_value(Some("bogus")).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_is_provisioned_until_the_first_explicit_publish() {
+    let (fixture, record) = Fixture::new("optin");
+    // A second, native-only link (no browser access at all).
+    let drawing2 = fixture.root.join("native.rune-canvas.json");
+    persistence::write_private(&drawing2, &Document::default()).unwrap();
+    let native_only = fixture
+        .store
+        .create(
+            &drawing2,
+            "Native",
+            AccessMode::ReadOnly,
+            Lifetime::OneDay,
+            8,
+            unix_now_ms(),
+        )
+        .unwrap();
+    let fake = Arc::new(FakeProvider::new(fixture.provider_dir.clone()));
+    // Browser access on (loopback), but never published.
+    let host = fixture.started(&fake, &record).await;
+    assert_eq!(fake.starts(), 0, "no tunnel attachment before Publish");
+    assert!(
+        !fixture.provider_dir.join("hostname").exists(),
+        "no provider profile is provisioned before Publish"
+    );
+    assert_eq!(host.view(&record.id).unwrap().web_status, "loopback");
+    assert_eq!(host.view(&native_only.id).unwrap().web_status, "off");
+
+    // The first explicit publish provisions automatically and attaches.
+    host.set_web_tunnel(&record.id, true).await.unwrap();
+    let origin = wait_status(&host, &record.id, "ready").await;
+    assert!(origin.starts_with("https://crtalo-"), "{origin}");
+    assert_eq!(fake.starts(), 1, "first publish attached exactly once");
+    assert!(
+        fixture.provider_dir.join("hostname").exists(),
+        "first publish provisioned the profile"
+    );
+    host.stop(STOP_WITHIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_shared_tunnel_serves_many_links_until_the_last_one_ends() {
+    let (fixture, a) = Fixture::new("shared");
+    let drawing_b = fixture.root.join("b.rune-canvas.json");
+    persistence::write_private(&drawing_b, &Document::default()).unwrap();
+    let b = fixture
+        .store
+        .create(
+            &drawing_b,
+            "B",
+            AccessMode::ReadOnly,
+            Lifetime::OneDay,
+            8,
+            unix_now_ms(),
+        )
+        .unwrap();
+    let fake = Arc::new(FakeProvider::new(fixture.provider_dir.clone()));
+    let host = fixture.started(&fake, &a).await;
+    host.enable_web(&b.id).await.unwrap();
+
+    // Two published drawings, one shared attachment and one origin.
+    host.set_web_tunnel(&a.id, true).await.unwrap();
+    let origin = wait_status(&host, &a.id, "ready").await;
+    host.set_web_tunnel(&b.id, true).await.unwrap();
+    assert_eq!(wait_status(&host, &b.id, "ready").await, origin);
+    assert_eq!(fake.starts(), 1, "the second publish reuses the one route");
+    assert_eq!(fake.shutdowns(), 0);
+    let url_a = host.web_url(&fixture.store.get(&a.id).unwrap());
+    let url_b = host.web_url(&fixture.store.get(&b.id).unwrap());
+    assert!(
+        url_a.starts_with(&origin) && url_b.starts_with(&origin),
+        "{url_a} {url_b}"
+    );
+    assert_ne!(url_a, url_b, "each link keeps its own secret fragment");
+
+    // Unpublishing one of two leaves the shared tunnel running for the other.
+    host.set_web_tunnel(&a.id, false).await.unwrap();
+    assert_eq!(fake.shutdowns(), 0, "still published through B");
+    assert_eq!(host.view(&b.id).unwrap().web_status, "ready");
+
+    // Pausing the last published link detaches; resuming re-attaches (same profile).
+    host.pause(&b.id).await.unwrap();
+    assert_eq!(fake.shutdowns(), 1, "last active publication ended");
+    assert_eq!(host.tunnel_origin(), None);
+    host.resume(&b.id).await.unwrap();
+    assert_eq!(wait_status(&host, &b.id, "ready").await, origin);
+    assert_eq!(fake.starts(), 2);
+
+    // Revoking one of two published links leaves the shared tunnel running.
+    host.set_web_tunnel(&a.id, true).await.unwrap();
+    wait_status(&host, &a.id, "ready").await;
+    host.revoke(&b.id).await.unwrap();
+    assert_eq!(fake.shutdowns(), 1, "revoking B did not detach A's tunnel");
+    assert_eq!(wait_status(&host, &a.id, "ready").await, origin);
+
+    // Disabling browser access on the last published link detaches it, and the
+    // stored opt-in is gone with it: re-enabling later must not silently republish.
+    host.disable_web(&a.id).await.unwrap();
+    assert_eq!(fake.shutdowns(), 2, "disable detached the tunnel");
+    assert_eq!(host.tunnel_origin(), None);
+    assert_eq!(
+        host.web_addr(),
+        None,
+        "no browser link left: listener closes"
+    );
+    assert!(
+        !fixture.store.get(&a.id).unwrap().web_tunnel,
+        "disable cleared the publish opt-in"
+    );
+
+    // Publish again explicitly, then let the last publication expire: teardown.
+    host.enable_web(&a.id).await.unwrap();
+    assert_eq!(
+        fake.starts(),
+        2,
+        "re-enabling browser access alone does not publish"
+    );
+    host.set_web_tunnel(&a.id, true).await.unwrap();
+    wait_status(&host, &a.id, "ready").await;
+    let path = fixture
+        .store
+        .root()
+        .join("share/links")
+        .join(format!("{}.json", a.id));
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    value["expires_unix_ms"] = serde_json::json!(1);
+    std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+    host.refresh().await.unwrap();
+    assert_eq!(host.view(&a.id).unwrap().status.label(), "expired");
+    assert_eq!(fake.shutdowns(), 3, "expiry detached the tunnel");
+    assert_eq!(host.tunnel_origin(), None);
+    host.stop(STOP_WITHIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publishing_without_a_browser_build_provisions_and_exposes_nothing() {
+    let (fixture, record) = Fixture::new("nobuild");
+    let fake = Arc::new(FakeProvider::new(fixture.provider_dir.clone()));
+    let host = fixture.host(&fake);
+    host.start().await.unwrap();
+    // Assets unavailable: no static build configured at all.
+    host.set_web_config(crate::collab::web::WebConfig {
+        static_dir: None,
+        provider: crate::collab::web_provider::ProviderKind::OpenTunnel,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    host.enable_web(&record.id).await.unwrap();
+    host.set_web_tunnel(&record.id, true).await.unwrap();
+
+    let view = host.view(&record.id).unwrap();
+    assert_eq!(view.web_status, "unavailable", "{view:?}");
+    assert_eq!(view.web_origin, None);
+    assert_eq!(host.tunnel_origin(), None);
+    assert_eq!(fake.starts(), 0, "nothing was attached");
+    assert!(
+        !fixture.provider_dir.join("hostname").exists(),
+        "nothing was provisioned"
+    );
+    // Loopback browser access and the native link are unaffected.
+    assert!(
+        host.web_addr().is_some(),
+        "the loopback listener still binds"
+    );
+    assert!(
+        host.endpoint_addr().is_some(),
+        "the native endpoint still binds"
+    );
+    let url = host.web_url(&fixture.store.get(&record.id).unwrap());
+    assert!(url.starts_with("/#v1."), "no made-up origin: {url}");
+    // The periodic recheck must not provision either.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fake.starts(), 0);
+
+    // When a build arrives, the same explicit publication attaches at once.
+    host.set_web_config(fixture.build_config()).await.unwrap();
+    wait_status(&host, &record.id, "ready").await;
+    assert_eq!(fake.starts(), 1);
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

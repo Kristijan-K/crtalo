@@ -7,9 +7,10 @@
 //! content: TLS terminates in the SDK process, the relay forwards ciphertext, and the
 //! browser still authenticates with its own fragment secret (`web.rs`).
 //!
-//! Opt-in is explicit and layered: the service is configured with a provider
-//! (`CRTALO_WEB_PROVIDER=opentunnel`, off by default), and each link opts in with
-//! `web_tunnel`. One isolated, durable Crtalo profile (`crtalo`, under the Crtalo data
+//! Opt-in is explicit and layered: the service defaults to a provider (OpenTunnel,
+//! no setup needed; `CRTALO_WEB_PROVIDER=off` turns it off for this service), and
+//! each link opts in with `web_tunnel` — nothing is provisioned or attached until a
+//! link is explicitly published. One isolated, durable Crtalo profile (`crtalo`, under the Crtalo data
 //! folder's `opentunnel/` storage, 0700 like the link records) serves every published
 //! link with one stable random hostname per installation.
 use std::future::Future;
@@ -31,7 +32,9 @@ const READY_TIMEOUT: Duration = Duration::from_secs(30);
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Which tunnel provider the service is configured to use. Off unless the owner opted in.
+/// Which tunnel provider the service is configured to use. The enum's own default is
+/// `Off` (a library/test host stays local-only until configured); the service layer
+/// maps an unset `CRTALO_WEB_PROVIDER` to `OpenTunnel` for no-setup publishing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProviderKind {
     #[default]
@@ -47,6 +50,17 @@ impl ProviderKind {
             other => Err(format!(
                 "web provider must be off or opentunnel, not {other:?}"
             )),
+        }
+    }
+
+    /// The provider for a `CRTALO_WEB_PROVIDER` value: unset means OpenTunnel (the
+    /// no-setup default, provisioned lazily on first explicit publish), while an
+    /// explicitly set value is parsed as before — `off`/`none`/`""` keep the
+    /// service local-only and anything else is refused by name.
+    pub fn from_env_value(value: Option<&str>) -> Result<Self, String> {
+        match value {
+            None => Ok(ProviderKind::OpenTunnel),
+            Some(text) => Self::parse(text),
         }
     }
 }

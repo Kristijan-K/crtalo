@@ -4439,6 +4439,59 @@ fn renew_is_offered_within_three_days_of_the_end_and_the_share_popover_says_so()
 }
 
 #[test]
+fn the_share_popover_offers_publish_even_before_any_provider_is_configured() {
+    // Fresh-install shape: the window knows nothing about tunnel providers or
+    // env setup. With browser access on, Publish is there and clickable, and the
+    // click is the explicit opt-in the service acts on.
+    let file = saved_drawing("publish");
+    let mut row = crate::app::share_links::fake::link(
+        "lnk_publish001",
+        &file.to_string_lossy(),
+        "active",
+        "active",
+        u64::MAX / 2,
+    );
+    row["web_enabled"] = serde_json::json!(true);
+    row["web_tunnel"] = serde_json::json!(false);
+    row["web_status"] = serde_json::json!("loopback");
+    let fake = crate::app::share_links::fake::Fake::new(true, vec![row]);
+    let mut rt = links_rt(&fake, Some(file));
+    rt.frame(0.02);
+    rt.update(|s, _| {
+        s.collab.role = Some(crate::app::collab::CollabRole::Guest(
+            crate::collab::client::GuestSession::detached(),
+        ));
+        s.collab.owner = true;
+        s.popover = Some(crate::app::Popover::Share);
+    });
+    rt.frame(0.02);
+    assert!(has(&rt, "share-web-tunnel"), "Publish is offered");
+    let texts = texts_of(&rt);
+    assert!(texts.iter().any(|t| t == "Publish via tunnel"), "{texts:?}");
+    click(&mut rt, "share-web-tunnel");
+    rt.frame(0.02);
+    assert_eq!(
+        fake.ops(),
+        vec![crate::app::share_links::LinkOp::SetWebTunnel {
+            id: "lnk_publish001".into(),
+            on: true,
+        }],
+        "clicking Publish is the explicit opt-in"
+    );
+    // A failure coming back (say, no browser build on the service) is shown in the
+    // popover itself, not hidden behind the dialog.
+    rt.update(|s, _| {
+        s.share_links.error = Some("browser tunnel unavailable: no browser build found".into());
+    });
+    rt.frame(0.02);
+    let texts = texts_of(&rt);
+    assert!(
+        texts.iter().any(|t| t.contains("no browser build found")),
+        "{texts:?}"
+    );
+}
+
+#[test]
 fn stop_all_pauses_every_link_from_the_dialog() {
     let file = saved_drawing("stopall");
     let rows = vec![crate::app::share_links::fake::link(
