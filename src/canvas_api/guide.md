@@ -60,7 +60,7 @@ Write only what was asked for, and do not name parts nobody asked to have named.
 - `await crtalo.ask({question, crops})` pauses a run; `script {resume: run, answer}` continues it (see `scripting.md`). A failed function changes nothing and lists every problem with its path; earlier functions may be kept — check `kept`/`rolled_back`.
 - Fix with `canvas.revise`, never draw over. `style` sets `font`, `font_size`, `align`, `text_color`, `corner_radius`, `route`, `dash`, `fill_angle`.
 - Every `canvas.look` returns a picture or an error; `crop` is `[x, y, w, h]`, `'drawing'`, `"page"`, `'all'`, an id or group (content crops include ink, rotation and labels).
-- `crtalo.export` `png`/`svg`/`pdf` crops to the drawing with a margin (`crop: "page"` = whole page; `camera: 'scenes'` for a scene tour via `canvas.scenes`). It returns the path. Video replays the drawing, not a screen recording; `show_tip` widens the crop for the pen. Narrated MP4/GIF: set scene `narration` and export `narration`/`subtitles`/`voice` (`crtalo.voices()` lists engines/voices). Headless draws editable art — `canvas.generate_image` is editor Ask AI only, and sharing a saved drawing is `crtalo.share.create({id})` in a service-level run (view-only default; web/tunnel opt-in).
+- `crtalo.export` returns the PNG/SVG/PDF path (default crop: drawing plus margin; `crop:'page'` for the whole page). Video replays strokes; `show_tip` shows the pen. For scene tours use `camera:'scenes'`, scene `narration` and export `subtitles`/`voice` (GIF is silent). Only Ask AI has `canvas.generate_image`. Share saved drawings via service-level `crtalo.share.create({id})` (view-only default). `web:true` alone is local; add `tunnel:true` only on explicit request to publish via OpenTunnel.
 
 ## Annotating
 

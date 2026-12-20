@@ -2,7 +2,7 @@
 
 Use this reference to get a drawing out of Crtalo: a picture, an SVG, a replay video or GIF, and where the files are. Each export is a service-level run, `return crtalo.export({id, format, ...})`, on the drawing's `id`. Copy from the `crtalo.export` and `crtalo.wait` programs at the end of the examples.
 
-A replay is reconstructed from the drawing's elements and recorded strokes. It is not a screen recording, a window capture or a recording of anyone's pointer or keyboard. An export renders the editable drawing itself (a PNG preview is a picture *of* the drawing, not a newly generated raster image): `canvas.generate_image` is available only to the editor Ask AI run, never to a headless chat, and sharing a saved drawing is `crtalo.share.create({id})` in a service-level run (view-only by default; browser guests always view-only, published only on explicit `tunnel: true`).
+A replay is reconstructed from the drawing's elements and recorded strokes. It is not a screen recording, a window capture or a recording of anyone's pointer or keyboard. An export renders the editable drawing itself (a PNG preview is a picture *of* the drawing, not a newly generated raster image): `canvas.generate_image` is available only to the editor Ask AI run, never to a headless chat, and sharing a saved drawing is `crtalo.share.create({id})` in a service-level run (view-only by default; browser guests always view-only and local-only until explicitly published with `tunnel: true` alongside `web: true` — OpenTunnel is available by default with zero setup, and nothing is exposed before that opt-in).
 
 ## Formats
 

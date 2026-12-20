@@ -873,8 +873,8 @@ Persistent Live Share links for that drawing, answered by the same service host 
 |---|---|
 | `id` (create, list, link and the stop calls) | The drawing's id, required. The drawing must be saved; an unknown id is refused before anything is created. |
 | `access` (create) | `view_only` (the default) or `can_edit`, the native guests' access. `can_edit` only when given explicitly, and a reused link's access is never changed: revoke it first (`revoke`), then create. |
-| `web` (create) | `true` enables the browser (web) link. Always view-only, whatever else is asked. |
-| `tunnel` (create) | `true` (with `web`) publishes the web address through the service's configured tunnel provider (OpenTunnel). off, and without a provider, there is no public address: `web_status` reads `unavailable`. |
+| `web` (create) | `true` enables the browser (web) link, served by the bundled viewer from the service's loopback listener. Always view-only, whatever else is asked; local only until `tunnel` is also `true`. |
+| `tunnel` (create) | `true` (with `web`) publishes the web address through OpenTunnel, which the service offers by default with zero setup — the UI's **Publish** is the same explicit opt-in, and nothing is exposed before it. With `CRTALO_WEB_PROVIDER=off` on the service, or when the tunnel cannot attach, there is no public address: `web_status` reads `unavailable`. All published drawings share the one host profile and hostname (each web link keeps its own separate secret); the tunnel disconnects once the last published link is unpublished, paused, expired or revoked, and the host computer must stay awake with the service running. |
 | `lifetime` (create) | `1d`, `7d` or `30d` (default). |
 | `label`, `max_guests` (create) | A link label, and the guest limit (1 to 64, default 8). Apply to a new link. |
 | `reuse` (create) | Default `true`: the drawing's one active link is answered again instead of a second one being made, so a retry is safe. `false` always creates a new link. |
@@ -883,7 +883,7 @@ Persistent Live Share links for that drawing, answered by the same service host 
 
 Answers describe the link: `link_id`, `drawing_id`, `label`, `access` (`view_only` or `can_edit`), `state`, `status`, `web_enabled`, `web_access` (always `view_only`), `web_tunnel`, `web_status` (`off`, `loopback`, `starting`, `ready` or `unavailable`), `web_origin`, `expires_unix_ms`, `lifetime_days`, `max_guests`, `rotation` and `participants`. Only `create` and `link` add the credentials, once: `link` (the native `crtalo://join/…` address) and `web_url` (the concrete browser address — a ready tunnel's `https://…` origin, a configured origin, or the loopback listener — or `null` while a tunnel is not ready, with a `hint` saying so). `list` and the stop replies never carry `link`, `web_url` or any secret. `create` also answers `reused`. `revoke` answers `{revoked, drawing_id}`. `disable_web` turns browser access off and forgets its secret; the native link keeps working.
 
-Example: `crtalo.share.create({id: '<drawing>', web: true, tunnel: true, wait_ms: 30000})` in a service-level run answers the native link and the public web link; `crtalo.share.link({id: '<drawing>', wait_ms: 30000})` retrieves the web address once the tunnel is ready.
+Example: `crtalo.share.create({id: '<drawing>', web: true, tunnel: true, wait_ms: 30000})` in a service-level run answers the native link and the public web link; `crtalo.share.link({id: '<drawing>', wait_ms: 30000})` retrieves the web address once the tunnel is ready. `web: true` without `tunnel: true` answers only the loopback address — local to the host computer. A drawing run refuses every mutating call above by name; run them in a service-level run.
 
 ### `crtalo.wait`
 
