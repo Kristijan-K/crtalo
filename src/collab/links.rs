@@ -61,34 +61,51 @@ impl Lifetime {
     }
 }
 
-/// The most a browser guest of this link may ever do (docs/next/web-share.md milestones B/D).
-/// It is a ceiling, not a grant by itself: a browser guest may edit only while the room itself
-/// is editable, the drawing needs no features it lacks, and this ceiling is `can_edit`.
-/// Missing in old records means browser access is off (`web_secret` absent).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What a browser guest of this link may do: view only. Browser editing was removed —
+/// there is exactly one variant. Records written while editing existed may carry
+/// `web_access: "can_edit"`; the hand-written `Deserialize` below reads that as
+/// `ViewOnly`, so a stored edit grant can never take effect again (and is dropped on
+/// the next write). Missing in older records means browser access is off
+/// (`web_secret` absent).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebAccess {
     #[default]
     ViewOnly,
-    CanEdit,
 }
 
 impl WebAccess {
     /// The word the APIs and the wire use.
     pub fn word(self) -> &'static str {
-        match self {
-            WebAccess::ViewOnly => "view_only",
-            WebAccess::CanEdit => "can_edit",
-        }
+        "view_only"
     }
 
-    /// Reads `view_only` or `can_edit`.
+    /// Reads `view_only`. `can_edit` is refused explicitly: browser editing no
+    /// longer exists, whatever a stored record or a crafted request claims.
     pub fn parse(text: &str) -> Result<Self, String> {
         match text {
             "view_only" => Ok(WebAccess::ViewOnly),
-            "can_edit" => Ok(WebAccess::CanEdit),
-            other => Err(format!(
-                "web access must be view_only or can_edit, not {other:?}"
+            "can_edit" => {
+                Err("browser guests are view-only; browser editing has been removed".into())
+            }
+            other => Err(format!("web access must be view_only, not {other:?}")),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for WebAccess {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let text = String::deserialize(deserializer)?;
+        match text.as_str() {
+            // A stored edit grant from before browser editing was removed reads as
+            // view-only: fail closed, never honour it.
+            "view_only" | "can_edit" => Ok(WebAccess::ViewOnly),
+            other => Err(serde::de::Error::unknown_variant(
+                Box::leak(other.to_owned().into_boxed_str()),
+                &["view_only"],
             )),
         }
     }
@@ -162,8 +179,7 @@ pub struct LinkRecord {
     /// and never printed (see the `Debug` impl) or put in a list reply.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "opt_b64_32")]
     pub web_secret: Option<[u8; 32]>,
-    /// The browser permission ceiling. Effective browser access also needs the room itself
-    /// to be editable (see [`WebAccess`]).
+    /// Always view-only (see [`WebAccess`]); a stored legacy edit grant reads as this.
     #[serde(default, skip_serializing_if = "web_access_is_default")]
     pub web_access: WebAccess,
     /// Bumped when the web secret is created, rotated or cleared, so a session admitted
@@ -174,11 +190,9 @@ pub struct LinkRecord {
     /// provider (milestone C). Off by default; the native link is unaffected either way.
     #[serde(default, skip_serializing_if = "is_false")]
     pub web_tunnel: bool,
-    /// Bumped whenever browser edit privilege is revoked at the record level (ceiling
-    /// lowered, room made view-only, credential rotated/cleared). A browser session holds
-    /// the epoch it joined under; once it differs, that session can never edit again, even
-    /// if the ceiling and room are later raised — a fresh web link (new secret) is required
-    /// before editing is restored (milestone D).
+    /// Legacy edit-grant epoch from when browser editing existed. Kept so records
+    /// written then still read; nothing bumps or consults it any more. Browser guests
+    /// are always view-only, whatever this holds.
     #[serde(default, skip_serializing_if = "u64_is_zero")]
     pub web_edit_epoch: u64,
 }
@@ -387,36 +401,20 @@ impl LinkStore {
 
     pub fn set_access(&self, id: &str, access: AccessMode) -> Result<LinkRecord, String> {
         self.update(id, |record| {
-            let was = record.access;
             record.access = access;
-            match (was, access) {
-                // Downgrading the room revokes every outstanding browser edit grant.
-                (_, AccessMode::ReadOnly) => {
-                    record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
-                }
-                // Raising the room must not upgrade a previously distributed web link:
-                // with an edit ceiling already in place, the credential rotates so only a
-                // freshly issued web link can edit (milestone D).
-                (AccessMode::ReadOnly, AccessMode::ReadWrite)
-                    if record.web_enabled() && record.web_access == WebAccess::CanEdit =>
-                {
-                    rotate_web_credential(record);
-                }
-                _ => {}
-            }
             Ok(())
         })
     }
 
-    /// Turns browser access on with a fresh independent secret and the given ceiling.
-    /// Enabling an already-enabled link rotates the secret, so an old browser URL stops
-    /// working the moment it is re-enabled. The native secret is untouched.
-    pub fn enable_web(&self, id: &str, access: WebAccess) -> Result<LinkRecord, String> {
+    /// Turns browser access on with a fresh independent secret. Browser guests are
+    /// always view-only. Enabling an already-enabled link rotates the secret, so an old
+    /// browser URL stops working the moment it is re-enabled. The native secret and the
+    /// native room access are untouched.
+    pub fn enable_web(&self, id: &str) -> Result<LinkRecord, String> {
         self.update(id, |record| {
             record.web_secret = Some(random_secret());
-            record.web_access = access;
+            record.web_access = WebAccess::ViewOnly;
             record.web_generation = record.web_generation.saturating_add(1);
-            record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
             Ok(())
         })
     }
@@ -428,7 +426,6 @@ impl LinkStore {
             record.web_secret = None;
             record.web_access = WebAccess::ViewOnly;
             record.web_generation = record.web_generation.saturating_add(1);
-            record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
             Ok(())
         })
     }
@@ -441,27 +438,6 @@ impl LinkStore {
                 return Err("Browser access is not enabled for this link".into());
             }
             rotate_web_credential(record);
-            Ok(())
-        })
-    }
-
-    /// Changes the browser permission ceiling. Lowering it revokes every outstanding
-    /// browser edit grant (epoch bump). Raising it to `can_edit` while browser access is
-    /// on rotates the web secret: a previously distributed viewer URL must never gain
-    /// edit rights, so editing after an escalation always needs the freshly issued URL.
-    pub fn set_web_access(&self, id: &str, access: WebAccess) -> Result<LinkRecord, String> {
-        self.update(id, |record| {
-            let was = record.web_access;
-            record.web_access = access;
-            match (was, access) {
-                (WebAccess::CanEdit, WebAccess::ViewOnly) => {
-                    record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
-                }
-                (WebAccess::ViewOnly, WebAccess::CanEdit) if record.web_enabled() => {
-                    rotate_web_credential(record);
-                }
-                _ => {}
-            }
             Ok(())
         })
     }
@@ -730,7 +706,6 @@ fn random_secret() -> [u8; 32] {
 fn rotate_web_credential(record: &mut LinkRecord) {
     record.web_secret = Some(random_secret());
     record.web_generation = record.web_generation.saturating_add(1);
-    record.web_edit_epoch = record.web_edit_epoch.saturating_add(1);
 }
 
 fn new_id() -> String {
@@ -1557,9 +1532,9 @@ mod tests {
         let rec = f.create();
         let native_secret = rec.secret;
 
-        let enabled = f.store.enable_web(&rec.id, WebAccess::CanEdit).unwrap();
+        let enabled = f.store.enable_web(&rec.id).unwrap();
         assert!(enabled.web_enabled());
-        assert_eq!(enabled.web_access, WebAccess::CanEdit);
+        assert_eq!(enabled.web_access, WebAccess::ViewOnly);
         assert_eq!(enabled.web_generation, 1);
         assert_eq!(
             enabled.secret, native_secret,
@@ -1580,8 +1555,8 @@ mod tests {
         assert_ne!(rotated.web_secret, enabled.web_secret);
         assert_ne!(rotated.web_fragment(), enabled.web_fragment());
 
-        // Re-enabling rotates too, and sets the ceiling.
-        let reenabled = f.store.enable_web(&rec.id, WebAccess::ViewOnly).unwrap();
+        // Re-enabling rotates too.
+        let reenabled = f.store.enable_web(&rec.id).unwrap();
         assert_eq!(reenabled.web_generation, 3);
         assert_ne!(reenabled.web_secret, rotated.web_secret);
         assert_eq!(reenabled.web_access, WebAccess::ViewOnly);
@@ -1594,50 +1569,31 @@ mod tests {
             f.store.rotate_web(&rec.id).is_err(),
             "nothing to rotate while off"
         );
-
-        let ceiling = f.store.set_web_access(&rec.id, WebAccess::CanEdit).unwrap();
-        assert_eq!(ceiling.web_access, WebAccess::CanEdit);
-        assert_eq!(
-            ceiling.web_generation, 4,
-            "the ceiling alone is not a new credential"
-        );
     }
 
     #[test]
-    fn escalation_rotates_the_web_credential_and_downgrades_bump_the_edit_epoch() {
+    fn a_stored_edit_grant_reads_as_view_only_and_cannot_be_reparsed() {
         let f = Fixture::new();
         let rec = f.create();
-        let enabled = f.store.enable_web(&rec.id, WebAccess::ViewOnly).unwrap();
-        let epoch0 = enabled.web_edit_epoch;
-        let secret0 = enabled.web_secret;
-        let generation0 = enabled.web_generation;
-
-        // Raising the ceiling rotates the credential (fresh invitation required) …
-        let raised = f.store.set_web_access(&rec.id, WebAccess::CanEdit).unwrap();
-        assert_ne!(raised.web_secret, secret0);
-        assert_eq!(raised.web_generation, generation0 + 1);
-        assert!(raised.web_edit_epoch > epoch0);
-
-        // … lowering it only revokes grants (epoch), keeping the credential.
-        let lowered = f
-            .store
-            .set_web_access(&rec.id, WebAccess::ViewOnly)
-            .unwrap();
-        assert_eq!(lowered.web_secret, raised.web_secret);
-        assert_eq!(lowered.web_generation, raised.web_generation);
-        assert!(lowered.web_edit_epoch > raised.web_edit_epoch);
-
-        // Room downgrade revokes; room re-raise with an edit ceiling rotates again.
-        let room_ro = f.store.set_access(&rec.id, AccessMode::ReadOnly).unwrap();
-        assert!(room_ro.web_edit_epoch > lowered.web_edit_epoch);
-        let ceiling = f.store.set_web_access(&rec.id, WebAccess::CanEdit).unwrap();
-        assert_ne!(ceiling.web_secret, room_ro.web_secret, "re-raise rotated");
-        let room_rw = f.store.set_access(&rec.id, AccessMode::ReadWrite).unwrap();
-        assert_ne!(
-            room_rw.web_secret, ceiling.web_secret,
-            "room re-raise rotated"
+        let enabled = f.store.enable_web(&rec.id).unwrap();
+        // A record written while browser editing existed carries the edit grant as
+        // text; reading it back must fail closed to view-only, never honour it.
+        let path = f.record_file(&rec.id);
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        value["web_access"] = serde_json::json!("can_edit");
+        value["web_edit_epoch"] = serde_json::json!(7);
+        std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+        let read_back = f.store.get(&rec.id).unwrap();
+        assert!(read_back.web_enabled());
+        assert_eq!(read_back.web_access, WebAccess::ViewOnly);
+        assert_eq!(
+            read_back.web_secret, enabled.web_secret,
+            "the credential itself is kept"
         );
-        assert!(room_rw.web_edit_epoch > ceiling.web_edit_epoch);
+        assert_eq!(read_back.web_edit_epoch, 7, "the legacy field still reads");
+        assert!(WebAccess::parse("can_edit").is_err(), "no new edit grants");
+        assert_eq!(WebAccess::parse("view_only").unwrap(), WebAccess::ViewOnly);
     }
 
     #[test]

@@ -1475,7 +1475,6 @@ struct ShareCreate {
 struct SharePatch {
     state: Option<String>,
     access: Option<String>,
-    web_access: Option<String>,
     web_tunnel: Option<bool>,
     label: Option<String>,
     max_guests: Option<u32>,
@@ -1483,10 +1482,8 @@ struct SharePatch {
 
 #[derive(Default, Deserialize)]
 struct ShareWebEnable {
-    /// `view_only` (the default) or `can_edit`: the browser ceiling. Effective browser
-    /// editing also needs the room itself to be editable.
-    access: Option<String>,
     /// Publish the browser address through the tunnel provider (explicit opt-in).
+    /// Browser guests are always view-only; there is no access field any more.
     tunnel: Option<bool>,
 }
 
@@ -1609,9 +1606,6 @@ async fn share_patch(
         Ok(req) => req,
         Err(e) => return share_failed(e.to_string()),
     };
-    // An escalation (room or ceiling raised into edit rights) rotates the web credential;
-    // the reply then carries the fresh `web_url`, like enable/rotate do.
-    let generation_before = s.share.store().get(&id).map(|r| r.web_generation).ok();
     let step: Result<(), String> = async {
         if let Some(label) = &req.label {
             s.share.set_label(&id, label)?;
@@ -1622,10 +1616,6 @@ async fn share_patch(
         if let Some(text) = &req.access {
             let access = crate::collab::service_host::parse_access(text)?;
             s.share.set_access(&id, access)?;
-        }
-        if let Some(text) = &req.web_access {
-            let access = crate::collab::links::WebAccess::parse(text)?;
-            s.share.set_web_access(&id, access)?;
         }
         if let Some(on) = req.web_tunnel {
             s.share.set_web_tunnel(&id, on).await?;
@@ -1644,25 +1634,7 @@ async fn share_patch(
     }
     .await;
     match step {
-        Ok(()) => {
-            let rotated = s
-                .share
-                .store()
-                .get(&id)
-                .map(|record| {
-                    generation_before.is_some_and(|before| before != record.web_generation)
-                        && record.web_enabled()
-                })
-                .unwrap_or(false);
-            if rotated {
-                match s.share.store().get(&id) {
-                    Ok(record) => share_web_reply(&s, &id, s.share.web_url(&record)),
-                    Err(e) => share_failed(e),
-                }
-            } else {
-                share_view_reply(&s, &id)
-            }
-        }
+        Ok(()) => share_view_reply(&s, &id),
         Err(e) => share_failed(e),
     }
 }
@@ -1712,14 +1684,7 @@ async fn share_web_enable(
             Err(e) => return share_failed(e.to_string()),
         }
     };
-    let access = match req.access.as_deref() {
-        None => crate::collab::links::WebAccess::ViewOnly,
-        Some(text) => match crate::collab::links::WebAccess::parse(text) {
-            Ok(access) => access,
-            Err(e) => return share_failed(e),
-        },
-    };
-    match s.share.enable_web(&id, access).await {
+    match s.share.enable_web(&id).await {
         Ok((_, _)) => {
             if req.tunnel == Some(true)
                 && let Err(e) = s.share.set_web_tunnel(&id, true).await

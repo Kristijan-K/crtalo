@@ -3,7 +3,7 @@
 //! (profile storage and teardown semantics) — no public connection is made.
 use super::*;
 use crate::collab::client::{ClientEvent, Dial, GuestSession};
-use crate::collab::links::{Lifetime, LinkStore, WebAccess};
+use crate::collab::links::{Lifetime, LinkStore};
 use crate::collab::protocol::ControlMsg;
 use crate::collab::service_host::{ServiceHost, Timing};
 use crate::collab::{AccessMode, SyncDelta, unix_now_ms};
@@ -77,9 +77,7 @@ impl Fixture {
     ) -> Arc<ServiceHost> {
         let host = self.host(fake);
         host.start().await.unwrap();
-        host.enable_web(&record.id, WebAccess::ViewOnly)
-            .await
-            .unwrap();
+        host.enable_web(&record.id).await.unwrap();
         host
     }
 }
