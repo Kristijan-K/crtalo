@@ -137,6 +137,14 @@ pub struct Settings {
     pub shape_recents: Vec<String>,
     /// How inserted icon shapes are drawn: a faithful picture or hand-drawn ink.
     pub icon_look: IconLook,
+    /// Whether the window scans the home folders for Crtalo projects in the background at
+    /// launch (and on demand). On by default. See `app/projects.rs` and Settings > Files.
+    #[serde(default = "default_true")]
+    pub project_scan_enabled: bool,
+    /// The folders the project scan looks under, as typed (`~` is home). An empty list means
+    /// the defaults (`~/dev`, `~/Documents`, `~/Desktop`).
+    #[serde(default = "default_scan_roots")]
+    pub project_scan_roots: Vec<String>,
     /// Voice engine for narrated videos. Per machine, never saved in drawings. Boxed so `Settings`
     /// stays small in every state and async future that carries it.
     #[serde(default)]
@@ -211,6 +219,12 @@ pub enum IconLook {
 fn default_true() -> bool {
     true
 }
+fn default_scan_roots() -> Vec<String> {
+    crate::app::projects::DEFAULT_SCAN_ROOTS
+        .iter()
+        .map(|r| r.to_string())
+        .collect()
+}
 fn default_interface_scale() -> f32 {
     1.0
 }
@@ -239,6 +253,8 @@ impl Default for Settings {
             shape_favourites: Vec::new(),
             shape_recents: Vec::new(),
             icon_look: IconLook::Picture,
+            project_scan_enabled: true,
+            project_scan_roots: default_scan_roots(),
             voice: Box::default(),
         }
     }

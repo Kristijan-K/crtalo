@@ -14,8 +14,9 @@ const BAR_W: f32 = 800.0;
 /// A replay that follows scenes also has the Draw and Slides chip, so its bar is wider.
 const BAR_W_SCENES: f32 = 980.0;
 const PAD: f32 = 12.0;
-/// Where the view controls at the bottom left end (zoom, undo, Layers, Map), so the bar clears them.
-const VIEW_CONTROLS_EDGE: f32 = 400.0;
+/// Where the view controls at the bottom left end (zoom, undo, Layers, Projects, Map), so the
+/// bar clears them.
+const VIEW_CONTROLS_EDGE: f32 = 454.0;
 /// The gap kept between a bar beside the view controls and the window's right edge.
 const RIGHT_MARGIN: f32 = 20.0;
 /// A narrow window: the bar keeps this much clear on each side, at most NARROW_MAX wide.

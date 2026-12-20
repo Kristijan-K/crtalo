@@ -647,6 +647,9 @@ pub(super) fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(
     if let Some(previous) = previous {
         remove_old_baseline(dir, &previous, stored.revision);
     }
+    // A project drawing (in .crtalo/drawings) joins the editor's project index, so the
+    // Projects explorer and Ctrl+O find agent-made projects without a scan. Best-effort.
+    crate::app::projects::register_drawing_file(&path);
     Ok(())
 }
 

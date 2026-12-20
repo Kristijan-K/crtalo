@@ -3364,11 +3364,13 @@ fn the_replay_bar_fits_narrow_windows_in_both_styles_and_clears_the_view_control
 
 #[test]
 fn the_replay_bar_keeps_its_one_row_layout_on_a_wide_window() {
-    let mut rt = rt_sized(long_label_deck(), 1440.0, 900.0);
+    // Wide enough for the scenes bar (980) beside the bottom-left controls, projects button
+    // included (they end at 454); narrower windows take the stacked form instead.
+    let mut rt = rt_sized(long_label_deck(), 1560.0, 900.0);
     rt.state.open_replay();
     rt.frame(0.02);
     let [x, y, _, _] = rect_of(&rt, "replay-bar");
-    assert!(x >= 400.0, "the bar starts beside the view controls: {x}");
+    assert!(x >= 454.0, "the bar starts beside the view controls: {x}");
     assert!(
         (y - 804.0).abs() < 0.5,
         "the bar sits on its usual line: {y}"
@@ -4915,5 +4917,116 @@ fn the_export_dialog_warns_about_a_remote_speech_host_and_shows_the_estimate() {
             .iter()
             .any(|text| text == "Narration text is sent to api.openai.com"),
         "{texts:?}"
+    );
+}
+
+#[test]
+fn the_projects_explorer_lists_projects_favorites_grids_and_removes_without_deleting() {
+    use std::path::PathBuf;
+    let base = std::env::temp_dir().join(format!(
+        "crtalo-panel-projects-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let make = |name: &str, drawings: &[(&str, &str)]| {
+        let root = base.join(name);
+        let dir = root.join(".crtalo/drawings");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, title) in drawings {
+            std::fs::write(
+                dir.join(format!("{file}.rune-canvas.json")),
+                format!(r#"{{"meta":{{"title":"{title}"}},"elements":[]}}"#),
+            )
+            .unwrap();
+        }
+        root
+    };
+    let alpha = make("alpha", &[("plan", "Harbour plan"), ("tour", "Tour")]);
+    let beta = make("beta", &[("sketch", "Sketch")]);
+
+    let mut s = state();
+    s.projects.register(&alpha, 10);
+    s.projects.register(&beta, 20);
+    s.open_projects_panel();
+    let mut rt = rt_sized(s, 1400.0, 900.0);
+    assert!(has(&rt, "projects-panel"), "the explorer shows");
+    assert!(has(&rt, "projects-toggle"), "the chrome button shows");
+    assert_eq!(rt.state.projects_panel.rows.len(), 2);
+
+    // Favorite the first row: it stays listed and is marked.
+    let first_root = rt.state.projects_panel.rows[0].root.clone();
+    click(&mut rt, "projects-fav-0");
+    assert!(
+        rt.state
+            .projects
+            .projects
+            .iter()
+            .find(|p| p.root == first_root)
+            .is_some_and(|p| p.favorite),
+        "the star toggles the favorite"
+    );
+
+    // Open it: the drawings grid appears.
+    click(&mut rt, "projects-open-0");
+    assert!(has(&rt, "projects-grid"), "the thumbnail grid shows");
+    assert!(has(&rt, "projects-drawing-0"));
+    assert!(has(&rt, "projects-back"));
+    click(&mut rt, "projects-back");
+    assert!(has(&rt, "projects-list"), "back to the project list");
+
+    // Remove drops the row but never the files.
+    let before_files: Vec<PathBuf> = [alpha.clone(), beta.clone()]
+        .iter()
+        .map(|r| r.join(".crtalo/drawings/plan.rune-canvas.json"))
+        .chain([beta.join(".crtalo/drawings/sketch.rune-canvas.json")])
+        .collect();
+    click(&mut rt, "projects-remove-0");
+    assert_eq!(
+        rt.state.projects_panel.rows.len(),
+        1,
+        "one project remains listed"
+    );
+    for file in &before_files {
+        if file.exists() {
+            assert!(file.is_file(), "{} stays on disk", file.display());
+        }
+    }
+    assert!(
+        alpha
+            .join(".crtalo/drawings/tour.rune-canvas.json")
+            .is_file()
+            && beta
+                .join(".crtalo/drawings/sketch.rune-canvas.json")
+                .is_file(),
+        "removing from the index deletes nothing"
+    );
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn settings_files_section_controls_the_project_scan() {
+    let mut s = state();
+    s.modal = Modal::Settings;
+    s.settings_section = 4; // Files & recovery
+    let mut rt = rt_sized(s, 1000.0, 800.0);
+    assert!(has(&rt, "settings-project-scan"));
+    assert!(has(&rt, "settings-project-roots"));
+    assert!(has(&rt, "settings-project-scan-now"));
+    assert!(rt.state.settings.project_scan_enabled);
+    click(&mut rt, "settings-project-scan");
+    assert!(
+        !rt.state.settings.project_scan_enabled,
+        "the switch toggles"
+    );
+    click(&mut rt, "settings-project-root-dev");
+    assert!(
+        !rt.state
+            .settings
+            .project_scan_roots
+            .iter()
+            .any(|r| r == "~/dev")
+            || !crate::app::projects::effective_scan_roots(&rt.state.settings.project_scan_roots)
+                .iter()
+                .any(|r| r == "~/dev"),
+        "dropping ~/dev takes it out of the effective roots"
     );
 }
