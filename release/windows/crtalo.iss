@@ -37,6 +37,9 @@ Name: "addtopath"; Description: "Add Crtalo to your user PATH (for running crtal
 [Files]
 Source: "..\..\target\release\crtalo.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\target\release\crtalo-cli.exe"; DestDir: "{app}"; DestName: "crtalo.com"; Flags: ignoreversion
+; The browser viewer the service serves: web/index.html plus its wasm and assets,
+; installed beside crtalo.exe where the service looks for it (<exe>/web).
+Source: "..\..\target\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{userprograms}\Crtalo"; Filename: "{app}\crtalo.exe"

@@ -135,6 +135,21 @@ pub fn keep_previous(
         let _ = fs::remove_file(&staging);
         return Err(e);
     }
+    // The viewer that belongs to this build rides beside the kept program, so a rollback
+    // (which runs this build's own installer) reinstalls the matching viewer instead of
+    // serving the newer build's. It is looked for where this build installed it (the data
+    // folder on a default Linux layout, the bundle's Resources on macOS), and beside the
+    // program for older layouts. Best effort: a kept build without its viewer still rolls
+    // back, it just leaves the currently installed viewer in place.
+    let viewer = match super::bundle_root(binary) {
+        Some(bundle) => Some(bundle.join("Contents/Resources/web")),
+        None => super::viewer_install_dir(dirs),
+    }
+    .filter(|dir| super::is_viewer_build_dir(dir))
+    .or_else(|| super::find_viewer_assets(binary));
+    if let Some(viewer) = viewer {
+        let _ = super::copy_viewer_dir(&viewer, &folder.join("web"));
+    }
     let build = PreviousBuild {
         version: version.to_string(),
         commit: commit.to_string(),

@@ -1592,6 +1592,10 @@ fn extract_release_asset(archive: &Path, extract: &Path, exec: &dyn Exec) -> Ste
         let copy_result = fs::copy(&app_bin, &dest)
             .map(|_| ())
             .map_err(|e| format!("Could not read {}: {e}", app_bin.display()));
+        // The viewer in the bundle's Resources rides along beside the extracted program,
+        // where the new build's installer looks for it. An older DMG without one copies
+        // nothing and still updates.
+        let web_result = copy_dmg_web_viewer(&mount, extract);
         let _ = exec.run(
             "hdiutil",
             &[
@@ -1604,6 +1608,7 @@ fn extract_release_asset(archive: &Path, extract: &Path, exec: &dyn Exec) -> Ste
             &mut |_| {},
         );
         copy_result?;
+        web_result?;
         set_executable(&dest)?;
     } else {
         return Err(format!("Unsupported release archive format: {name}").into());
@@ -1616,6 +1621,21 @@ fn extract_release_asset(archive: &Path, extract: &Path, exec: &dyn Exec) -> Ste
         )
         .into()
     })
+}
+
+/// Copies the browser viewer from a mounted DMG's app bundle to `extract/web`, beside the
+/// extracted program. A bundle with no viewer build (an older release) is not an error: the
+/// update proceeds exactly as it did before the viewer shipped, simply without one.
+fn copy_dmg_web_viewer(mount: &Path, extract: &Path) -> Result<(), String> {
+    let viewer = mount
+        .join("Crtalo.app")
+        .join("Contents")
+        .join("Resources")
+        .join("web");
+    if !super::is_viewer_build_dir(&viewer) {
+        return Ok(());
+    }
+    super::copy_viewer_dir(&viewer, &extract.join("web"))
 }
 
 fn find_extracted_binary(dir: &Path, wanted: &str) -> Option<PathBuf> {

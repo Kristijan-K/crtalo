@@ -99,6 +99,8 @@ Both build a release version of Crtalo and hand it to `crtalo install`, which co
 
 `bin/install --skip-integration` installs the program alone. Other flags go to `crtalo install`; [Command line](cli.md) lists them.
 
+Both also build the browser viewer fresh (`scripts/web-build.sh` into `target/web`) before the native build, and `crtalo install` copies it beside the installed program (`~/.local/share/crtalo/web` on Linux by default, `Contents/Resources/web` inside the app bundle on macOS, beside `crtalo.exe` on Windows), where the background service serves it with nothing more to set up. The first viewer build also installs what it needs: the `wasm32-unknown-unknown` Rust target (through rustup) and `wasm-bindgen-cli` at the version in `Cargo.lock` (a one-off of a few minutes; set `CRTALO_WEB_BUILD_NO_SETUP=1` to have the script refuse and print the commands instead). To skip the viewer rebuild, set `CRTALO_SKIP_WEB_VIEWER=1`: a viewer already in `target/web` is then installed only if it is still fresh, otherwise the install warns and leaves any installed viewer in place.
+
 ## Development loop
 
 Build and run a debug build:
@@ -141,6 +143,8 @@ The repository does not cross-compile between operating systems. Each platform i
 - **Linux:** `ubuntu-22.04`, native x86_64. The tarball is `crtalo-<version>-linux-x86_64.tar.gz`, and it needs glibc 2.35 or newer.
 - **macOS:** a `macos-15-intel` runner builds both `aarch64-apple-darwin` and `x86_64-apple-darwin`, and packages each as a DMG. The app bundle is ad-hoc signed (`codesign --sign -`), not notarised.
 - **Windows:** `windows-latest`, native x86_64. Inno Setup builds the per-user `Crtalo-Setup-<version>-x86_64.exe`; the workflow also makes a portable `crtalo-<version>-windows-x86_64.zip`.
+
+Every job also builds the browser viewer fresh from the tag (`scripts/web-build.sh`) and packs it with the program: `web/` beside `crtalo` in the Linux tarball, `Contents/Resources/web` in each macOS app bundle, and `web/` in both the Windows portable zip and the Setup install, so a release never ships without it and nothing is downloaded when it is installed or updated. `release/validate-assets.py` checks that each archive carries it.
 
 There is no test CI. The test suite runs on Linux before every merge, and the release workflow only builds. Nobody runs macOS or Windows locally before a release, so window, GPU, file dialog and service behaviour there is unconfirmed. See [Current limitations](limitations.md).
 
