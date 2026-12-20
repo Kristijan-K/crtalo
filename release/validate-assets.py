@@ -8,14 +8,19 @@ Checks, without any network access:
 * The expected asset set for the version (Linux tarball, both macOS DMGs,
   Windows portable zip and Setup exe, install.sh, install.ps1, skill.md)
   is complete when a version is known.
+* Browser viewer: every archive carries the wasm viewer the service
+  serves with no extra setup -- web/index.html plus a .wasm in the
+  Linux tarball and the Windows zip, and Contents/Resources/web in the
+  macOS app bundle. A release set without it fails here. (Older release
+  archives have none; installers and the updater still accept those.)
 * Linux tarball: crtalo and install.sh sit in the stage folder and carry
   executable bits; crtalo is an ELF64 x86_64 binary whose required glibc
   version (from its GNU verneed entries, with a string scan as a fallback)
   does not exceed the floor.
-* Windows portable zip: exactly crtalo.exe and crtalo.com, both PE32+
-  for machine AMD64. The Setup exe only has to be a PE image: Inno Setup
-  bootstraps are 32-bit even for a 64-bit install, and the check says
-  which one it found.
+* Windows portable zip: crtalo.exe and crtalo.com, both PE32+ for
+  machine AMD64, plus the viewer's web/ files and nothing else. The
+  Setup exe only has to be a PE image: Inno Setup bootstraps are 32-bit
+  even for a 64-bit install, and the check says which one it found.
 * macOS DMGs: on any OS the koly trailer of the disk image is checked.
   On macOS the image is also verified and mounted read-only, and the app
   bundle is checked (Info.plist, executable bit, Mach-O architecture
@@ -265,6 +270,22 @@ def check_elf(name: str, data: bytes, floor: tuple[int, int], report: Report) ->
         )
 
 
+def check_viewer(label: str, names, report: Report) -> None:
+    """The browser viewer shipped with the program: web/index.html plus a .wasm under web/."""
+    norm = ["/" + name.replace("\\", "/").lstrip("./") for name in names]
+    has_index = any(name.endswith("/web/index.html") for name in norm)
+    has_wasm = any(name.endswith(".wasm") and "/web/" in name for name in norm)
+    if has_index and has_wasm:
+        report.ok(f"{label}: browser viewer", "web/index.html plus a .wasm under web/")
+    else:
+        missing = []
+        if not has_index:
+            missing.append("web/index.html")
+        if not has_wasm:
+            missing.append("a .wasm under web/")
+        report.fail(f"{label}: browser viewer", f"missing {', '.join(missing)}")
+
+
 def check_linux_tarball(path: Path, version: str | None, floor, report: Report) -> None:
     label = path.name
     try:
@@ -287,6 +308,7 @@ def check_linux_tarball(path: Path, version: str | None, floor, report: Report) 
                 report.ok(label, f"{needed} is executable (mode {member.mode:04o})")
             else:
                 report.fail(label, f"{needed} lacks the owner executable bit (mode {member.mode:04o})")
+        check_viewer(label, [member.name for member in members], report)
         binary = by_name.get("crtalo")
         if binary is not None:
             extracted = archive.extractfile(binary)
@@ -330,8 +352,16 @@ def check_windows_zip(path: Path, report: Report) -> None:
     with archive:
         names = [i.filename for i in archive.infolist() if not i.is_dir()]
         expected = {"crtalo.exe", "crtalo.com"}
-        if set(names) != expected:
-            report.fail(label, f"expected exactly {sorted(expected)}, found {sorted(names)}")
+        unexpected = sorted(
+            name for name in names
+            if name not in expected and not name.replace("\\", "/").startswith("web/")
+        )
+        if unexpected:
+            report.fail(label, f"unexpected entries {unexpected}; found {sorted(names)}")
+        missing = sorted(expected - set(names))
+        if missing:
+            report.fail(label, f"missing {missing}; found {sorted(names)}")
+        check_viewer(label, names, report)
         for filename in sorted(expected & set(names)):
             size = archive.getinfo(filename).file_size
             if size == 0:
@@ -440,6 +470,16 @@ def check_dmg_on_macos(path: Path, version: str | None, want_arch: str, report: 
                 report.fail(f"{label}: Info.plist", "; ".join(problems))
             else:
                 report.ok(f"{label}: Info.plist", "executable, version and icon agree")
+
+            viewer = app / "Contents" / "Resources" / "web"
+            if (viewer / "index.html").is_file() and any(
+                entry.suffix.lower() == ".wasm" for entry in viewer.iterdir()
+            ):
+                report.ok(f"{label}: bundle browser viewer",
+                          "Contents/Resources/web holds index.html plus a .wasm")
+            else:
+                report.fail(f"{label}: bundle browser viewer",
+                            "Contents/Resources/web has no index.html + .wasm")
 
             arch = macho_arch(binary.read_bytes()[:64 * 1024])
             if arch == want_arch:
@@ -689,6 +729,8 @@ def build_synthetic(directory: Path, version: str = "9.9.9") -> None:
         for name, payload in (
             ("crtalo", make_elf("GLIBC_2.35")),
             ("install.sh", b"#!/bin/sh\necho hi\n"),
+            ("web/index.html", b"<title>Crtalo</title>\n"),
+            ("web/app_bg.wasm", b"\0asm synthetic"),
         ):
             info = tarfile.TarInfo(f"{stage}/{name}")
             info.size = len(payload)
@@ -698,6 +740,8 @@ def build_synthetic(directory: Path, version: str = "9.9.9") -> None:
     with zipfile.ZipFile(zip_path, "w") as archive:
         archive.writestr("crtalo.exe", make_pe(0x8664, 0x20B))
         archive.writestr("crtalo.com", make_pe(0x8664, 0x20B))
+        archive.writestr("web/index.html", "<title>Crtalo</title>\n")
+        archive.writestr("web/app_bg.wasm", b"\0asm synthetic")
     (directory / f"Crtalo-Setup-{version}-x86_64.exe").write_bytes(make_pe(0x14C, 0x10B))
     for arch_name in ("arm64", "x86_64"):
         dmg = directory / f"Crtalo-{version}-macos-{arch_name}.dmg"
@@ -734,6 +778,32 @@ def self_test() -> int:
                "ELF/glibc check ran via .gnu.version_r")
         expect(any(r.name == "crtalo-9.9.9-windows-x86_64.zip:crtalo.exe" for r in report.results),
                "portable PE32+ check ran")
+        expect(any("browser viewer" in r.name and r.status == PASS for r in report.results),
+               "browser viewer checks ran and passed")
+
+        noviewer = Path(tmp) / "noviewer"
+        build_synthetic(noviewer)
+        with zipfile.ZipFile(noviewer / "crtalo-9.9.9-windows-x86_64.zip", "w") as archive:
+            archive.writestr("crtalo.exe", make_pe(0x8664, 0x20B))
+            archive.writestr("crtalo.com", make_pe(0x8664, 0x20B))
+        write_sums(noviewer)
+        report = validate(noviewer, "9.9.9", (2, 35), require_platform=False)
+        expect(report.failed, "portable zip without the browser viewer fails")
+        expect(any("browser viewer" in r.name and r.status == FAIL for r in report.results),
+               "the failure names the missing browser viewer")
+
+        noviewertar = Path(tmp) / "noviewertar"
+        build_synthetic(noviewertar)
+        stage = "crtalo-9.9.9-linux-x86_64"
+        with tarfile.open(noviewertar / f"{stage}.tar.gz", "w:gz") as archive:
+            for name, payload in (("crtalo", make_elf("GLIBC_2.35")), ("install.sh", b"#!/bin/sh\n")):
+                info = tarfile.TarInfo(f"{stage}/{name}")
+                info.size = len(payload)
+                info.mode = 0o755
+                archive.addfile(info, io.BytesIO(payload))
+        write_sums(noviewertar)
+        report = validate(noviewertar, "9.9.9", (2, 35), require_platform=False)
+        expect(report.failed, "Linux tarball without the browser viewer fails")
 
         tampered = Path(tmp) / "tampered"
         build_synthetic(tampered)

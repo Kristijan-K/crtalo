@@ -497,9 +497,10 @@ fn macos_bundle_is_assembled_and_swapped_in_twice() {
     let first = fake_binary(&home, "one", "bundle one");
     let second = fake_binary(&home, "two", "bundle two");
 
-    let warnings = place_macos_bundle(&bundle, &first, "crtalo", "0.2.0", false).expect("first");
+    let warnings =
+        place_macos_bundle(&bundle, &first, "crtalo", "0.2.0", false, None).expect("first");
     assert!(warnings.is_empty());
-    place_macos_bundle(&bundle, &second, "crtalo", "0.3.0", false).expect("second");
+    place_macos_bundle(&bundle, &second, "crtalo", "0.3.0", false, None).expect("second");
 
     assert_eq!(
         fs::read(bundle.join("Contents/MacOS/crtalo")).expect("binary"),
@@ -512,6 +513,208 @@ fn macos_bundle_is_assembled_and_swapped_in_twice() {
     );
     assert!(bundle.join("Contents/Resources/crtalo.icns").is_file());
     assert!(!home.join("Applications").join("Crtalo.app.new").exists());
+    let _ = fs::remove_dir_all(home);
+}
+
+/// A minimal browser viewer build: the shell page, a wasm beside it and a file in a subfolder.
+fn fake_viewer(dir: &Path) -> PathBuf {
+    fs::create_dir_all(dir.join("snippets")).expect("viewer folder");
+    fs::write(dir.join("index.html"), "viewer page").expect("viewer page");
+    fs::write(dir.join("app_bg.wasm"), "wasm bytes").expect("viewer wasm");
+    fs::write(dir.join("snippets/boot.js"), "boot").expect("viewer boot");
+    dir.to_path_buf()
+}
+
+/// Sets a file's modification time an hour ago, so freshness tests do not depend on
+/// write-order timestamps surviving parallel test load.
+fn backdate(path: &Path) {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("open to backdate");
+    let ago = SystemTime::now() - std::time::Duration::from_secs(3600);
+    file.set_times(fs::FileTimes::new().set_modified(ago))
+        .expect("backdate");
+}
+
+#[test]
+fn install_copies_the_viewer_beside_the_source_to_beside_the_launcher() {
+    let home = scratch("viewer-beside");
+    let dirs = dirs_in(&home);
+    let build = home.join("stage");
+    let source = fake_binary(&build, "crtalo", "build one");
+    let viewer = fake_viewer(&build.join("web"));
+
+    let outcome = install(&dirs, &options(source)).expect("install");
+
+    let dest = dirs.launcher.parent().expect("launcher folder").join("web");
+    assert_eq!(outcome.web_assets.as_deref(), Some(dest.as_path()));
+    assert_eq!(
+        fs::read(dest.join("index.html")).expect("page"),
+        b"viewer page"
+    );
+    assert!(dest.join("app_bg.wasm").is_file());
+    assert_eq!(
+        fs::read(dest.join("snippets/boot.js")).expect("subfolder file"),
+        b"boot"
+    );
+    assert_eq!(
+        fs::read(viewer.join("index.html")).expect("source page"),
+        b"viewer page"
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn install_without_a_viewer_keeps_the_installed_one() {
+    let home = scratch("viewer-keep");
+    let dirs = dirs_in(&home);
+    let dest = dirs.launcher.parent().expect("launcher folder").join("web");
+    fake_viewer(&dest);
+    let source = fake_binary(&home.join("stage"), "crtalo", "build one");
+
+    let outcome = install(&dirs, &options(source)).expect("install from a viewer-less build");
+
+    assert!(outcome.web_assets.is_none());
+    assert_eq!(
+        fs::read(dest.join("index.html")).expect("page"),
+        b"viewer page"
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn install_ignores_a_web_folder_that_is_not_a_viewer_build() {
+    let home = scratch("viewer-not-build");
+    let dirs = dirs_in(&home);
+    let build = home.join("stage");
+    let source = fake_binary(&build, "crtalo", "build one");
+    // A page with no wasm beside it (the repo's web/ sources have this shape) is not a build.
+    fs::create_dir_all(build.join("web")).expect("web folder");
+    fs::write(build.join("web/index.html"), "sources only").expect("page");
+
+    let outcome = install(&dirs, &options(source)).expect("install");
+
+    assert!(outcome.web_assets.is_none());
+    assert!(!dirs.launcher.parent().expect("folder").join("web").exists());
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn stale_checkout_viewer_is_skipped_fresh_one_is_installed() {
+    // Stale: the viewer was built before a source changed.
+    let home = scratch("viewer-stale");
+    let dirs = dirs_in(&home);
+    let checkout = home.join("checkout");
+    let source = fake_binary(&checkout.join("target/release"), "crtalo", "build one");
+    fake_viewer(&checkout.join("target/web"));
+    backdate(&checkout.join("target/web/index.html"));
+    fs::create_dir_all(checkout.join("src")).expect("src folder");
+    fs::write(checkout.join("src/lib.rs"), "changed after the build").expect("source");
+    let mut opts = options(source.clone());
+    opts.from_checkout = Some(checkout.clone());
+
+    let outcome = install(&dirs, &opts).expect("install with a stale viewer");
+
+    assert!(outcome.web_assets.is_none());
+    assert!(!dirs.launcher.parent().expect("folder").join("web").exists());
+    assert!(outcome.warnings.iter().any(|w| w.contains("predates")));
+
+    // Fresh: the same layout, built after the sources, installs.
+    let home = scratch("viewer-fresh");
+    let dirs = dirs_in(&home);
+    let checkout = home.join("checkout");
+    let source = fake_binary(&checkout.join("target/release"), "crtalo", "build one");
+    fs::create_dir_all(checkout.join("src")).expect("src folder");
+    fs::write(checkout.join("src/lib.rs"), "the real sources").expect("source");
+    backdate(&checkout.join("src/lib.rs"));
+    fake_viewer(&checkout.join("target/web"));
+    let mut opts = options(source);
+    opts.from_checkout = Some(checkout);
+
+    let outcome = install(&dirs, &opts).expect("install with a fresh viewer");
+
+    assert!(outcome.web_assets.is_some());
+    assert!(
+        dirs.launcher
+            .parent()
+            .expect("folder")
+            .join("web/index.html")
+            .is_file()
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn viewer_beside_the_source_is_not_stale_checked_against_an_unrelated_checkout() {
+    // A kept build reinstalling its own viewer on rollback passes --from-checkout for the
+    // manifest's recorded source, but the viewer beside the kept program belongs to that
+    // build: newer checkout sources must not skip it.
+    let home = scratch("viewer-kept-not-stale");
+    let dirs = dirs_in(&home);
+    let stage = home.join("kept");
+    let source = fake_binary(&stage, "crtalo", "kept build");
+    fake_viewer(&stage.join("web"));
+    let checkout = home.join("checkout");
+    fs::create_dir_all(checkout.join("src")).expect("src folder");
+    fs::write(
+        checkout.join("src/lib.rs"),
+        "edited long after the kept build",
+    )
+    .expect("source");
+    let mut opts = options(source);
+    opts.from_checkout = Some(checkout);
+
+    let outcome = install(&dirs, &opts).expect("rollback-style install");
+
+    assert!(outcome.web_assets.is_some());
+    assert!(
+        dirs.launcher
+            .parent()
+            .expect("folder")
+            .join("web/index.html")
+            .is_file()
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn macos_bundle_carries_the_viewer_in_its_resources() {
+    let home = scratch("bundle-viewer");
+    let bundle = home.join("Applications").join("Crtalo.app");
+    let source = fake_binary(&home, "one", "bundle one");
+    let viewer = fake_viewer(&home.join("viewer"));
+
+    place_macos_bundle(&bundle, &source, "crtalo", "0.2.0", false, Some(&viewer))
+        .expect("bundle with viewer");
+    let web = bundle.join("Contents/Resources/web");
+    assert_eq!(
+        fs::read(web.join("index.html")).expect("page"),
+        b"viewer page"
+    );
+    assert!(web.join("snippets/boot.js").is_file());
+
+    // A bundle rebuilt without a viewer does not keep the old one.
+    place_macos_bundle(&bundle, &source, "crtalo", "0.3.0", false, None).expect("bundle again");
+    assert!(!web.exists());
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn keeping_a_build_keeps_its_viewer_beside_it() {
+    let home = scratch("keep-viewer");
+    let dirs = dirs_in(&home);
+    fs::create_dir_all(dirs.launcher.parent().expect("bin folder")).expect("bin folder");
+    fs::write(&dirs.launcher, "build one").expect("launcher");
+    fake_viewer(&dirs.launcher.parent().expect("bin folder").join("web"));
+
+    versions::keep_previous(&dirs, &dirs.launcher, "0.1.0", "aaa1111").expect("keep");
+
+    let kept_web = dirs.data.join("versions/0.1.0-aaa1111/web/index.html");
+    assert_eq!(
+        fs::read(kept_web).expect("kept viewer page"),
+        b"viewer page"
+    );
     let _ = fs::remove_dir_all(home);
 }
 

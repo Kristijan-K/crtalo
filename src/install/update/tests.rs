@@ -1273,6 +1273,61 @@ fn a_stable_install_with_a_source_falls_back_to_the_tags_when_the_releases_api_f
 }
 
 #[test]
+fn dmg_viewer_is_copied_beside_the_extracted_program() {
+    let root = scratch("dmg-viewer");
+    let mount = root.join("mount");
+    let viewer = mount.join("Crtalo.app/Contents/Resources/web");
+    std::fs::create_dir_all(viewer.join("snippets")).expect("viewer in bundle");
+    std::fs::write(viewer.join("index.html"), "viewer page").expect("page");
+    std::fs::write(viewer.join("app_bg.wasm"), "wasm bytes").expect("wasm");
+    std::fs::write(viewer.join("snippets/boot.js"), "boot").expect("boot");
+    let extract = root.join("extract");
+    std::fs::create_dir_all(&extract).expect("extract folder");
+
+    copy_dmg_web_viewer(&mount, &extract).expect("copy the viewer");
+
+    assert_eq!(
+        std::fs::read(extract.join("web/index.html")).expect("copied page"),
+        b"viewer page"
+    );
+    assert!(extract.join("web/snippets/boot.js").is_file());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn dmg_without_a_viewer_copies_nothing_and_is_not_an_error() {
+    let root = scratch("dmg-no-viewer");
+    let mount = root.join("mount");
+    // An older release's bundle: Resources holds the icon, and no viewer at all.
+    let resources = mount.join("Crtalo.app/Contents/Resources");
+    std::fs::create_dir_all(&resources).expect("resources");
+    std::fs::write(resources.join("crtalo.icns"), "icon").expect("icon");
+    let extract = root.join("extract");
+    std::fs::create_dir_all(&extract).expect("extract folder");
+
+    copy_dmg_web_viewer(&mount, &extract).expect("an older DMG still updates");
+
+    assert!(!extract.join("web").exists());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn dmg_web_folder_that_is_not_a_build_copies_nothing() {
+    let root = scratch("dmg-web-not-build");
+    let mount = root.join("mount");
+    let viewer = mount.join("Crtalo.app/Contents/Resources/web");
+    std::fs::create_dir_all(&viewer).expect("web folder");
+    std::fs::write(viewer.join("index.html"), "sources only").expect("page");
+    let extract = root.join("extract");
+    std::fs::create_dir_all(&extract).expect("extract folder");
+
+    copy_dmg_web_viewer(&mount, &extract).expect("a non-build web folder is skipped");
+
+    assert!(!extract.join("web").exists());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn to_an_unpublished_release_is_refused_with_a_source_too() {
     let mock = mock_with_releases(vec![stable_release("v0.2.0", "")]);
     let (text, calls) = stable_source_check("to-unpublished", "0.2.0", &mock, Some("v0.3.0"), true);

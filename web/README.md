@@ -8,7 +8,7 @@ nothing is uploaded anywhere. Opening a drawing reads the file in the browser ta
 
 ## Build and serve locally
 
-Desktop installs do not need any of this; only this build uses the wasm target.
+Release installers and `bin/install` build this fresh and ship it beside the program by default (see [Building from source](../docs/building.md)); building it by hand is only needed to look at the viewer on its own. `scripts/web-build.sh` installs the two prerequisites below when they are missing (set `CRTALO_WEB_BUILD_NO_SETUP=1` to refuse instead); only here is the wasm target used.
 
 ```sh
 rustup target add wasm32-unknown-unknown

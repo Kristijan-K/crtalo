@@ -95,8 +95,20 @@ pub fn uninstall_with(dirs: &Dirs, exec: &dyn Exec, remove_data: bool) -> Remova
     }
 
     match bundle_of(dirs) {
+        // The whole bundle goes, viewer inside it included.
         Some(bundle) => remove_path(&bundle, &mut removal),
-        None => remove_launcher(dirs, &mut removal),
+        None => {
+            remove_launcher(dirs, &mut removal);
+            // The browser viewer installed beside the launcher is Crtalo's own folder;
+            // remove it only when it still looks like a viewer build, so a folder of the
+            // person's own that happens to share the name is left alone.
+            if let Some(dir) = dirs.launcher.parent() {
+                let web = dir.join("web");
+                if super::is_viewer_build_dir(&web) {
+                    remove_path_if_exists(&web, &mut removal);
+                }
+            }
+        }
     }
     remove_path_if_exists(&dirs.launcher.with_extension("com"), &mut removal);
     if let Some(link) = &dirs.bin_link {
@@ -347,6 +359,34 @@ mod tests {
     fn write(path: &Path, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn removes_the_viewer_beside_the_launcher_only_when_it_is_a_build() {
+        let root = scratch("viewer");
+        let dirs = dirs_in(&root);
+        write(&dirs.launcher, "binary");
+        let web = dirs.launcher.parent().unwrap().join("web");
+        write(&web.join("index.html"), "page");
+        write(&web.join("app_bg.wasm"), "wasm");
+
+        let removal = uninstall_with(&dirs, &Silent(RefCell::new(Vec::new())), false);
+
+        assert!(!web.exists(), "the installed viewer goes with the program");
+        assert!(removal.removed.contains(&web));
+
+        // A web folder that is not a viewer build is the person's own folder: it stays.
+        let root = scratch("viewer-keep");
+        let dirs = dirs_in(&root);
+        write(&dirs.launcher, "binary");
+        let web = dirs.launcher.parent().unwrap().join("web");
+        write(&web.join("notes.txt"), "mine");
+
+        let removal = uninstall_with(&dirs, &Silent(RefCell::new(Vec::new())), false);
+
+        assert!(web.join("notes.txt").is_file());
+        assert!(!removal.removed.contains(&web));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

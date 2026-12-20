@@ -238,6 +238,9 @@ fn print_summary(dirs: &Dirs, outcome: &Outcome) {
     if let Some(shim) = &outcome.shim {
         println!("Installed the terminal command as {}.", shim.display());
     }
+    if let Some(web_assets) = &outcome.web_assets {
+        println!("Installed the browser viewer at {}.", web_assets.display());
+    }
     for warning in &outcome.warnings {
         println!("Warning: {warning}");
     }
