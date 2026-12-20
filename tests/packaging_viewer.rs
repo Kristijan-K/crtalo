@@ -62,6 +62,10 @@ fn local_installers_build_the_viewer_by_default() {
     let build = shipped("scripts/web-build.sh");
     assert!(build.contains("wasm32-unknown-unknown"));
     assert!(build.contains("wasm-bindgen-cli"));
+    // The built folder carries Crtalo's ownership marker, so archives installed without
+    // going through `crtalo install` (Windows Setup, a dragged DMG) are still recognised
+    // as Crtalo's viewer by later installs, updates and uninstall.
+    assert!(build.contains(".crtalo-viewer"), "built viewer must be marked as Crtalo's");
 }
 
 #[test]

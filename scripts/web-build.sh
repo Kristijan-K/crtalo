@@ -131,6 +131,12 @@ fi
 cp web/index.html web/boot.js target/web/
 echo "Copied web/index.html -> target/web/index.html"
 
+# Mark the build as Crtalo's own viewer folder. Every archive ships this folder as-is
+# (Linux tarball, macOS bundle Resources, Windows zip and Setup), and the installer
+# replaces or removes an installed viewer only when it carries this marker (keep the
+# name and text in sync with VIEWER_MARKER in src/install/mod.rs).
+printf 'Installed by Crtalo for the browser viewer. Safe for Crtalo to replace or remove.\n' > target/web/.crtalo-viewer
+
 # A folder counts as a browser build for the service only with the page and a
 # .wasm beside it; fail here rather than ship or install half a viewer.
 if [[ ! -f target/web/index.html ]] || ! compgen -G "target/web/*.wasm" >/dev/null; then
