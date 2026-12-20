@@ -283,7 +283,16 @@ impl LinkBackend for StoreBackend {
             LinkOp::EnableWeb { .. } | LinkOp::WebTicket(_) => Err(SERVICE_NEEDED.into()),
             LinkOp::RotateWeb(id) => self.store.rotate_web(id).map(|_| None),
             LinkOp::DisableWeb(id) => self.store.disable_web(id).map(|_| None),
-            LinkOp::SetWebTunnel { id, on } => self.store.set_web_tunnel(id, *on).map(|_| None),
+            // Publishing needs the service's tunnel; offline, queueing the flag on disk
+            // would expose the drawing whenever the service next starts, long after the
+            // click. Stopping a publication is safe to record offline.
+            LinkOp::SetWebTunnel { on: true, .. } => Err(
+                "The Crtalo service is not running, so the web link cannot be published yet. Start the service, then Publish."
+                    .into(),
+            ),
+            LinkOp::SetWebTunnel { id, on: false } => {
+                self.store.set_web_tunnel(id, false).map(|_| None)
+            }
             LinkOp::Revoke(id) => self.store.revoke(id).map(|_| None),
             LinkOp::Kick { .. } => {
                 Err("No one is connected: the Crtalo service is not running.".into())
@@ -320,7 +329,15 @@ fn record_json(record: &LinkRecord, now: u64) -> Value {
         "web_enabled": record.web_enabled(),
         "web_access": record.web_access.word(),
         "web_tunnel": record.web_tunnel,
-        "web_status": if record.web_enabled() { "loopback" } else { "off" },
+        // Offline nothing is published: a tunnelled record reads unavailable, never
+        // loopback, so the dialog cannot claim a live publication the service is not serving.
+        "web_status": if !record.web_enabled() {
+            "off"
+        } else if record.web_tunnel {
+            "unavailable"
+        } else {
+            "loopback"
+        },
         "web_origin": serde_json::Value::Null,
         "status": record.status(now).label(),
         "expires_unix_ms": record.expires_unix_ms,
@@ -1297,6 +1314,61 @@ mod tests {
         assert_eq!(date_text(1_805_068_800_000), "15 Mar 2027");
         // 2024-02-29 00:00 UTC, a leap day.
         assert_eq!(date_text(1_709_164_800_000), "29 Feb 2024");
+    }
+
+    #[test]
+    fn offline_publishing_is_refused_and_reads_unavailable_not_loopback() {
+        // Fresh install shape: the service is not running, so the window is on the
+        // records backend. Publish must not queue an exposure on disk.
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-offline-publish-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let drawing = root.join("plan.rune-canvas.json");
+        std::fs::write(&drawing, b"{}").unwrap();
+        let store = LinkStore::at(root.join("data"));
+        let record = store
+            .create(
+                &drawing,
+                "Plan",
+                AccessMode::ReadOnly,
+                Lifetime::OneDay,
+                8,
+                now_ms(),
+            )
+            .unwrap();
+        store.enable_web(&record.id).unwrap();
+        let backend = StoreBackend {
+            store: store.clone(),
+        };
+
+        let refused = backend
+            .apply(&LinkOp::SetWebTunnel {
+                id: record.id.clone(),
+                on: true,
+            })
+            .unwrap_err();
+        assert!(refused.contains("not running"), "{refused}");
+        assert!(
+            !store.get(&record.id).unwrap().web_tunnel,
+            "nothing was queued for the service's next start"
+        );
+
+        // A record tunnelled while the service ran reads unavailable offline, and
+        // unpublishing offline is safe to record.
+        store.set_web_tunnel(&record.id, true).unwrap();
+        let json = record_json(&store.get(&record.id).unwrap(), now_ms());
+        assert_eq!(json["web_status"], "unavailable");
+        assert_eq!(json["web_tunnel"], true);
+        backend
+            .apply(&LinkOp::SetWebTunnel {
+                id: record.id.clone(),
+                on: false,
+            })
+            .unwrap();
+        assert!(!store.get(&record.id).unwrap().web_tunnel);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

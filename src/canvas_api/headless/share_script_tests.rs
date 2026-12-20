@@ -57,7 +57,29 @@ fn fixture(with_host: bool, with_fake: bool) -> Fixture {
             host.set_provider_for_test(fake.clone());
             fake
         });
-        runtime.block_on(async { host.start().await }).unwrap();
+        // A minimal browser build, so tunnel publishing has assets to expose. The
+        // provider kind is OpenTunnel only when the fake was injected (it wins over
+        // the built provider); a bare host stays explicitly off and must not build
+        // the real provider.
+        let build = root.join("share-web-build");
+        fs::create_dir_all(&build).unwrap();
+        fs::write(build.join("index.html"), "<html>shell</html>").unwrap();
+        fs::write(build.join("app-1234abcd.wasm"), b"wasm").unwrap();
+        let provider = if with_fake {
+            crate::collab::web_provider::ProviderKind::OpenTunnel
+        } else {
+            crate::collab::web_provider::ProviderKind::Off
+        };
+        runtime.block_on(async {
+            host.set_web_config(crate::collab::web::WebConfig {
+                static_dir: Some(build),
+                provider,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            host.start().await.unwrap();
+        });
         let handle = runtime.handle().clone();
         (
             Some(runtime),
@@ -347,6 +369,75 @@ fn a_tunnel_that_never_attaches_reports_unavailable_and_a_failed_attach_is_retri
         assert!(
             flaky.fake.as_ref().unwrap().starts() >= 2,
             "{engine}: the failed attach was retried"
+        );
+    });
+}
+
+#[test]
+fn web_without_tunnel_provisions_nothing_and_missing_assets_publish_safely() {
+    on_each_engine(|engine| {
+        let f = fixture(true, true);
+        // web:true alone is loopback-only: the provider is never started and no
+        // profile is provisioned, while the native link works as always.
+        let (id, _) = open_drawing(&f.service, "Loopback only");
+        let made = value_of(
+            &f.service,
+            &format!("return crtalo.share.create({{id: '{id}', web: true}})"),
+        );
+        assert_eq!(made["web_enabled"], true, "{engine}: {made}");
+        assert_eq!(made["web_tunnel"], false, "{engine}: {made}");
+        assert_eq!(made["web_status"], "loopback", "{engine}: {made}");
+        assert!(
+            made["web_url"]
+                .as_str()
+                .unwrap()
+                .starts_with("http://127.0.0.1"),
+            "{engine}: loopback URL keeps working: {made}"
+        );
+        assert_eq!(
+            f.fake.as_ref().unwrap().starts(),
+            0,
+            "{engine}: no attachment without tunnel:true"
+        );
+        assert!(
+            !f.root.join("provider/hostname").exists(),
+            "{engine}: no profile provisioned without tunnel:true"
+        );
+
+        // Assets unavailable: drop the browser build, then ask for a tunnel. The
+        // reply is a safe unavailable with the native link intact — no origin is
+        // invented and still nothing is provisioned.
+        let host = Arc::clone(f.host.as_ref().unwrap());
+        f.runtime.as_ref().unwrap().block_on(async {
+            host.set_web_config(crate::collab::web::WebConfig {
+                static_dir: None,
+                provider: crate::collab::web_provider::ProviderKind::OpenTunnel,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        });
+        let (id2, _) = open_drawing(&f.service, "No build");
+        let made = value_of(
+            &f.service,
+            &format!(
+                "return crtalo.share.create({{id: '{id2}', web: true, tunnel: true, wait_ms: 300}})"
+            ),
+        );
+        assert_eq!(made["web_status"], "unavailable", "{engine}: {made}");
+        assert_eq!(made["web_url"], Value::Null, "{engine}: {made}");
+        assert!(
+            made["link"].as_str().unwrap().starts_with("crtalo://join/"),
+            "{engine}: native link unaffected: {made}"
+        );
+        assert_eq!(
+            f.fake.as_ref().unwrap().starts(),
+            0,
+            "{engine}: missing assets provision nothing"
+        );
+        assert!(
+            !f.root.join("provider/hostname").exists(),
+            "{engine}: missing assets create no profile"
         );
     });
 }

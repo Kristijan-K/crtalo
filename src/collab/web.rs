@@ -82,10 +82,12 @@ pub struct WebConfig {
     pub allowed_origin: Option<String>,
     /// Where to listen. Must be loopback; port 0 picks a free port.
     pub bind: SocketAddr,
-    /// The tunnel provider (milestone C). Off by default: browser access then exists only
-    /// at the loopback address (and at `allowed_origin` when a tunnel the owner runs
-    /// separately presents it). `OpenTunnel` publishes opted-in links at their tunnel
-    /// origin; see `web_provider.rs`.
+    /// The tunnel provider (milestone C). Off in a bare `WebConfig` (local-only:
+    /// browser access then exists only at the loopback address, and at
+    /// `allowed_origin` when a tunnel the owner runs separately presents it); the
+    /// service's own configuration defaults it to `OpenTunnel` unless
+    /// `CRTALO_WEB_PROVIDER` says otherwise. `OpenTunnel` publishes opted-in links
+    /// at their tunnel origin; see `web_provider.rs`.
     pub provider: super::web_provider::ProviderKind,
     /// Provider API base URL override (isolated test setups); the SDK default otherwise.
     pub provider_api: Option<String>,
@@ -108,7 +110,7 @@ impl Default for WebConfig {
 
 /// Whether `dir` is a built browser folder (not the repo's `web/` sources): the shell
 /// page plus at least one top-level `.wasm` from `scripts/web-build.sh`.
-fn is_build_dir(dir: &Path) -> bool {
+pub(crate) fn is_build_dir(dir: &Path) -> bool {
     if !dir.join("index.html").is_file() {
         return false;
     }
