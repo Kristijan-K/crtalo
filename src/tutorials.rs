@@ -1011,7 +1011,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "actor",
         ],
         steps: &[
-            "Insert a native UML class (/ then Y, then C) or sequence (/ then Y, then S), or place them from a program.",
+            "Insert a native UML class (/ then Y, then C) or sequence (/ then Y, then S) in the editor; from a program, canvas.shapes takes kind 'uml_class', while a sequence is placed separately with canvas.place({uml_sequence: text, at}).",
             "A class box holds attributes, operations and enum literals: + Attribute/+ Operation on its bar, double-click a row to edit it, Ctrl+E for the whole text.",
             "Pick a relationship on an arrow for hollow generalization/realization triangles, filled or hollow diamonds, and multiplicity labels at each end.",
             "A sequence is Mermaid sequenceDiagram source: participants, lifelines, activations, notes and alt/opt/loop frames; + Participant and + Message are on its bar.",
@@ -1917,7 +1917,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         steps: &[
             "Write per-scene narration in Presentation settings — separate from speaker notes, which are never exported.",
             "Configure a voice engine in Settings → Voice (off by default; local programs speak on this computer, and a remote speech server needs your explicit allow for its host).",
-            "Check crtalo.voices() and crtalo.narration_plan() from a chat, or Preview voice in the panel, before exporting.",
+            "Check crtalo.voices() and crtalo.narration_plan({id}) from a chat, or Preview voice in the panel, before exporting.",
             "Export MP4 or GIF with narration on and the scenes camera: speech stretches a scene's timing and is never cut to fit seconds.",
             "MP4 can burn captions, carry a subtitle track, and write .srt/.vtt files; a GIF has no sound and shows burned captions only.",
             "Speaker notes stay private: they never enter the video, captions or subtitle files.",
@@ -2372,8 +2372,8 @@ pub static TUTORIALS: &[Tutorial] = &[
         steps: &[
             "Every action is a JavaScript program in the script tool: canvas.<tool>(args) edits, and crtalo.<name>(args) opens and exports.",
             "Open a drawing with crtalo.open in a service-level run, then draw in stages with canvas.draw, canvas.fill, and canvas.look.",
-            "For a diagram, use canvas.shapes with lane, database, erd_table, shape-pack stencils (canvas.stencils) and native uml_class/uml_sequence, or place a Mermaid/D2 block with canvas.place.",
-            "Arrows take smart_grid routing and flow; narrated exports take narration, subtitles and voice (crtalo.voices(), crtalo.narration_plan()).",
+            "For a diagram, use canvas.shapes with lane, database, erd_table, shape-pack stencils (canvas.stencils) and native uml_class shapes, a sequence separately via canvas.place({uml_sequence: text, at}), or a Mermaid/D2 block with canvas.place.",
+            "Arrows take smart_grid routing and flow; narrated exports take narration, subtitles and voice (crtalo.voices(), crtalo.narration_plan({id})).",
             "Finish with canvas.finish in a drawing run, and export with crtalo.export in a service-level run.",
             "Headless chats draw editable art and export PNG previews: canvas.generate_image is editor Ask AI only, and there is no crtalo.share script function (share via the UI or crtalo share create). Pass the latest revision each run; a stale one reads but changes nothing.",
         ],
