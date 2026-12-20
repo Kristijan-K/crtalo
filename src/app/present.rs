@@ -1254,6 +1254,13 @@ impl AppState {
         let Some(presenting) = &self.slideshow else {
             return (false, None);
         };
+        if presenting.paused
+            || presenting.ended
+            || !self.flow.window_focused
+            || now.saturating_duration_since(self.flow.last_activity) >= super::FLOW_IDLE
+        {
+            return (false, None);
+        }
         let seconds = now
             .saturating_duration_since(presenting.started)
             .as_secs_f32();

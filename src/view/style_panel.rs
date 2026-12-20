@@ -13,7 +13,6 @@ use crate::shortcut_text::shortcut_label;
 use rune::{Color, Cursor, El, LineCap, Phase, Shape, canvas, col, el, row, text, text_input};
 
 const PANEL_W: f32 = 200.0;
-const DANGER: &str = "#d1443c";
 /// Slider ranges for the connector smart-grid and elbow controls.
 const GRID_STEP_MAX: f32 = 64.0;
 const LINE_SPACING_MIN: f32 = 4.0;
@@ -132,7 +131,7 @@ fn auto_swatch(key: &str, active: bool, p: &Palette) -> El {
 
 /// A square with a diagonal cross: the "No fill" swatch, for a shape with no fill at all.
 fn none_swatch(key: String, active: bool, p: &Palette) -> El {
-    let danger = p_color(DANGER);
+    let danger = p.danger;
     let shape = rune::Shape::new()
         .view_box(20.0, 20.0)
         .fill(
@@ -1184,14 +1183,14 @@ fn hex_field(key: &'static str, edit: &rune::TextEdit, p: &Palette, invalid: boo
                 })
                 .single_line()
                 .placeholder("#rrggbb", p.muted)
-                .color(if invalid { p_color(DANGER) } else { p.ink })
+                .color(if invalid { p.danger } else { p.ink })
                 .caret(p.accent, p.wash)
                 .w(p.sp(100.0).max(76.0))
                 .h(p.sp(26.0).max(22.0))
                 .padding(p.sp(6.0).max(4.0))
                 .radius(p.sp(6.0).max(4.0))
                 .fill(p.wash)
-                .border(1.0, if invalid { p_color(DANGER) } else { p.border }),
+                .border(1.0, if invalid { p.danger } else { p.border }),
         )
 }
 

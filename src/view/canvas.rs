@@ -30,6 +30,10 @@ pub(super) fn grid(s: &AppState, context: &RenderContext, p: &Palette) -> El {
         v.pan_y.to_bits(),
         v.zoom.to_bits(),
         p.dark,
+        p.border.r.to_bits(),
+        p.border.g.to_bits(),
+        p.border.b.to_bits(),
+        p.border.a.to_bits(),
     );
     rune::memo("canvas-grid", version, || {
         let mut grid = Shape::new();
@@ -1388,8 +1392,8 @@ fn layout_root_overlay(
             .fill(p.accent)
             .child(
                 rune::text(badge)
-                    .font(rune::tok::type_::LABEL)
-                    .color(Color::WHITE),
+                    .font(p.font_label())
+                    .color(p.on(p.accent)),
             ),
     );
     root
@@ -1871,7 +1875,11 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
                     .border(1.5, p.accent),
             );
         }
-        let handles = crate::app::smart_grid::segment_handles(doc, e);
+        let handles = s
+            .cached_selection_handles()
+            .filter(|(id, _)| id == &e.id)
+            .map(|(_, h)| h)
+            .unwrap_or_default();
         if !handles.is_empty() {
             root = segment_handles(root, s, e, &handles, p, viewport);
         }
@@ -2003,7 +2011,7 @@ fn segment_handles(
                 .fill(p.ink)
                 .shadow(2.0, 8.0, p.shadow)
                 .center()
-                .child(text(label).font(p.font_body()).color(Color::WHITE)),
+                .child(text(label).font(p.font_body()).color(p.on(p.ink))),
         );
     }
     root

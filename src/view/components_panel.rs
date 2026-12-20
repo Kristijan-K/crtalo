@@ -13,11 +13,6 @@ use crate::scene::{Document, Element, Viewport};
 use rune::{Color, El, col, el, row, text, text_input};
 
 const PREVIEW: [f32; 2] = [96.0, 64.0];
-const DANGER: &str = "#d1443c";
-
-fn danger(p: &Palette) -> Color {
-    rune::color::hex(DANGER).unwrap_or(p.accent)
-}
 
 fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
@@ -190,7 +185,7 @@ fn import_preview(
             ))
             .wrap()
             .font(p.font_label())
-            .color(danger(p)),
+            .color(p.danger),
         );
     }
     for master in &pending.library.masters {
@@ -725,7 +720,7 @@ fn master_row(
             .child(
                 text("Delete it? Instances stay as ordinary shapes.")
                     .font(p.font_label())
-                    .color(danger(p))
+                    .color(p.danger)
                     .w_full()
                     .min_w(0.0)
                     .wrap_anywhere(),

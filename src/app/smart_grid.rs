@@ -307,6 +307,23 @@ pub fn write_route(e: &mut Element, route: &[Point]) {
 }
 
 impl AppState {
+    /// Cached interior-segment handles for the current selection, keyed on `store.cache_key()`
+    /// and the selected element ids so pointer moves never rebuild `geometry::Index::new(doc)`.
+    pub(crate) fn cached_selection_handles(&self) -> Option<(String, Vec<SegmentHandle>)> {
+        let key = self.store.cache_key();
+        if let Some((cached_key, cached_sel, cached_handles)) =
+            self.flow.segment_handles_cache.borrow().as_ref()
+            && *cached_key == key
+            && cached_sel.as_slice() == self.selected.as_slice()
+        {
+            return cached_handles.clone();
+        }
+        let computed = selection_handles(&self.store.document, &self.selected);
+        *self.flow.segment_handles_cache.borrow_mut() =
+            Some((key, self.selected.clone(), computed.clone()));
+        computed
+    }
+
     /// Whether a smart elbow segment handle under the pointer is showing its drag hint right
     /// now. Pointer moves use this to rebuild the view when the hint appears, moves or clears.
     pub fn segment_hint_shown(&self) -> bool {
@@ -326,7 +343,10 @@ impl AppState {
             (cursor[0] - viewport.pan_x) / zoom,
             (cursor[1] - viewport.pan_y) / zoom,
         ];
-        hit_selected_handle(&self.store.document, &self.selected, world, zoom).is_some()
+        let Some((_, handles)) = self.cached_selection_handles() else {
+            return false;
+        };
+        hit_handle(&handles, world, zoom).is_some()
     }
 
     /// Whether the single selected connector has a pinned segment that can be released.

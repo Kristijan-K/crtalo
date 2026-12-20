@@ -10,7 +10,6 @@ use crate::app::style_ui::StyleRowKind;
 use crate::shortcut_text::shortcut_label;
 use rune::{Color, Cursor, El, TextEdit, Tx, col, el, row, text};
 
-const DANGER: &str = "#d1443c";
 
 pub(super) fn palette(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let width = 640.0_f32.min((w - 24.0).max(280.0));
@@ -438,17 +437,13 @@ fn find(s: &AppState, p: &Palette, h: f32) -> El {
         ))
 }
 
-fn danger(p: &Palette) -> Color {
-    rune::color::hex(DANGER).unwrap_or(p.accent)
-}
-
 fn template_row_button(
     p: &Palette,
     label: &str,
     danger_hover: bool,
     armed_danger: bool,
 ) -> El {
-    let d = danger(p);
+    let d = p.danger;
     let (fill, edge, hover_fill, hover_edge, ink) = if armed_danger {
         (
             d.alpha(if p.dark { 0.28 } else { 0.14 }),

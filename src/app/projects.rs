@@ -7,9 +7,10 @@ use super::files::{self, Preview, RecentItem};
 use super::{AppState, document};
 use rune::TextEdit;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// Folders in a scan root that never hold a project worth finding.
 const SKIP_DIRS: &[&str] = &[
@@ -85,6 +86,14 @@ impl ProjectSort {
     }
 }
 
+/// Cached disk metadata for one project so search/sort/favorite never stall the UI thread.
+#[derive(Clone, Debug, Default)]
+struct ProjectMeta {
+    count: usize,
+    modified: u64,
+    titles: Vec<String>,
+}
+
 /// The Projects explorer's window state. The rows are rebuilt only on open, refresh, search or
 /// sort changes and index edits, never per view frame.
 #[derive(Default)]
@@ -100,7 +109,12 @@ pub struct ProjectsPanel {
     pub previews_for: Option<PathBuf>,
     pub thumbs: Option<crate::assets::Assets>,
     pub thumbs_seen: u64,
+    thumbs_dark: bool,
     thumb_cancel: Option<Arc<AtomicBool>>,
+    /// Per-project cached count, newest mtime, and drawing titles for in-memory filtering.
+    meta_cache: HashMap<PathBuf, ProjectMeta>,
+    /// Metadata precomputed by the background scan thread, drained on poll when the scan finishes.
+    scan_meta: Arc<Mutex<Option<HashMap<PathBuf, ProjectMeta>>>>,
     /// True while a background scan runs; the poll watches it fall to reload the index.
     pub scanning: Arc<AtomicBool>,
     scan_running_seen: bool,
@@ -262,25 +276,46 @@ pub fn project_drawings_folder(folder: &Path) -> PathBuf {
     }
 }
 
-/// The drawing files directly inside a drawings folder, newest first.
-pub fn drawing_files(drawings: &Path) -> Vec<PathBuf> {
+/// The drawing files directly inside a drawings folder, newest first, paired with their mtime so
+/// callers never stat each file repeatedly during sorting or stats calculation.
+fn drawing_files_with_mtime(drawings: &Path) -> Vec<(PathBuf, u64)> {
     let Ok(read) = std::fs::read_dir(drawings) else {
         return Vec::new();
     };
-    let mut files: Vec<PathBuf> = read
+    let mut files: Vec<(PathBuf, u64)> = read
         .flatten()
         .filter(|item| {
             item.file_type().is_ok_and(|t| t.is_file())
                 && files::is_drawing(&item.file_name().to_string_lossy())
         })
-        .map(|item| item.path())
+        .map(|item| {
+            let path = item.path();
+            let mtime = modified_secs(&path);
+            (path, mtime)
+        })
         .collect();
-    files.sort_by_key(|path| std::cmp::Reverse(modified_secs(path)));
+    files.sort_by_key(|(_, mtime)| std::cmp::Reverse(*mtime));
     files
 }
 
+/// The drawing files directly inside a drawings folder, newest first.
+pub fn drawing_files(drawings: &Path) -> Vec<PathBuf> {
+    drawing_files_with_mtime(drawings)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect()
+}
+
 pub fn drawing_count(drawings: &Path) -> usize {
-    drawing_files(drawings).len()
+    let Ok(read) = std::fs::read_dir(drawings) else {
+        return 0;
+    };
+    read.flatten()
+        .filter(|item| {
+            item.file_type().is_ok_and(|t| t.is_file())
+                && files::is_drawing(&item.file_name().to_string_lossy())
+        })
+        .count()
 }
 
 fn modified_secs(path: &Path) -> u64 {
@@ -292,16 +327,37 @@ fn modified_secs(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+fn load_project_meta(root: &Path) -> ProjectMeta {
+    let drawings = drawings_folder(root);
+    let files = drawing_files_with_mtime(&drawings);
+    let count = files.len();
+    let modified = files
+        .first()
+        .map(|(_, mtime)| *mtime)
+        .unwrap_or_else(|| modified_secs(&drawings));
+    let titles = files
+        .iter()
+        .take(50)
+        .filter_map(|(p, _)| files::file_title(p))
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    ProjectMeta {
+        count,
+        modified,
+        titles,
+    }
+}
+
 /// A project's drawing count and newest drawing time (the drawings folder's own time when it
 /// holds no drawing).
 pub fn project_stats(root: &Path) -> (usize, u64) {
     let drawings = drawings_folder(root);
-    let files = drawing_files(&drawings);
+    let files = drawing_files_with_mtime(&drawings);
     let count = files.len();
     let modified = files
-        .iter()
-        .map(|p| modified_secs(p))
-        .max()
+        .first()
+        .map(|(_, mtime)| *mtime)
         .unwrap_or_else(|| modified_secs(&drawings));
     (count, modified)
 }
@@ -457,6 +513,7 @@ impl AppState {
 
     pub fn open_projects_panel(&mut self) {
         self.reload_projects_index();
+        self.projects_panel.meta_cache.clear();
         let current = self.file.as_deref().and_then(project_root_for);
         if self.projects_panel.selected.is_none() {
             self.projects_panel.selected = current;
@@ -475,29 +532,25 @@ impl AppState {
         self.projects_panel.open = false;
     }
 
-    /// Rebuilds the explorer's rows from the index: newest drawing per project, titles for
-    /// search, favorites first, then the chosen sort.
+    /// Rebuilds the explorer's rows from the index using cached per-project metadata so search
+    /// keystrokes, sort toggles, and favorite changes filter purely in memory.
     pub fn rebuild_project_rows(&mut self) {
         let query = self.projects_panel.query.text.trim().to_lowercase();
         self.projects_panel.rows_query = self.projects_panel.query.text.clone();
         let mut rows: Vec<ProjectRow> = Vec::new();
         for record in &self.projects.projects {
-            let (count, modified) = project_stats(&record.root);
-            let drawings = drawings_folder(&record.root);
-            let titles: Vec<String> = drawing_files(&drawings)
-                .iter()
-                .take(50)
-                .filter_map(|p| files::file_title(p))
-                .map(|t| t.trim().to_string())
-                .filter(|t| !t.is_empty())
-                .collect();
+            let meta = self
+                .projects_panel
+                .meta_cache
+                .entry(record.root.clone())
+                .or_insert_with(|| load_project_meta(&record.root));
             let row = ProjectRow {
                 root: record.root.clone(),
                 name: record.name(),
                 favorite: record.favorite,
-                count,
-                modified,
-                titles,
+                count: meta.count,
+                modified: meta.modified,
+                titles: meta.titles.clone(),
             };
             if !query.is_empty() {
                 let haystacks = [
@@ -544,20 +597,38 @@ impl AppState {
             cancel.store(true, Ordering::Release);
         }
         let drawings = drawings_folder(root);
-        let items: Vec<RecentItem> = drawing_files(&drawings)
+        let all_files = drawing_files_with_mtime(&drawings);
+        let count = all_files.len();
+        let modified = all_files
+            .first()
+            .map(|(_, at)| *at)
+            .unwrap_or_else(|| modified_secs(&drawings));
+        let mut titles = Vec::new();
+        let items: Vec<RecentItem> = all_files
             .into_iter()
             .take(48)
-            .map(|path| RecentItem {
-                at: modified_secs(&path),
-                title: files::file_title(&path),
-                path,
+            .map(|(path, at)| {
+                let title = files::file_title(&path);
+                if let Some(t) = title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                    titles.push(t.to_string());
+                }
+                RecentItem { at, title, path }
             })
             .collect();
+        self.projects_panel.meta_cache.insert(
+            root.to_path_buf(),
+            ProjectMeta {
+                count,
+                modified,
+                titles,
+            },
+        );
         let cancel = Arc::new(AtomicBool::new(false));
         self.projects_panel.thumb_cancel = Some(cancel.clone());
         self.projects_panel.previews = self.preview_list_with_cancel(items.iter(), cancel, false);
         self.projects_panel.thumbs = self.thumbs_dir().map(|dir| self.assets.for_folder(dir));
         self.projects_panel.thumbs_seen = 0;
+        self.projects_panel.thumbs_dark = self.dark.get();
         self.projects_panel.previews_for = Some(root.to_path_buf());
     }
 
@@ -608,6 +679,7 @@ impl AppState {
             .clone()
             .unwrap_or_else(default_index_path);
         let waker = self.waker.clone();
+        let scan_meta = self.projects_panel.scan_meta.clone();
         let _ = std::thread::Builder::new()
             .name("crtalo-project-scan".into())
             .spawn(move || {
@@ -624,6 +696,14 @@ impl AppState {
                 }
                 index.merge(&found);
                 let _ = index.save(&index_path);
+                // Precompute metadata off the UI thread so rebuild_project_rows never stalls.
+                let mut meta_map = HashMap::with_capacity(index.projects.len());
+                for record in &index.projects {
+                    meta_map.insert(record.root.clone(), load_project_meta(&record.root));
+                }
+                if let Ok(mut slot) = scan_meta.lock() {
+                    *slot = Some(meta_map);
+                }
                 flag.store(false, Ordering::Release);
                 crate::ai::wake(&waker);
             });
@@ -650,6 +730,11 @@ impl AppState {
         if self.projects_panel.scan_running_seen && !running {
             self.projects_panel.scan_running_seen = false;
             self.reload_projects_index();
+            if let Ok(mut slot) = self.projects_panel.scan_meta.lock()
+                && let Some(meta_map) = slot.take()
+            {
+                self.projects_panel.meta_cache = meta_map;
+            }
             if self.projects_panel.open {
                 self.rebuild_project_rows();
             }
@@ -658,6 +743,12 @@ impl AppState {
         if self.projects_panel.open {
             if self.projects_panel.query.text != self.projects_panel.rows_query {
                 self.rebuild_project_rows();
+                changed = true;
+            }
+            if let Some(root) = self.projects_panel.selected.clone()
+                && self.projects_panel.thumbs_dark != self.dark.get()
+            {
+                self.build_project_previews(&root);
                 changed = true;
             }
             let progress = Self::preview_progress(

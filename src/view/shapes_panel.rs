@@ -12,12 +12,8 @@ use rune::{
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-
-const DANGER: &str = "#d1443c";
-
-fn danger(p: &Palette) -> Color {
-    rune::color::hex(DANGER).unwrap_or(p.accent)
-}
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 fn note(p: &Palette, s: impl Into<String>) -> El {
     small(p, s).wrap()
@@ -203,7 +199,14 @@ fn result_grid(s: &AppState, p: &Palette, pop_w: f32) -> El {
             .child(small(p, "No shapes match that search."));
     }
     let header_rows = s.shapes_panel.header_rows.clone();
-    let version = s.shapes_panel.version;
+    let mut hasher = DefaultHasher::new();
+    s.shapes_panel.version.hash(&mut hasher);
+    for c in [p.ink, p.panel, p.wash, p.border, p.accent] {
+        (c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()).hash(&mut hasher);
+    }
+    p.dark.hash(&mut hasher);
+    p.scale.to_bits().hash(&mut hasher);
+    let version = hasher.finish();
     let gap = p.sp(6.0).max(4.0);
     let p_copy = *p;
     let grid = col()
@@ -526,6 +529,21 @@ fn resolve_pack_colour(
     p.ink
 }
 
+fn resolves_to_ink(value: &str, tokens: &BTreeMap<String, String>) -> bool {
+    let mut current = value.trim();
+    for _ in 0..8 {
+        match current {
+            "ink" | "auto" => return true,
+            other if other.starts_with('$') => match tokens.get(&other[1..]) {
+                Some(next) => current = next.trim(),
+                None => return true,
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
 fn path_thumbnail(p: &Palette, loaded: &LoadedPack, shape: &PackShape, inner: f32) -> El {
     let key = format!(
         "shape-thumb-{}-{}-{}-{}",
@@ -535,8 +553,17 @@ fn path_thumbnail(p: &Palette, loaded: &LoadedPack, shape: &PackShape, inner: f3
         p.scale.to_bits()
     );
     let version = format!(
-        "{}:{}:{:?}:{:?}:{:?}:{:?}",
-        loaded.meta.id, shape.id, p.ink, p.panel, p.wash, p.muted
+        "{}:{}:{:?}:{:?}:{:?}:{:?}:{:?}:{:?}:{}:{}",
+        loaded.meta.id,
+        shape.id,
+        p.ink,
+        p.panel,
+        p.wash,
+        p.muted,
+        p.border,
+        p.accent,
+        p.dark,
+        p.scale.to_bits()
     );
     let shape_clone = shape.clone();
     let tokens = loaded.meta.tokens.clone();
@@ -570,7 +597,15 @@ fn path_thumbnail(p: &Palette, loaded: &LoadedPack, shape: &PackShape, inner: f3
         ]);
         let style = shape_clone.style.clone().unwrap_or_default();
         let fill = resolve_pack_colour(&style.fill, &tokens, true, &p_copy);
-        let stroke = resolve_pack_colour(&style.stroke, &tokens, false, &p_copy);
+        let raw_stroke = resolve_pack_colour(&style.stroke, &tokens, false, &p_copy);
+        // On pastel/opaque stencil badges (AWS/Azure/GCP/K8s), inner "ink" marks must contrast
+        // against the fill rather than blending into the badge on dark Omarchy themes.
+        let inner_ink = if fill.a >= 0.5 && resolves_to_ink(&style.stroke, &tokens) {
+            p_copy.on(fill)
+        } else {
+            raw_stroke
+        };
+        let stroke = raw_stroke;
         let stroke_width = (style.stroke_width * scale).clamp(0.9, 3.0);
         let mut out = Shape::new().view_box(inner, inner);
         for part in &shape_clone.parts {
@@ -589,8 +624,8 @@ fn path_thumbnail(p: &Palette, loaded: &LoadedPack, shape: &PackShape, inner: f3
                     rune::LineCap::Round,
                     stroke,
                 ),
-                Paint::Stroke => out.stroke_svg(&d, width, rune::LineCap::Round, stroke),
-                Paint::Ink => out.fill_svg_with(&d, rule, stroke),
+                Paint::Stroke => out.stroke_svg(&d, width, rune::LineCap::Round, inner_ink),
+                Paint::Ink => out.fill_svg_with(&d, rule, inner_ink),
                 Paint::Fill => out.fill_svg_with(&d, rule, fill),
             };
         }
@@ -715,7 +750,7 @@ fn manager_view(s: &AppState, p: &Palette) -> El {
         body = body.child(
             text(format!("Broken pack {}: {}", broken.id, broken.error))
                 .font(p.font_label())
-                .color(danger(p))
+                .color(p.danger)
                 .w_full()
                 .wrap(),
         );

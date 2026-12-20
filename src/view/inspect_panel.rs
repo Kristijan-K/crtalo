@@ -17,8 +17,8 @@ pub(super) fn panel_width(scale: f32) -> f32 {
 
 fn severity_color(severity: Severity, p: &Palette) -> Color {
     match severity {
-        Severity::Blocking => rune::color::hex("#ae303c").unwrap_or(p.accent),
-        Severity::Warning => rune::color::hex("#b26a00").unwrap_or(p.accent),
+        Severity::Blocking => p.danger,
+        Severity::Warning => p.warning,
         Severity::Info => p.muted,
     }
 }

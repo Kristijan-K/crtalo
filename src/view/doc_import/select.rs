@@ -1,7 +1,7 @@
 //! Select (U11): the file and its units with thumbnails and ticks, the range and hidden-unit rules, the
 //! conversion mode cards and the options. Hidden units are listed only on request and never selected by
 //! a range or by Select visible; each needs its own tick.
-use rune::{Color, Cursor, El, TextEdit, col, el, row, text};
+use rune::{Cursor, El, TextEdit, col, el, row, text};
 
 use crate::app::AppState;
 use crate::app::doc_import::bridge::{Mode, UnitInfo};
@@ -258,7 +258,7 @@ fn tick(p: &Palette, on: bool) -> El {
         .child(
             text(if on { "✓" } else { " " })
                 .font(p.font_label())
-                .color(Color::WHITE),
+                .color(p.on(p.accent)),
         )
 }
 

@@ -150,7 +150,7 @@ pub(super) fn checkbox(
                 .child(
                     text(if on { "✓" } else { " " })
                         .font(p.font_label())
-                        .color(Color::WHITE),
+                        .color(p.on(p.accent)),
                 ),
         )
         .child(text(label).font(p.font_body()).color(p.ink))

@@ -291,7 +291,18 @@ pub(super) fn inline_row(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
     let size = (crate::uml::class::MEMBER_SIZE * zoom).max(10.5);
     let colour = match target.style.text_color.as_deref() {
         None | Some("auto") => p.ink,
-        Some(colour) => rune::color::hex(colour).unwrap_or(p.ink),
+        Some(colour) => {
+            let raw = rune::color::hex(colour).unwrap_or(p.ink);
+            if crate::render::Theme::contrast_ratio(
+                crate::render::Theme::composite_over(raw, p.panel),
+                p.panel,
+            ) < 3.0
+            {
+                p.ink
+            } else {
+                raw
+            }
+        }
     };
     let italic = target
         .uml_class

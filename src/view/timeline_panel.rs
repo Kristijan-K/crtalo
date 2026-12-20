@@ -8,16 +8,11 @@ use crate::timeline_source;
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
 
-const DANGER: &str = "#ae303c";
 /// Room the bar takes above the timeline's top-left corner, in screen points.
 const CLEARANCE: f32 = 52.0;
 /// The top of the window the title bar and tools take up; the bar stays clear of it.
 const ABOVE_CHROME: f32 = 120.0;
 const BAR_WIDTH: f32 = 360.0;
-
-fn danger() -> Color {
-    rune::color::hex(DANGER).unwrap()
-}
 
 fn section_label(p: &Palette, label: &str) -> El {
     small(p, label.to_uppercase())
@@ -158,7 +153,7 @@ pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         body = body.child(
             text(error.clone())
                 .font(type_::LABEL)
-                .color(danger())
+                .color(p.danger)
                 .w_full()
                 .wrap(),
         );
@@ -169,7 +164,7 @@ pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                 "The source has an error: {error}. Use Edit source to fix it."
             ))
             .font(type_::LABEL)
-            .color(danger())
+            .color(p.danger)
             .w_full()
             .wrap(),
         );

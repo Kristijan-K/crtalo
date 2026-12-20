@@ -266,7 +266,17 @@ pub(super) fn inline_text(
     let color = if target.style.stroke == "auto" {
         p.ink
     } else {
-        rune::color::hex(&target.style.stroke).unwrap_or(p.ink)
+        let raw = rune::color::hex(&target.style.stroke).unwrap_or(p.ink);
+        if source
+            && crate::render::Theme::contrast_ratio(
+                crate::render::Theme::composite_over(raw, p.panel),
+                p.panel,
+            ) < 3.0
+        {
+            p.ink
+        } else {
+            raw
+        }
     };
 
     // Commits on a press outside the box; Escape (handled globally in `app::keys`) cancels.
@@ -344,7 +354,7 @@ pub(super) fn inline_text(
             .gap(6.0)
             .child(
                 text(shortcut_label(hint).into_owned())
-                    .font(rune::tok::type_::LABEL)
+                    .font(p.font_label())
                     .color(p.muted)
                     .w(width)
                     .wrap(),
@@ -365,8 +375,8 @@ pub(super) fn inline_text(
         if let Some(error) = shown_error {
             panel = panel.child(
                 text(error)
-                    .font(rune::tok::type_::LABEL)
-                    .color(rune::color::hex("#ae303c").unwrap())
+                    .font(p.font_label())
+                    .color(p.danger)
                     .w(width)
                     .wrap(),
             );

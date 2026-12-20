@@ -17,10 +17,6 @@ use std::path::{Path, PathBuf};
 const SIDEBAR: f32 = 200.0;
 const THUMB: [f32; 2] = [150.0, 94.0];
 
-fn error_color() -> Color {
-    rune::color::hex("#ae303c").unwrap()
-}
-
 pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let Some(d) = &s.files else {
         return root;
@@ -559,7 +555,7 @@ fn main(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
         if !d.folder.exists() {
             body = body.child(small(p, "This folder does not exist yet."));
         } else if let Some(error) = &d.listing_error {
-            body = body.child(text(error.clone()).font(type_::LABEL).color(error_color()));
+            body = body.child(text(error.clone()).font(p.font_label()).color(p.danger));
         } else if folders.is_empty() && drawings.is_empty() {
             body = body.child(small(
                 p,
@@ -606,7 +602,7 @@ fn main(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
             body = body.child(
                 text(error.clone())
                     .font(p.font_label())
-                    .color(error_color())
+                    .color(p.danger)
                     .w_full()
                     .min_w(0.0)
                     .wrap_anywhere(),
@@ -709,7 +705,7 @@ fn external_pane(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                 .min_w(0.0)
                 .wrap_anywhere()
                 .font(p.font_label())
-                .color(error_color()),
+                .color(p.danger),
         );
     }
     pane
@@ -925,7 +921,7 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                 text("A file with this name is already here. Choose another name to keep it.")
                     .key("files-name-taken")
                     .font(p.font_label())
-                    .color(error_color())
+                    .color(p.danger)
                     .w_full()
                     .min_w(0.0)
                     .wrap_anywhere(),
@@ -940,7 +936,7 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                 .min_w(0.0)
                 .wrap_anywhere()
                 .font(p.font_label())
-                .color(error_color()),
+                .color(p.danger),
         );
     }
     let hint = if open && d.external_mode {

@@ -125,6 +125,8 @@ pub struct CommandPaletteState {
     pub style_naming: bool,
     /// The style whose Alt+Delete the next press confirms.
     pub style_delete_armed: Option<String>,
+    /// Cached stencil `Action` rows for Commands mode, keyed on registry hash + version.
+    pub stencil_actions_cache: std::cell::RefCell<Option<(u64, Vec<Action>)>>,
 }
 
 impl Default for CommandPaletteState {
@@ -148,6 +150,7 @@ impl Default for CommandPaletteState {
             style_name: TextEdit::new(""),
             style_naming: false,
             style_delete_armed: None,
+            stencil_actions_cache: std::cell::RefCell::new(None),
         }
     }
 }

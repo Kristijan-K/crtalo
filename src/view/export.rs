@@ -157,8 +157,8 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             body = body.child(
                 text(warning)
                     .key("export-narration-warning")
-                    .font(type_::LABEL)
-                    .color(rune::color::hex("#d1443c").unwrap_or(p.accent))
+                    .font(p.font_label())
+                    .color(p.danger)
                     .wrap(),
             );
         }
@@ -218,7 +218,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                 );
             }
             pace = pace.child(
-                text_input(&s.export.speed, type_::BODY)
+                text_input(&s.export.speed, p.font_body())
                     .key("export-speed")
                     .label("Drawing speed, 1 is natural pace")
                     .single_line()
@@ -241,7 +241,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         } else {
             pace = pace
                 .child(
-                    text_input(&s.export.seconds, type_::BODY)
+                    text_input(&s.export.seconds, p.font_body())
                         .key("export-seconds")
                         .label("Replay length in seconds")
                         .single_line()
@@ -324,8 +324,8 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             text(error.clone())
                 .key("export-error")
                 .wrap()
-                .font(type_::LABEL)
-                .color(rune::color::hex("#ae303c").unwrap()),
+                .font(p.font_label())
+                .color(p.danger),
         );
     }
 

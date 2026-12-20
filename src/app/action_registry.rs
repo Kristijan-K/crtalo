@@ -1596,44 +1596,72 @@ pub fn all_actions(s: &AppState) -> Vec<Action> {
     }
     let shapes_registry = s.shapes_registry.borrow();
     if let Some(registry) = shapes_registry.as_ref() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        s.shapes_panel.registry_version.hash(&mut hasher);
         for pack in registry.packs() {
-            if !pack.enabled {
-                continue;
-            }
-            for shape in &pack.shapes {
-                if shape.kind == crate::packs::format::ShapeType::Component {
-                    continue;
-                }
-                let category = shape
-                    .category
-                    .as_deref()
-                    .and_then(|id| {
-                        pack.meta
-                            .categories
-                            .iter()
-                            .find(|c| c.id == id)
-                            .map(|c| c.name.clone())
-                    })
-                    .unwrap_or_default();
-                let keywords = format!(
-                    "shape stencil pack icon {} {} {}",
-                    pack.meta.name,
-                    category,
-                    shape.keywords.join(" ")
-                );
-                list.push(Action::new(
-                    format!("shape.{}.{}", pack.meta.id, shape.id),
-                    shape.name.clone(),
-                    "Shapes",
-                    keywords,
-                    None,
-                    ActionKind::Stencil {
-                        pack: pack.meta.id.clone(),
-                        id: shape.id.clone(),
-                    },
-                ));
-            }
+            pack.meta.id.hash(&mut hasher);
+            pack.meta.version.hash(&mut hasher);
+            pack.enabled.hash(&mut hasher);
+            pack.shapes.len().hash(&mut hasher);
         }
+        let cache_key = hasher.finish();
+        let cached = s
+            .command_palette
+            .stencil_actions_cache
+            .borrow()
+            .as_ref()
+            .filter(|(k, _)| *k == cache_key)
+            .map(|(_, actions)| actions.clone());
+        let stencil_actions = match cached {
+            Some(actions) => actions,
+            None => {
+                let mut built = Vec::new();
+                for pack in registry.packs() {
+                    if !pack.enabled {
+                        continue;
+                    }
+                    for shape in &pack.shapes {
+                        if shape.kind == crate::packs::format::ShapeType::Component {
+                            continue;
+                        }
+                        let category = shape
+                            .category
+                            .as_deref()
+                            .and_then(|id| {
+                                pack.meta
+                                    .categories
+                                    .iter()
+                                    .find(|c| c.id == id)
+                                    .map(|c| c.name.clone())
+                            })
+                            .unwrap_or_default();
+                        let keywords = format!(
+                            "shape stencil pack icon {} {} {}",
+                            pack.meta.name,
+                            category,
+                            shape.keywords.join(" ")
+                        );
+                        built.push(Action::new(
+                            format!("shape.{}.{}", pack.meta.id, shape.id),
+                            shape.name.clone(),
+                            "Shapes",
+                            keywords,
+                            None,
+                            ActionKind::Stencil {
+                                pack: pack.meta.id.clone(),
+                                id: shape.id.clone(),
+                            },
+                        ));
+                    }
+                }
+                *s.command_palette.stencil_actions_cache.borrow_mut() =
+                    Some((cache_key, built.clone()));
+                built
+            }
+        };
+        list.extend(stencil_actions);
     }
     drop(shapes_registry);
     for user in &s.user_templates {

@@ -69,6 +69,8 @@ pub struct ShapesPanelState {
     pub header_rows: Vec<usize>,
     /// Bumped whenever `entries` changes, for the virtual grid's key reconciliation.
     pub version: u64,
+    /// Bumped whenever `shapes_registry` membership or enabled flags change.
+    pub registry_version: u64,
     /// Icon stencil key (`pack/id`) to the in-memory asset name holding its SVG.
     pub icon_assets: HashMap<String, String>,
     /// In-memory image cache for icon thumbnails; created lazily on first panel open.
@@ -92,6 +94,7 @@ impl Default for ShapesPanelState {
             entries: Vec::new(),
             header_rows: Vec::new(),
             version: 0,
+            registry_version: 0,
             icon_assets: HashMap::new(),
             thumbs: None,
             confirm_remove: None,
@@ -924,6 +927,7 @@ impl AppState {
         };
         match installed {
             Ok(meta) => {
+                self.shapes_panel.registry_version = self.shapes_panel.registry_version.wrapping_add(1);
                 self.sync_shape_settings();
                 {
                     let reg = self.shapes_registry.borrow();
@@ -949,6 +953,7 @@ impl AppState {
         };
         match removed {
             Ok(()) => {
+                self.shapes_panel.registry_version = self.shapes_panel.registry_version.wrapping_add(1);
                 self.shapes_panel.confirm_remove = None;
                 self.sync_shape_settings();
                 {
@@ -973,6 +978,7 @@ impl AppState {
             let Some(reg) = reg.as_mut() else { return };
             reg.set_enabled(id, on);
         }
+        self.shapes_panel.registry_version = self.shapes_panel.registry_version.wrapping_add(1);
         self.sync_shape_settings();
         self.refresh_shapes_browser();
     }

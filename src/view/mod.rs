@@ -68,6 +68,8 @@ pub(super) struct Palette {
     pub(super) ink: Color,
     pub(super) muted: Color,
     pub(super) accent: Color,
+    pub(super) danger: Color,
+    pub(super) warning: Color,
     pub(super) border: Color,
     pub(super) wash: Color,
     pub(super) shadow: Color,
@@ -75,19 +77,59 @@ pub(super) struct Palette {
     pub(super) dark: bool,
     pub(super) scale: f32,
 }
+
+fn nudge_contrast(base: Color, on: Color, min_ratio: f32, dark: bool) -> Color {
+    let target = if dark { Color::WHITE } else { Color::BLACK };
+    let mut out = base;
+    for _ in 0..12 {
+        if Theme::contrast_ratio(out, on) >= min_ratio {
+            return out;
+        }
+        out = out.mix(target, 0.15);
+    }
+    out
+}
+
 impl Palette {
     /// The window's chrome colours for a theme.
     pub(super) fn from_chrome(c: &Chrome) -> Self {
+        let panel = c.panel.color();
+        let danger_base = rune::color::hex(if c.dark { "#ff6b6b" } else { "#ae303c" })
+            .unwrap_or(c.accent.color());
+        let warning_base = rune::color::hex(if c.dark { "#f0b44c" } else { "#9a5b00" })
+            .unwrap_or(c.accent.color());
         Self {
             ink: c.ink.color(),
             muted: c.muted.color(),
             accent: c.accent.color(),
+            danger: nudge_contrast(danger_base, panel, 4.5, c.dark),
+            warning: nudge_contrast(warning_base, panel, 4.5, c.dark),
             border: c.border.color(),
             wash: c.wash.color(),
-            panel: c.panel.color(),
+            panel,
             shadow: c.shadow.color().alpha(c.shadow_alpha),
             dark: c.dark,
             scale: 1.0,
+        }
+    }
+
+    /// Readable ink on a surface colour (`bg`), composited over `panel` when translucent.
+    pub(super) fn on(&self, bg: Color) -> Color {
+        if bg.a < 0.1 {
+            return self.ink;
+        }
+        let effective_bg = Theme::composite_over(bg, self.panel);
+        if Theme::contrast_ratio(self.ink, effective_bg) >= 4.5 {
+            return self.ink;
+        }
+        let dark_ink = rune::color::hex("#282839").unwrap_or(Color::BLACK);
+        let light_ink = Color::WHITE;
+        if Theme::contrast_ratio(dark_ink, effective_bg)
+            >= Theme::contrast_ratio(light_ink, effective_bg)
+        {
+            dark_ink
+        } else {
+            light_ink
         }
     }
 
@@ -411,6 +453,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         // The tiles keep their own ring of margin, so no element is built twice over.
         context.overscan = false;
     } else {
+        // Non-tiled paths (presentation, replay, direct rendering) advance the decoded-cache
+        // epoch here so the 256 MiB cache cap protects live-frame entries.
+        s.assets.begin_frame();
         // A frame that changes the zoom skips the margin: it would build every element twice over.
         let zoomed = s.last_zoom.replace(viewport.zoom) != viewport.zoom;
         context.overscan = s.editor_view() && !zoomed;
@@ -444,20 +489,18 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             let panned = s.continue_space_pan_tx(p.window_x, p.window_y, p.pressing, tx);
             let ended_pan = was_panning && !s.is_moving_or_panning();
             // Cursor position affects the next command, but is not rendered.
-            let hint_was_shown = s.segment_hint_shown();
+            let needs_redraw_base = panned
+                || ended_pan
+                || s.connector_pending()
+                || s.chart_tooltip_shown()
+                || !s.laser_trail.is_empty();
+            let hint_was_shown = !needs_redraw_base && s.segment_hint_shown();
             s.track_canvas_cursor(p.window_x, p.window_y);
             // A waiting connector's line follows the pointer, a chart's tooltip moves with it,
             // a smart elbow segment hint appears or clears there, and a laser trail is drawn
             // from the pointer, so those views are redrawn. Everything else is live-only
             // (except ending a Space pan, which commits to settle crisp tiles).
-            if !panned
-                && !ended_pan
-                && !s.connector_pending()
-                && !s.chart_tooltip_shown()
-                && !hint_was_shown
-                && !s.segment_hint_shown()
-                && s.laser_trail.is_empty()
-            {
+            if !needs_redraw_base && !hint_was_shown && !s.segment_hint_shown() {
                 tx.live_only();
             }
         })
@@ -490,6 +533,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             handled
         })
         .on_window_focus(|s: &mut AppState, focused, _| {
+            s.flow.window_focused = focused;
             let was_panning = s.is_moving_or_panning();
             s.window_focus(focused);
             if was_panning && !s.is_moving_or_panning() {
