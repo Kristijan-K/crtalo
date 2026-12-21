@@ -18,6 +18,8 @@ pub struct Ctx<'a> {
     /// A caller-supplied lookup, for passes that also see elements not yet in a document
     /// (a staged shape or a `Draft`).
     pub find: Option<Finder<'a>>,
+    /// The active theme, when the caller has one (preserves custom Omarchy palettes and `meta.paper`).
+    pub theme: Option<crate::render::Theme>,
 }
 
 impl<'a> Ctx<'a> {
@@ -26,6 +28,7 @@ impl<'a> Ctx<'a> {
             document,
             dark,
             find: None,
+            theme: None,
         }
     }
 
@@ -34,7 +37,21 @@ impl<'a> Ctx<'a> {
             document: None,
             dark: false,
             find: Some(find),
+            theme: None,
         }
+    }
+
+    /// Attaches the caller's active theme so source kinds use its exact paper, ink and chrome colours.
+    pub fn with_theme(mut self, theme: &crate::render::Theme) -> Self {
+        self.dark = theme.dark;
+        self.theme = Some(*theme);
+        self
+    }
+
+    /// The active theme, falling back to the default paper theme matching `dark`.
+    pub fn resolved_theme(&self) -> crate::render::Theme {
+        self.theme
+            .unwrap_or_else(|| crate::render::Theme::on_paper(None, self.dark))
     }
 
     /// Whether a lookup is available (a document or an explicit finder).

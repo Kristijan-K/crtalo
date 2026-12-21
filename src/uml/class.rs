@@ -6,7 +6,9 @@ use crate::geometry::{self, Point};
 use crate::render::text::{self, Type};
 use crate::scene::{Align, ClassKind, Element, Font, Member, Style, UmlClassData};
 use crate::source_element::{Ctx, SourceError, SourceKind};
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use uuid::Uuid;
 
 /// Largest number of members one class may carry.
@@ -128,15 +130,24 @@ fn clip_text(content: &str, look: Type, width: f32) -> (String, bool) {
     }
     let ellipsis = "…";
     let room = width - text::advance(ellipsis, look);
-    let mut best = 0usize;
-    for (i, ch) in content.char_indices() {
-        let end = i + ch.len_utf8();
-        if text::advance(&content[..end], look) <= room {
-            best = end;
+    if room <= 0.0 {
+        return (ellipsis.to_owned(), true);
+    }
+    let ends: Vec<usize> = content
+        .char_indices()
+        .map(|(i, ch)| i + ch.len_utf8())
+        .collect();
+    let mut lo = 0usize;
+    let mut hi = ends.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if text::advance(&content[..ends[mid]], look) <= room {
+            lo = mid + 1;
         } else {
-            break;
+            hi = mid;
         }
     }
+    let best = if lo > 0 { ends[lo - 1] } else { 0 };
     let mut out = content[..best].to_owned();
     out.push('…');
     (out, true)
@@ -162,6 +173,7 @@ struct RowInfo {
     is_abstract: bool,
 }
 
+#[derive(Clone)]
 struct ClassLayout {
     stereotypes: Vec<TextLine>,
     name: TextLine,
@@ -171,11 +183,72 @@ struct ClassLayout {
     clipped: Vec<String>,
 }
 
+const LAYOUT_CACHE_LIMIT: usize = 512;
+
+#[derive(Default)]
+struct ClassLayoutCache {
+    map: HashMap<u64, ClassLayout>,
+    order: VecDeque<u64>,
+}
+
+thread_local! {
+    static LAYOUT_CACHE: RefCell<ClassLayoutCache> = RefCell::default();
+}
+
+fn layout_key(data: &UmlClassData, width: f32, font: Font) -> u64 {
+    let mut h = DefaultHasher::new();
+    data.hash(&mut h);
+    width.max(1.0).to_bits().hash(&mut h);
+    std::mem::discriminant(&font).hash(&mut h);
+    h.finish()
+}
+
 fn line_height(size: f32) -> f32 {
     size * text::LINE
 }
 
 fn layout_at(data: &UmlClassData, x: f32, y: f32, width: f32, font: Font) -> ClassLayout {
+    let key = layout_key(data, width, font);
+    let mut layout = LAYOUT_CACHE
+        .with_borrow(|c| c.map.get(&key).cloned())
+        .unwrap_or_else(|| {
+            let built = layout_local(data, width, font);
+            LAYOUT_CACHE.with_borrow_mut(|c| {
+                if !c.map.contains_key(&key) {
+                    if c.map.len() >= LAYOUT_CACHE_LIMIT {
+                        let drop_n = LAYOUT_CACHE_LIMIT / 2;
+                        for _ in 0..drop_n {
+                            if let Some(old) = c.order.pop_front() {
+                                c.map.remove(&old);
+                            }
+                        }
+                    }
+                    c.order.push_back(key);
+                    c.map.insert(key, built.clone());
+                }
+            });
+            built
+        });
+    if x != 0.0 || y != 0.0 {
+        for s in &mut layout.stereotypes {
+            s.rect[0] += x;
+            s.rect[1] += y;
+        }
+        layout.name.rect[0] += x;
+        layout.name.rect[1] += y;
+        for row in &mut layout.rows {
+            row.rect[0] += x;
+            row.rect[1] += y;
+        }
+        for div in &mut layout.dividers {
+            *div += y;
+        }
+    }
+    layout
+}
+
+fn layout_local(data: &UmlClassData, width: f32, font: Font) -> ClassLayout {
+    let (x, y) = (0.0_f32, 0.0_f32);
     let width = width.max(1.0);
     let inner = (width - 2.0 * PAD_X).max(1.0);
     let mut y_cursor = y + PAD_Y;
@@ -379,7 +452,7 @@ fn line_style(color: &str, width: f32, opacity: f32, dash: crate::scene::Dash) -
     }
 }
 
-fn make_text(e: &Element, id: String, line: &TextLine) -> Element {
+fn make_text(e: &Element, id: String, line: &TextLine, color: Option<&str>) -> Element {
     let mut child = Element::new("text", 0.0, 0.0);
     child.id = id;
     child.x = line.rect[0];
@@ -388,7 +461,7 @@ fn make_text(e: &Element, id: String, line: &TextLine) -> Element {
     child.h = line.rect[3];
     child.label = Some(line.text.clone());
     child.style = text_style(
-        e.style.text_color.as_deref(),
+        color,
         e.style.opacity,
         Type {
             font: class_font(e),
@@ -403,14 +476,41 @@ fn make_text(e: &Element, id: String, line: &TextLine) -> Element {
     child
 }
 
+fn contrasting_text_color(e: &Element, theme: &crate::render::Theme) -> Option<String> {
+    if let Some(explicit) = e.style.text_color.as_deref() {
+        return Some(explicit.to_owned());
+    }
+    if e.style.fill_style == crate::scene::FillStyle::None {
+        return None;
+    }
+    let raw = e.style.fill.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("transparent") || raw.eq_ignore_ascii_case("none")
+    {
+        return None;
+    }
+    let bg = theme.fill(e);
+    (bg.a >= 0.5).then(|| crate::contrast::color_to_hex(theme.on(bg)))
+}
+
 /// Expands the class into ordinary elements: the box, header texts, dividers, member rows and
-/// static underlines.
+/// static underlines. Uses the default light theme when no active theme is supplied; prefer
+/// [`expand_with_theme`] when rendering.
 pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
+    expand_with_theme(e, &crate::render::Theme::on_paper(None, false))
+}
+
+/// Expands the class using `theme` so standalone text and underline children stay legible on any
+/// opaque fill and theme.
+pub fn expand_with_theme(
+    e: &Element,
+    theme: &crate::render::Theme,
+) -> Result<Vec<Element>, SourceError> {
     let Some(data) = e.uml_class.as_ref() else {
         return Err(SourceError::new("this class has no class data"));
     };
     let font = class_font(e);
     let layout = layout_at(data, e.x, e.y, e.w, font);
+    let text_color = contrasting_text_color(e, theme);
     let mut children = Vec::new();
 
     let mut box_child = Element::new("rect", 0.0, 0.0);
@@ -425,9 +525,19 @@ pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
     children.push(box_child);
 
     for (i, stereo) in layout.stereotypes.iter().enumerate() {
-        children.push(make_text(e, format!("{}/stereotype/{i}", e.id), stereo));
+        children.push(make_text(
+            e,
+            format!("{}/stereotype/{i}", e.id),
+            stereo,
+            text_color.as_deref(),
+        ));
     }
-    children.push(make_text(e, format!("{}/name", e.id), &layout.name));
+    children.push(make_text(
+        e,
+        format!("{}/name", e.id),
+        &layout.name,
+        text_color.as_deref(),
+    ));
 
     let divider_color = e.style.stroke.clone();
     for (i, y) in layout.dividers.iter().enumerate() {
@@ -459,7 +569,12 @@ pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
             bold: false,
             italic: row.is_abstract,
         };
-        let child = make_text(e, format!("{}/member/{}", e.id, row.id), &line);
+        let child = make_text(
+            e,
+            format!("{}/member/{}", e.id, row.id),
+            &line,
+            text_color.as_deref(),
+        );
         children.push(child);
         if row.is_static {
             let used = text::advance(&row.text, look).min(row.rect[2]).max(1.0);
@@ -471,7 +586,7 @@ pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
             underline.w = used;
             underline.h = 0.0;
             underline.points = vec![[0.0, 0.0], [used, 0.0]];
-            let color = e.style.text_color.clone().unwrap_or_else(|| "auto".into());
+            let color = text_color.clone().unwrap_or_else(|| "auto".into());
             underline.style = line_style(
                 &color,
                 UNDERLINE_WIDTH,
@@ -944,10 +1059,10 @@ impl SourceKind for ClassKindSource {
     fn expand(
         &self,
         e: &Element,
-        _ctx: &Ctx,
+        ctx: &Ctx,
         _reveal: Option<f32>,
     ) -> Result<Vec<Element>, SourceError> {
-        expand(e)
+        expand_with_theme(e, &ctx.resolved_theme())
     }
 
     fn error_parts(&self, e: &Element, err: &SourceError) -> Vec<Element> {
@@ -959,7 +1074,7 @@ impl SourceKind for ClassKindSource {
             w: e.w,
             h: e.h,
             style: Style {
-                stroke: "#e03131".into(),
+                stroke: "#c92a2a".into(),
                 fill: "transparent".into(),
                 stroke_width: 1.5,
                 corner_radius: 6.0,
@@ -976,12 +1091,12 @@ impl SourceKind for ClassKindSource {
             h: (e.h - 20.0).max(24.0),
             label: Some(format!("Class error: {}", err.full())),
             style: Style {
-                stroke: "#e03131".into(),
+                stroke: "#c92a2a".into(),
                 fill: "transparent".into(),
                 stroke_width: 0.0,
                 font_size: Some(13.0),
                 align: Some(Align::Left),
-                text_color: Some("#e03131".into()),
+                text_color: Some("#c92a2a".into()),
                 ..Style::default()
             },
             ..Element::default()

@@ -101,12 +101,53 @@ fn scene_dash(dash: Option<PartDash>) -> Option<Dash> {
     }
 }
 
+fn solid_fill_color(e: &Element, theme: &crate::render::Theme) -> Option<rune::Color> {
+    if e.style.fill_style == FillStyle::None {
+        return None;
+    }
+    let raw = e.style.fill.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("transparent") || raw.eq_ignore_ascii_case("none")
+    {
+        return None;
+    }
+    let color = theme.fill(e);
+    (color.a >= 0.5).then_some(color)
+}
+
+fn contrasting_inner_stroke(
+    e: &Element,
+    solid_fill: Option<rune::Color>,
+    theme: &crate::render::Theme,
+) -> String {
+    if let Some(bg) = solid_fill {
+        let is_theme_ink = e.style.stroke == "auto"
+            || e.style.stroke == "ink"
+            || theme.color(&e.style.stroke) == theme.ink;
+        if is_theme_ink {
+            return crate::contrast::color_to_hex(theme.on(bg));
+        }
+    }
+    e.style.stroke.clone()
+}
+
 /// The ordinary elements a shape expands into: one freehand per part and, when present, a
-/// text label placed per the shape's label placement.
+/// text label placed per the shape's label placement. Uses the default light theme when no
+/// active theme is supplied; prefer [`expand_with_theme`] when rendering.
 pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
+    expand_with_theme(e, &crate::render::Theme::on_paper(None, false))
+}
+
+/// Expands a shape using `theme` to keep inner pictogram strokes/ink and inside labels readable
+/// against opaque fills on both light and dark themes.
+pub fn expand_with_theme(
+    e: &Element,
+    theme: &crate::render::Theme,
+) -> Result<Vec<Element>, SourceError> {
     let Some(shape) = e.shape.as_ref() else {
         return Err(SourceError::new("this shape has no outline data"));
     };
+    let solid_fill = solid_fill_color(e, theme);
+    let inner_stroke = contrasting_inner_stroke(e, solid_fill, theme);
     let mut children = Vec::new();
     for (i, part) in shape.parts.iter().enumerate() {
         let Some(d) = part_d(e, part) else {
@@ -142,7 +183,7 @@ pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
             }
             Paint::Stroke => {
                 child.closed = false;
-                style.stroke = e.style.stroke.clone();
+                style.stroke = inner_stroke.clone();
                 style.fill = "transparent".into();
                 style.fill_style = FillStyle::None;
                 style.stroke_width = e.style.stroke_width * multiplier;
@@ -152,7 +193,7 @@ pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
                 child.closed = true;
                 style.stroke = "transparent".into();
                 style.stroke_width = 0.0;
-                style.fill = e.style.stroke.clone();
+                style.fill = inner_stroke.clone();
                 style.fill_style = FillStyle::Solid;
                 style.dash = Dash::Solid;
             }
@@ -168,13 +209,18 @@ pub fn expand(e: &Element) -> Result<Vec<Element>, SourceError> {
         child.style = style;
         children.push(child);
     }
-    if let Some(label) = label_child(e, shape) {
+    if let Some(label) = label_child(e, shape, solid_fill, theme) {
         children.push(label);
     }
     Ok(children)
 }
 
-fn label_child(e: &Element, shape: &ShapeData) -> Option<Element> {
+fn label_child(
+    e: &Element,
+    shape: &ShapeData,
+    solid_fill: Option<rune::Color>,
+    theme: &crate::render::Theme,
+) -> Option<Element> {
     if shape.label_at == LabelAt::None {
         return None;
     }
@@ -248,14 +294,19 @@ fn label_child(e: &Element, shape: &ShapeData) -> Option<Element> {
     child.h = h;
     child.label = Some(content.to_owned());
     let mut style = Style::default();
-    style.stroke = e.style.text_color.clone().unwrap_or_else(|| "auto".into());
+    let text_color = if shape.label_at == LabelAt::Inside && e.style.text_color.is_none() {
+        solid_fill.map(|bg| crate::contrast::color_to_hex(theme.on(bg)))
+    } else {
+        e.style.text_color.clone()
+    };
+    style.stroke = text_color.clone().unwrap_or_else(|| "auto".into());
     style.fill = "transparent".into();
     style.stroke_width = 0.0;
     style.opacity = e.style.opacity;
     style.font = e.style.font;
     style.font_size = e.style.font_size;
     style.align = Some(align);
-    style.text_color = e.style.text_color.clone();
+    style.text_color = text_color;
     child.style = style;
     Some(child)
 }
@@ -263,7 +314,12 @@ fn label_child(e: &Element, shape: &ShapeData) -> Option<Element> {
 /// The box a shape paints, including its external label when it has one.
 pub(crate) fn reach(e: &Element) -> [f32; 4] {
     let mut b = [e.x, e.y, e.x + e.w, e.y + e.h];
-    if let Some(label) = e.shape.as_ref().and_then(|shape| label_child(e, shape)) {
+    let theme = crate::render::Theme::on_paper(None, false);
+    if let Some(label) = e
+        .shape
+        .as_ref()
+        .and_then(|shape| label_child(e, shape, None, &theme))
+    {
         b = [
             b[0].min(label.x),
             b[1].min(label.y),
@@ -309,10 +365,10 @@ impl SourceKind for ShapeKind {
     fn expand(
         &self,
         e: &Element,
-        _ctx: &Ctx,
+        ctx: &Ctx,
         _reveal: Option<f32>,
     ) -> Result<Vec<Element>, SourceError> {
-        expand(e)
+        expand_with_theme(e, &ctx.resolved_theme())
     }
 
     fn error_parts(&self, e: &Element, err: &SourceError) -> Vec<Element> {
@@ -324,7 +380,7 @@ impl SourceKind for ShapeKind {
             w: e.w,
             h: e.h,
             style: Style {
-                stroke: "#e03131".into(),
+                stroke: "#c92a2a".into(),
                 fill: "transparent".into(),
                 stroke_width: 1.5,
                 corner_radius: 10.0,
@@ -346,7 +402,7 @@ impl SourceKind for ShapeKind {
                 stroke_width: 0.0,
                 font_size: Some(14.0),
                 align: Some(Align::Left),
-                text_color: Some("#e03131".into()),
+                text_color: Some("#c92a2a".into()),
                 ..Style::default()
             },
             ..Element::default()
@@ -915,5 +971,58 @@ mod tests {
         doc.elements[0].w = 200.0;
         let after = crate::geometry::arrow_points(&doc, &doc.elements[1]);
         assert!((after[1][0] - 300.0).abs() < 0.01 && (after[1][1] - 150.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn dark_theme_adapts_inner_pictogram_strokes_ink_and_inside_labels() {
+        let dark = crate::render::Theme::on_paper(None, true);
+        let mut e = shape_elem("aws-like", 0.0, 0.0, 80.0, 80.0);
+        e.label = Some("Service".into());
+        e.style.fill = "#fbe4cc".into();
+        e.style.fill_style = FillStyle::Solid;
+        e.style.stroke = "auto".into();
+        e.style.text_color = None;
+        e.shape = Some(ShapeData {
+            parts: vec![
+                square(),
+                ShapePart {
+                    d: "M0.2 0.2 L0.8 0.8".into(),
+                    paint: Paint::Stroke,
+                    ..ShapePart::default()
+                },
+                ShapePart {
+                    d: "M0.4 0.4 L0.6 0.4 L0.6 0.6 Z".into(),
+                    paint: Paint::Ink,
+                    ..ShapePart::default()
+                },
+            ],
+            label_at: LabelAt::Inside,
+            ..ShapeData::default()
+        });
+        let children = expand_with_theme(&e, &dark).unwrap();
+        let bg = rune::color::hex("#fbe4cc").unwrap();
+        // Outer outline remains "auto" (follows theme ink against dark paper).
+        assert_eq!(children[0].style.stroke, "auto");
+        // Inner stroke and ink parts contrast strongly against the pastel fill.
+        let inner_stroke = rune::color::hex(&children[1].style.stroke).unwrap();
+        assert!(
+            crate::render::Theme::contrast_ratio(inner_stroke, bg) >= 4.5,
+            "inner stroke {} lacks contrast on #fbe4cc",
+            children[1].style.stroke
+        );
+        let inner_ink = rune::color::hex(&children[2].style.fill).unwrap();
+        assert!(
+            crate::render::Theme::contrast_ratio(inner_ink, bg) >= 4.5,
+            "inner ink {} lacks contrast on #fbe4cc",
+            children[2].style.fill
+        );
+        // Inside label contrasts strongly against the pastel fill on dark themes.
+        let label = children.iter().find(|c| c.kind == "text").unwrap();
+        let label_color = label.style.text_color.as_deref().unwrap();
+        let label_rgb = rune::color::hex(label_color).unwrap();
+        assert!(
+            crate::render::Theme::contrast_ratio(label_rgb, bg) >= 4.5,
+            "inside label {label_color} lacks contrast on #fbe4cc"
+        );
     }
 }

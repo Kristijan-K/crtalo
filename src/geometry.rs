@@ -5,7 +5,7 @@
 use crate::scene::{Align, Anchor, Arrowhead, Document, Element, Font, LineJump, Route, Style};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub type Point = [f32; 2];
@@ -350,8 +350,23 @@ fn clear_of_joins(path: &[Point], p: Point, clearance: f32) -> bool {
 /// Collects the jump each owning connector must draw for its crossings with the others.
 /// When both connectors ask for a jump, the horizontal one owns the crossing, so exactly one
 /// connector draws it and the choice does not depend on document or paint order.
+fn polyline_aabb(points: &[Point]) -> [f32; 4] {
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for p in points {
+        min_x = min_x.min(p[0]);
+        min_y = min_y.min(p[1]);
+        max_x = max_x.max(p[0]);
+        max_y = max_y.max(p[1]);
+    }
+    [min_x, min_y, max_x, max_y]
+}
+
 fn collect_jump_events(entries: &[(&Element, Vec<Point>)]) -> Vec<Vec<JumpEvent>> {
     let segments: Vec<Vec<OrthSeg>> = entries.iter().map(|(_, p)| orth_segments(p)).collect();
+    let aabbs: Vec<[f32; 4]> = entries.iter().map(|(_, p)| polyline_aabb(p)).collect();
     let mut events: Vec<Vec<JumpEvent>> = vec![Vec::new(); entries.len()];
     // Only pairs with at least one jumping connector need checking. Legacy documents therefore
     // never enter this loop, and a single jumping connector is linear in the other connectors.
@@ -361,6 +376,7 @@ fn collect_jump_events(entries: &[(&Element, Vec<Point>)]) -> Vec<Vec<JumpEvent>
     for &i in &active {
         let ei = entries[i].0;
         let pi = &entries[i].1;
+        let ai = aabbs[i];
         for j in 0..entries.len() {
             if j == i {
                 continue;
@@ -368,6 +384,10 @@ fn collect_jump_events(entries: &[(&Element, Vec<Point>)]) -> Vec<Vec<JumpEvent>
             let ej = entries[j].0;
             let wants_j = wants_jump(ej);
             if wants_j && j < i {
+                continue;
+            }
+            let aj = aabbs[j];
+            if ai[2] < aj[0] || aj[2] < ai[0] || ai[3] < aj[1] || aj[3] < ai[1] {
                 continue;
             }
             let pj = &entries[j].1;
@@ -604,8 +624,48 @@ pub fn draw_paths(index: &Index, e: &Element) -> Vec<Vec<Point>> {
     jumped_paths(base, e, std::mem::take(&mut events[0]))
 }
 
+const SVG_PATH_CACHE_LIMIT: usize = 1024;
+const SVG_PATH_CACHE_MAX_LEN: usize = 16_384;
+
+#[derive(Default)]
+struct SvgPathCache {
+    map: HashMap<String, Vec<Vec<Point>>>,
+    order: VecDeque<String>,
+}
+
+thread_local! {
+    static SVG_PATH_CACHE: RefCell<SvgPathCache> = RefCell::default();
+}
+
 /// SVG path data as polylines in its own coordinates. Bad data gives nothing.
 pub fn svg_path(d: &str) -> Vec<Vec<Point>> {
+    if d.len() <= SVG_PATH_CACHE_MAX_LEN
+        && let Some(cached) = SVG_PATH_CACHE.with_borrow(|c| c.map.get(d).cloned())
+    {
+        return cached;
+    }
+    let strokes = svg_path_uncached(d);
+    if d.len() <= SVG_PATH_CACHE_MAX_LEN {
+        SVG_PATH_CACHE.with_borrow_mut(|c| {
+            if !c.map.contains_key(d) {
+                if c.map.len() >= SVG_PATH_CACHE_LIMIT {
+                    let drop_n = SVG_PATH_CACHE_LIMIT / 2;
+                    for _ in 0..drop_n {
+                        if let Some(old) = c.order.pop_front() {
+                            c.map.remove(&old);
+                        }
+                    }
+                }
+                let key = d.to_owned();
+                c.order.push_back(key.clone());
+                c.map.insert(key, strokes.clone());
+            }
+        });
+    }
+    strokes
+}
+
+fn svg_path_uncached(d: &str) -> Vec<Vec<Point>> {
     let Ok(path) = kurbo::BezPath::from_svg(d) else {
         return Vec::new();
     };

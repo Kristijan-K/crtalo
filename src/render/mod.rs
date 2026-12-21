@@ -24,7 +24,7 @@ use crate::scene::{
 use crate::themes::Chrome;
 use rune::{Color, El, LineCap, Path, Shape, canvas, el};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -396,38 +396,59 @@ thread_local! {
     static EXPANDED_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Most expanded charts and timelines kept at once. A chart is parsed and laid out again only
-/// when its source, box, style, reveal or the drawing's own version changes, so a window that
-/// redraws while a pen moves reuses every unchanged chart.
-const EXPANDED_LIMIT: usize = 128;
+/// Most expanded charts, timelines, diagrams, shapes and UML blocks kept at once. A source
+/// element is parsed and laid out again only when its source, box, style, theme, reveal or the
+/// drawing's own version changes, so a window that redraws while a pen moves reuses every
+/// unchanged expansion.
+const EXPANDED_LIMIT: usize = 1024;
+
+#[derive(Default)]
+struct ExpandedCache {
+    map: HashMap<u64, Rc<Vec<Element>>>,
+    order: VecDeque<u64>,
+}
 
 thread_local! {
-    static EXPANDED: RefCell<HashMap<u64, Rc<Vec<Element>>>> = RefCell::default();
+    static EXPANDED: RefCell<ExpandedCache> = RefCell::default();
 }
 
 /// The expanded children under `key`, built once and reused until any of its inputs change.
-/// Bounded: the cache empties when full, as the ink bounds cache does.
+/// Bounded: evicts the oldest half when full so hot entries stay warm.
 fn expanded(key: u64, build: impl FnOnce() -> Vec<Element>) -> Rc<Vec<Element>> {
+    if let Some(found) = EXPANDED.with_borrow(|cache| cache.map.get(&key).cloned()) {
+        return found;
+    }
+    let built = Rc::new(build());
     EXPANDED.with_borrow_mut(|cache| {
-        if let Some(found) = cache.get(&key) {
-            return found.clone();
+        if !cache.map.contains_key(&key) {
+            if cache.map.len() >= EXPANDED_LIMIT {
+                let drop_n = EXPANDED_LIMIT / 2;
+                for _ in 0..drop_n {
+                    if let Some(old) = cache.order.pop_front() {
+                        cache.map.remove(&old);
+                    }
+                }
+            }
+            cache.order.push_back(key);
+            cache.map.insert(key, built.clone());
         }
-        if cache.len() >= EXPANDED_LIMIT {
-            cache.clear();
-        }
-        let built = Rc::new(build());
-        cache.insert(key, built.clone());
-        built
-    })
+    });
+    built
 }
 
 /// What an expansion depends on: the element's own fields (the fingerprint), where it sits,
-/// its opacity (which its children bake in), a chart's link error and the document's version.
-fn expanded_key(e: &Element, version: u32, link_error: Option<&str>) -> u64 {
+/// its opacity (which its children bake in), the active theme paper/ink/darkness, a chart's
+/// link error and the document's version.
+fn expanded_key(e: &Element, theme: &Theme, version: u32, link_error: Option<&str>) -> u64 {
     let mut key = DefaultHasher::new();
     fingerprint(e, &mut key);
     [e.x, e.y].map(f32::to_bits).hash(&mut key);
     e.style.opacity.to_bits().hash(&mut key);
+    theme.paper.hash(&mut key);
+    theme.ink.hash(&mut key);
+    theme.panel.hash(&mut key);
+    theme.wash.hash(&mut key);
+    theme.dark.hash(&mut key);
     link_error.hash(&mut key);
     version.hash(&mut key);
     key.finish()
@@ -553,7 +574,8 @@ fn flow_color_key(color: Color) -> u64 {
     color.r.to_bits().hash(&mut hash);
     color.g.to_bits().hash(&mut hash);
     color.b.to_bits().hash(&mut hash);
-    color.a.to_bits().hash(&mut hash);
+    let alpha_q = (color.a.clamp(0.0, 1.0) * 16.0).round() as u8;
+    alpha_q.hash(&mut hash);
     hash.finish()
 }
 
@@ -1593,10 +1615,7 @@ fn parts(
         "text" => label(local, e, theme).into_iter().collect(),
         "sticky" => vec![turn(cards::sticky(local, e, theme), e)],
         "scene" => Vec::new(),
-        "frame" if e.shape.is_some() => {
-            let children = crate::shape::expand(e).unwrap_or_default();
-            expanded_parts(local, &children, theme, version, mine)
-        }
+        "frame" if e.shape.is_some() => source_parts(local, e, theme, version, mine),
         "frame" => vec![turn(cards::frame(local, e, theme), e)],
         "lane" => vec![turn(cards::lane(local, e, theme), e)],
         kind if crate::source_element::is_source(kind) => {
@@ -1677,6 +1696,20 @@ fn source_parts(
     expanded_parts(local, &children, theme, version, mine)
 }
 
+/// Ensures error/overflow cards keep >= 4.5:1 contrast on the active paper theme.
+fn adapt_error_parts(parts: &mut [Element], theme: &Theme) {
+    let danger = if theme.dark { "#f87171" } else { "#c92a2a" };
+    let is_danger = |c: &str| matches!(c, "#e03131" | "#c92a2a" | "#f87171");
+    for part in parts {
+        if is_danger(part.style.stroke.as_str()) {
+            part.style.stroke = danger.to_owned();
+        }
+        if part.style.text_color.as_deref().is_some_and(is_danger) {
+            part.style.text_color = Some(danger.to_owned());
+        }
+    }
+}
+
 /// The cached children of a source element, or its error card.
 fn source_children(
     e: &Element,
@@ -1684,21 +1717,35 @@ fn source_children(
     version: u32,
     link_error: Option<&str>,
 ) -> Rc<Vec<Element>> {
-    let Some(kind) = crate::source_element::of(e) else {
-        return Rc::new(Vec::new());
+    let kind: &'static dyn crate::source_element::SourceKind = if e.kind == "frame" && e.shape.is_some()
+    {
+        &crate::shape::KIND
+    } else {
+        let Some(kind) = crate::source_element::of(e) else {
+            return Rc::new(Vec::new());
+        };
+        kind
     };
-    let ctx = crate::source_element::Ctx::new(None, theme.dark);
-    expanded(expanded_key(e, version, link_error), || {
+    let ctx = crate::source_element::Ctx::new(None, theme.dark).with_theme(theme);
+    expanded(expanded_key(e, theme, version, link_error), || {
         #[cfg(test)]
         EXPANDED_BUILDS.set(EXPANDED_BUILDS.get() + 1);
         match link_error {
-            Some(message) => kind.error_parts(
-                e,
-                &crate::source_element::SourceError::new(message.to_owned()),
-            ),
+            Some(message) => {
+                let mut parts = kind.error_parts(
+                    e,
+                    &crate::source_element::SourceError::new(message.to_owned()),
+                );
+                adapt_error_parts(&mut parts, theme);
+                parts
+            }
             None => match kind.expand(e, &ctx, kind.reveal(e)) {
                 Ok(children) => children,
-                Err(err) => kind.error_parts(e, &err),
+                Err(err) => {
+                    let mut parts = kind.error_parts(e, &err);
+                    adapt_error_parts(&mut parts, theme);
+                    parts
+                }
             },
         }
     })

@@ -20,8 +20,10 @@ use super::{
 use crate::canvas_api::containment::ContainmentTree;
 use crate::geometry;
 use crate::scene::{Document, Element, Route};
+use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Upper bound on grid intersections for one search window.
 const MAX_GRID_NODES: usize = 24_000;
@@ -357,88 +359,137 @@ pub(super) fn route_smart_selected(
             ));
         }
         let pinned = parse_pinned(&conn.style.pinned_segment);
-        let found = route_connector_search(
+        let fallback_start_target = conn.bindings.as_ref().and_then(|b| b.start_id.as_deref());
+        let fallback_end_target = conn.bindings.as_ref().and_then(|b| b.end_id.as_deref());
+        let cache_key = smart_route_key(
+            &cfg,
             &start_opts,
             &end_opts,
-            &obstacles.body,
+            &obstacles,
             &existing,
             &occupied,
-            &cfg,
             &prev_points,
             pinned,
+            fallback_start_target,
+            fallback_end_target,
         );
-        let (route_pts, chosen) = match found {
-            Some(found) => (found.route, Some((found.start, found.end))),
-            None => {
-                let (start, start_out) =
-                    connector_endpoint(doc, index_for_helpers, &conn, true, &drawn);
-                let (end, end_out) =
-                    connector_endpoint(doc, index_for_helpers, &conn, false, &drawn);
-                let fallback = fallback_route(
-                    start,
-                    start_out,
-                    end,
-                    end_out,
-                    &obstacles.fallback,
-                    cfg.clearance as f32,
-                    pinned,
-                );
-                let route: Vec<Point> = fallback;
-                let start_target = conn.bindings.as_ref().and_then(|b| b.start_id.clone());
-                let end_target = conn.bindings.as_ref().and_then(|b| b.end_id.clone());
-                (
-                    route.iter().map(|p| p64(*p)).collect::<Vec<P>>(),
-                    Some((
-                        PortOption {
-                            point: p64(start),
-                            out_dir: axis_from_vec64([
-                                start_out.unwrap_or([1.0, 0.0])[0] as f64,
-                                start_out.unwrap_or([1.0, 0.0])[1] as f64,
-                            ]),
-                            target_id: start_target,
-                            box_rect: None,
-                            candidate: false,
-                            bias: 0.0,
-                        },
-                        PortOption {
-                            point: p64(end),
-                            out_dir: axis_from_vec64([
-                                end_out.unwrap_or([1.0, 0.0])[0] as f64,
-                                end_out.unwrap_or([1.0, 0.0])[1] as f64,
-                            ]),
-                            target_id: end_target,
-                            box_rect: None,
-                            candidate: false,
-                            bias: 0.0,
-                        },
-                    )),
-                )
+        let cached = SMART_ROUTE_CACHE.with_borrow(|c| c.map.get(&cache_key).cloned());
+        let (route32, occ_pair) = if let Some(hit) = cached {
+            (hit.route, Some(hit.occupied))
+        } else {
+            #[cfg(test)]
+            SMART_ROUTE_SEARCHES.set(SMART_ROUTE_SEARCHES.get() + 1);
+            let found = route_connector_search(
+                &start_opts,
+                &end_opts,
+                &obstacles.body,
+                &existing,
+                &occupied,
+                &cfg,
+                &prev_points,
+                pinned,
+            );
+            let (route_pts, chosen) = match found {
+                Some(found) => (found.route, Some((found.start, found.end))),
+                None => {
+                    let (start, start_out) =
+                        connector_endpoint(doc, index_for_helpers, &conn, true, &drawn);
+                    let (end, end_out) =
+                        connector_endpoint(doc, index_for_helpers, &conn, false, &drawn);
+                    let fallback = fallback_route(
+                        start,
+                        start_out,
+                        end,
+                        end_out,
+                        &obstacles.fallback,
+                        cfg.clearance as f32,
+                        pinned,
+                    );
+                    let route: Vec<Point> = fallback;
+                    let start_target = conn.bindings.as_ref().and_then(|b| b.start_id.clone());
+                    let end_target = conn.bindings.as_ref().and_then(|b| b.end_id.clone());
+                    (
+                        route.iter().map(|p| p64(*p)).collect::<Vec<P>>(),
+                        Some((
+                            PortOption {
+                                point: p64(start),
+                                out_dir: axis_from_vec64([
+                                    start_out.unwrap_or([1.0, 0.0])[0] as f64,
+                                    start_out.unwrap_or([1.0, 0.0])[1] as f64,
+                                ]),
+                                target_id: start_target,
+                                box_rect: None,
+                                candidate: false,
+                                bias: 0.0,
+                            },
+                            PortOption {
+                                point: p64(end),
+                                out_dir: axis_from_vec64([
+                                    end_out.unwrap_or([1.0, 0.0])[0] as f64,
+                                    end_out.unwrap_or([1.0, 0.0])[1] as f64,
+                                ]),
+                                target_id: end_target,
+                                box_rect: None,
+                                candidate: false,
+                                bias: 0.0,
+                            },
+                        )),
+                    )
+                }
+            };
+            let route32: Vec<Point> = route_pts.iter().map(|p| p32(*p)).collect();
+            let route32 = finish_route(route32, pinned);
+            let occ_pair = (route32.len() >= 2).then(|| match chosen {
+                Some((start, end)) => [
+                    Occupied {
+                        point: start.point,
+                        target: start.target_id,
+                    },
+                    Occupied {
+                        point: end.point,
+                        target: end.target_id,
+                    },
+                ],
+                None => [
+                    Occupied {
+                        point: p64(route32[0]),
+                        target: conn.bindings.as_ref().and_then(|b| b.start_id.clone()),
+                    },
+                    Occupied {
+                        point: p64(route32[route32.len() - 1]),
+                        target: conn.bindings.as_ref().and_then(|b| b.end_id.clone()),
+                    },
+                ],
+            });
+            if let Some(ref occ) = occ_pair {
+                SMART_ROUTE_CACHE.with_borrow_mut(|c| {
+                    if !c.map.contains_key(&cache_key) {
+                        if c.map.len() >= SMART_ROUTE_CACHE_LIMIT {
+                            let drop_n = SMART_ROUTE_CACHE_LIMIT / 2;
+                            for _ in 0..drop_n {
+                                if let Some(old) = c.order.pop_front() {
+                                    c.map.remove(&old);
+                                }
+                            }
+                        }
+                        c.order.push_back(cache_key);
+                        c.map.insert(
+                            cache_key,
+                            CachedSmartRoute {
+                                route: route32.clone(),
+                                occupied: occ.clone(),
+                            },
+                        );
+                    }
+                });
             }
+            (route32, occ_pair)
         };
-        let route32: Vec<Point> = route_pts.iter().map(|p| p32(*p)).collect();
-        let route32 = finish_route(route32, pinned);
-        if route32.len() >= 2 {
+        if let Some([occ_start, occ_end]) = occ_pair {
             let changed = apply_smart_route(&mut doc.elements[ci], &route32);
             append_polyline_segments(&route32, &mut existing);
-            if let Some((start, end)) = chosen {
-                occupied.push(Occupied {
-                    point: start.point,
-                    target: start.target_id,
-                });
-                occupied.push(Occupied {
-                    point: end.point,
-                    target: end.target_id,
-                });
-            } else {
-                occupied.push(Occupied {
-                    point: p64(route32[0]),
-                    target: conn.bindings.as_ref().and_then(|b| b.start_id.clone()),
-                });
-                occupied.push(Occupied {
-                    point: p64(route32[route32.len() - 1]),
-                    target: conn.bindings.as_ref().and_then(|b| b.end_id.clone()),
-                });
-            }
+            occupied.push(occ_start);
+            occupied.push(occ_end);
             if changed {
                 rerouted.push(id.clone());
                 routes.insert(id, route32);
@@ -458,6 +509,101 @@ pub(super) fn route_smart_selected(
         routes,
         warnings,
     }
+}
+
+const SMART_ROUTE_CACHE_LIMIT: usize = 512;
+
+#[derive(Clone)]
+struct CachedSmartRoute {
+    route: Vec<Point>,
+    occupied: [Occupied; 2],
+}
+
+#[derive(Default)]
+struct SmartRouteCache {
+    map: HashMap<u64, CachedSmartRoute>,
+    order: VecDeque<u64>,
+}
+
+thread_local! {
+    static SMART_ROUTE_CACHE: RefCell<SmartRouteCache> = RefCell::default();
+}
+
+#[cfg(test)]
+thread_local! {
+    static SMART_ROUTE_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn hash_port_option(opt: &PortOption, h: &mut DefaultHasher) {
+    opt.point.map(f64::to_bits).hash(h);
+    opt.out_dir.hash(h);
+    opt.target_id.hash(h);
+    opt.box_rect.map(|r| r.map(f64::to_bits)).hash(h);
+    opt.candidate.hash(h);
+    opt.bias.to_bits().hash(h);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn smart_route_key(
+    cfg: &Config,
+    start_opts: &[PortOption],
+    end_opts: &[PortOption],
+    obstacles: &ConnectorObstacles,
+    existing: &[Seg],
+    occupied: &[Occupied],
+    prev_points: &[P],
+    pinned: Option<[P; 2]>,
+    fallback_start_target: Option<&str>,
+    fallback_end_target: Option<&str>,
+) -> u64 {
+    let mut h = DefaultHasher::new();
+    [
+        cfg.base_step,
+        cfg.line_spacing,
+        cfg.clearance,
+        cfg.bend,
+        cfg.cross_pen,
+    ]
+    .map(f64::to_bits)
+    .hash(&mut h);
+    cfg.avoid_crossings.hash(&mut h);
+    start_opts.len().hash(&mut h);
+    for o in start_opts {
+        hash_port_option(o, &mut h);
+    }
+    end_opts.len().hash(&mut h);
+    for o in end_opts {
+        hash_port_option(o, &mut h);
+    }
+    obstacles.body.len().hash(&mut h);
+    for b in &obstacles.body {
+        b.id.hash(&mut h);
+        b.rect.map(f64::to_bits).hash(&mut h);
+    }
+    obstacles.fallback.len().hash(&mut h);
+    for r in &obstacles.fallback {
+        r.map(f32::to_bits).hash(&mut h);
+    }
+    existing.len().hash(&mut h);
+    for s in existing {
+        s.a.map(f64::to_bits).hash(&mut h);
+        s.b.map(f64::to_bits).hash(&mut h);
+    }
+    occupied.len().hash(&mut h);
+    for o in occupied {
+        o.point.map(f64::to_bits).hash(&mut h);
+        o.target.hash(&mut h);
+    }
+    prev_points.len().hash(&mut h);
+    for p in prev_points {
+        p.map(f64::to_bits).hash(&mut h);
+    }
+    pinned
+        .map(|[a, b]| [a.map(f64::to_bits), b.map(f64::to_bits)])
+        .hash(&mut h);
+    fallback_start_target.hash(&mut h);
+    fallback_end_target.hash(&mut h);
+    h.finish()
 }
 
 /// Automatically recomputes every unlocked smart elbow connector in `doc`
@@ -2310,3 +2456,56 @@ fn search_once(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use crate::scene::{Bindings, Style};
+
+    #[test]
+    fn reroute_smart_reuses_cached_route_when_inputs_are_unchanged() {
+        let mut a = Element::new("rect", 0.0, 0.0);
+        a.id = "a".into();
+        a.w = 80.0;
+        a.h = 60.0;
+        let mut b = Element::new("rect", 240.0, 120.0);
+        b.id = "b".into();
+        b.w = 80.0;
+        b.h = 60.0;
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "ab".into();
+        arrow.points = vec![[80.0, 30.0], [240.0, 150.0]];
+        arrow.style = Style {
+            route: Route::Elbow,
+            smart_grid: true,
+            grid_step: 16.0,
+            ..Style::default()
+        };
+        arrow.bindings = Some(Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Bindings::default()
+        });
+        let mut doc = Document {
+            elements: vec![a, b, arrow],
+            ..Document::default()
+        };
+        let before = SMART_ROUTE_SEARCHES.with(|s| s.get());
+        reroute_smart(&mut doc);
+        let after_first = SMART_ROUTE_SEARCHES.with(|s| s.get());
+        assert_eq!(after_first - before, 1, "first route runs A* search");
+        let snapshot = doc.clone();
+        // Second pass uses the newly routed polyline as `prev_points` (fixed point).
+        reroute_smart(&mut doc);
+        assert_eq!(doc, snapshot, "rerouting over its own output is a fixed point");
+        let after_settled = SMART_ROUTE_SEARCHES.with(|s| s.get());
+        // Third pass with unchanged settled inputs hits the deterministic route cache.
+        reroute_smart(&mut doc);
+        let after_cached = SMART_ROUTE_SEARCHES.with(|s| s.get());
+        assert_eq!(
+            after_cached, after_settled,
+            "unchanged settled connector hits the deterministic route cache"
+        );
+        assert_eq!(doc, snapshot);
+    }
+}
