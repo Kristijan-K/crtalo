@@ -225,7 +225,7 @@ canvas.scenes({ set: [{ id: 'overview', at: [0, 0], box: [600, 400], label: 'Ove
 
 Picture edits, draw only.
 
-- Arguments: `action` (string, required), `on` (boolean), `picture` (string, required), `rect` (array), `strength` (string or number)
+- Arguments: `action` (string, required), `index` (integer), `on` (boolean), `picture` (string, required), `rect` (array), `strength` (string or number)
 - Works in: headless drawing runs; editor agent runs; live window runs (draw)
 - Effect: edit
 
