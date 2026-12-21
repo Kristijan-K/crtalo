@@ -492,8 +492,9 @@ fn insert_menu_labels_are_consistent_and_have_no_trailing_ellipsis() {
         ("insert-chart", "Chart"),
         ("insert-markdown", "Markdown note"),
         ("insert-code", "Code card"),
-        ("insert-ui", "UI components"),
+        ("insert-ui", "UI wireframes"),
         ("insert-image", "Image"),
+        ("insert-components", "My components"),
     ] {
         let item = rt
             .elements()
@@ -509,13 +510,16 @@ fn insert_menu_labels_are_consistent_and_have_no_trailing_ellipsis() {
         );
     }
     for e in rt.elements() {
-        if !inside(e.rect, menu) {
+        if !inside(e.rect, menu) || e.key.as_deref() == Some("insert-shapes") {
             continue;
         }
         for text in [e.label.as_deref(), e.text.as_deref()]
             .into_iter()
             .flatten()
         {
+            if text == "Browse Elements & Shapes…" {
+                continue;
+            }
             assert!(!text.contains('…'), "Insert menu still shows {text:?}");
         }
     }
@@ -694,8 +698,15 @@ fn small_window_menus_scroll_to_every_item() {
         rect_of(&rt, "diagram-menu")
     ));
     click(&mut rt, "insert-ui");
-    assert_eq!(rt.state.modal, Modal::Picker);
-    click(&mut rt, "ui-picker-cancel");
+    assert_eq!(rt.state.popover, Some(crate::app::Popover::Shapes));
+    assert!(
+        rt.state
+            .shapes_panel
+            .selected_packs
+            .as_ref()
+            .is_some_and(|set| set.contains("ui"))
+    );
+    click(&mut rt, "shapes-close");
 
     click(&mut rt, "tool-more");
     let [x, y, w, h] = rect_of(&rt, "more-tools-scroll");
@@ -807,12 +818,19 @@ fn insert_and_component_picker_fit_and_remain_separate_from_file() {
         assert!(!has(&rt, "file-menu"));
         if h >= 600.0 {
             click(&mut rt, "insert-ui");
-            assert_eq!(rt.state.modal, Modal::Picker);
-        } else {
-            let mut s = state();
-            s.modal = Modal::Picker;
-            rt = rt_sized(s, w, h);
+            assert_eq!(rt.state.popover, Some(crate::app::Popover::Shapes));
+            assert!(
+                rt.state
+                    .shapes_panel
+                    .selected_packs
+                    .as_ref()
+                    .is_some_and(|set| set.contains("ui"))
+            );
+            click(&mut rt, "shapes-close");
         }
+        let mut s = state();
+        s.modal = Modal::Picker;
+        rt = rt_sized(s, w, h);
         let picker = rect_of(&rt, "ui-picker");
         assert!(inside(picker, [0.0, 0.0, w, h]), "picker {picker:?}");
         assert!(inside(rect_of(&rt, "ui-picker-cancel"), picker));

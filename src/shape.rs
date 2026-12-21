@@ -101,6 +101,15 @@ fn scene_dash(dash: Option<PartDash>) -> Option<Dash> {
     }
 }
 
+fn resolve_fill(e: &Element, theme: &crate::render::Theme) -> String {
+    let raw = e.style.fill.trim();
+    if raw.eq_ignore_ascii_case("paper") {
+        crate::contrast::color_to_hex(theme.paper)
+    } else {
+        e.style.fill.clone()
+    }
+}
+
 fn solid_fill_color(e: &Element, theme: &crate::render::Theme) -> Option<rune::Color> {
     if e.style.fill_style == FillStyle::None {
         return None;
@@ -110,7 +119,11 @@ fn solid_fill_color(e: &Element, theme: &crate::render::Theme) -> Option<rune::C
     {
         return None;
     }
-    let color = theme.fill(e);
+    let color = if raw.eq_ignore_ascii_case("paper") {
+        theme.paper
+    } else {
+        theme.fill(e)
+    };
     (color.a >= 0.5).then_some(color)
 }
 
@@ -148,6 +161,7 @@ pub fn expand_with_theme(
     };
     let solid_fill = solid_fill_color(e, theme);
     let inner_stroke = contrasting_inner_stroke(e, solid_fill, theme);
+    let resolved_fill = resolve_fill(e, theme);
     let mut children = Vec::new();
     for (i, part) in shape.parts.iter().enumerate() {
         let Some(d) = part_d(e, part) else {
@@ -176,7 +190,7 @@ pub fn expand_with_theme(
             Paint::Outline => {
                 child.closed = true;
                 style.stroke = e.style.stroke.clone();
-                style.fill = e.style.fill.clone();
+                style.fill = resolved_fill.clone();
                 style.fill_style = e.style.fill_style;
                 style.stroke_width = e.style.stroke_width * multiplier;
                 style.dash = scene_dash(part.dash).unwrap_or(e.style.dash);
@@ -201,7 +215,7 @@ pub fn expand_with_theme(
                 child.closed = true;
                 style.stroke = "transparent".into();
                 style.stroke_width = 0.0;
-                style.fill = e.style.fill.clone();
+                style.fill = resolved_fill.clone();
                 style.fill_style = e.style.fill_style;
                 style.dash = Dash::Solid;
             }
@@ -1023,6 +1037,39 @@ mod tests {
         assert!(
             crate::render::Theme::contrast_ratio(label_rgb, bg) >= 4.5,
             "inside label {label_color} lacks contrast on #fbe4cc"
+        );
+    }
+
+    #[test]
+    fn paper_fill_follows_dark_and_light_theme_paper() {
+        let dark = crate::render::Theme::on_paper(None, true);
+        let light = crate::render::Theme::on_paper(None, false);
+        let mut e = shape_elem("flow", 0.0, 0.0, 120.0, 60.0);
+        e.label = Some("Step".into());
+        e.style.fill = "paper".into();
+        e.style.fill_style = FillStyle::Solid;
+        e.style.stroke = "auto".into();
+        e.style.text_color = None;
+        e.shape = Some(ShapeData {
+            parts: vec![square()],
+            label_at: LabelAt::Inside,
+            ..ShapeData::default()
+        });
+
+        let dark_children = expand_with_theme(&e, &dark).unwrap();
+        assert_eq!(
+            dark_children[0].style.fill,
+            crate::contrast::color_to_hex(dark.paper)
+        );
+        let dark_label = dark_children.iter().find(|c| c.kind == "text").unwrap();
+        let dark_label_rgb =
+            rune::color::hex(dark_label.style.text_color.as_deref().unwrap()).unwrap();
+        assert!(crate::render::Theme::contrast_ratio(dark_label_rgb, dark.paper) >= 4.5);
+
+        let light_children = expand_with_theme(&e, &light).unwrap();
+        assert_eq!(
+            light_children[0].style.fill,
+            crate::contrast::color_to_hex(light.paper)
         );
     }
 }
