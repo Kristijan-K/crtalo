@@ -689,11 +689,63 @@ impl Assets {
 
     /// Register one in-memory image under its content-hash `name`. The bytes are
     /// checked (size, format, name) when the picture is first decoded, like a file.
+    /// Any cached `Broken` slots for `name` are evicted so newly arrived bytes decode
+    /// immediately instead of waiting out `RETRY`.
     #[allow(dead_code)]
     pub fn put_memory(&self, name: &str, bytes: Vec<u8>) {
         if let Ok(mut memory) = self.memory.lock() {
             memory.insert(name.to_owned(), bytes);
         }
+        if let Ok(mut decoded) = self.decoded.lock() {
+            decoded
+                .slots
+                .retain(|key, slot| !(key.1 == name && matches!(slot.picture, Picture::Broken(_))));
+        }
+    }
+
+    /// A read-only fingerprint of the cached decode state for `names`, without starting
+    /// any decodes or mutating LRU / epoch tracking. Changes when a slot becomes ready,
+    /// broken, or evicted, or when in-memory bytes arrive or change length for a name.
+    #[allow(dead_code)] // the browser viewer (lib) is the consumer.
+    pub fn ready_fingerprint(&self, names: &[&str]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        // Read `memory` and drop its lock before locking `decoded` to match `picture_inner`
+        // and never hold both locks simultaneously.
+        let memory_presence: Vec<Option<usize>> = if let Ok(memory) = self.memory.lock() {
+            names
+                .iter()
+                .map(|name| memory.get(*name).map(Vec::len))
+                .collect()
+        } else {
+            vec![None; names.len()]
+        };
+        let decoded = self.decoded.lock().ok();
+        for (name, mem_len) in names.iter().zip(memory_presence) {
+            name.hash(&mut hasher);
+            mem_len.hash(&mut hasher);
+            if let Some(ref decoded) = decoded {
+                let mut matching: Vec<(u64, u32, u64, u8)> = decoded
+                    .slots
+                    .iter()
+                    .filter(|(key, _)| key.0 == self.folder && key.1 == *name)
+                    .map(|(key, slot)| {
+                        let tag = match &slot.picture {
+                            Picture::Ready(img) if img.is_ready() => 1u8,
+                            Picture::Ready(_) | Picture::Loading => 2u8,
+                            Picture::Broken(_) => 3u8,
+                        };
+                        (key.2, key.3, key.4, tag)
+                    })
+                    .collect();
+                matching.sort_unstable();
+                matching.len().hash(&mut hasher);
+                for entry in matching {
+                    entry.hash(&mut hasher);
+                }
+            }
+        }
+        hasher.finish()
     }
 
     pub fn set_waker(&self, waker: Waker) {
@@ -1071,3 +1123,66 @@ pub(crate) fn decode_raster_rgba(bytes: &[u8]) -> Result<image::RgbaImage, Strin
 #[cfg(test)]
 #[path = "assets_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod put_memory_tests {
+    use super::*;
+
+    fn tiny_png() -> Vec<u8> {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(2, 2, |x, y| {
+            image::Rgb([x as u8 * 100, y as u8 * 100, 90])
+        }));
+        let mut bytes = Cursor::new(Vec::new());
+        img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn put_memory_evicts_broken_slots_for_that_asset_only() {
+        let assets = Assets::in_memory();
+        let bytes = tiny_png();
+        let name = name_for(&bytes, "png");
+        let other = name_for(b"other-bytes", "png");
+
+        // Before the bytes arrive, both lookups fail and cache Broken slots.
+        assert!(matches!(assets.picture(&name), Picture::Broken(_)));
+        assert!(matches!(assets.picture(&other), Picture::Broken(_)));
+        // A second variant (non-zero fx) for `name` should also be evicted.
+        assets.seed_picture_slot_for_test(&name, 42, Picture::Broken("missing".into()));
+
+        let before_fp = assets.ready_fingerprint(&[name.as_str()]);
+        assets.put_memory(&name, bytes);
+        let after_put_fp = assets.ready_fingerprint(&[name.as_str()]);
+        assert_ne!(before_fp, after_put_fp);
+
+        {
+            let decoded = assets.decoded.lock().unwrap();
+            assert!(
+                decoded.slots.keys().all(|k| k.1 != name),
+                "all Broken slots for the updated asset must be evicted immediately"
+            );
+            assert!(
+                decoded.slots.keys().any(|k| k.1 == other),
+                "unrelated Broken slots must stay untouched"
+            );
+        }
+
+        // Calling picture immediately (without waiting RETRY = 2s) decodes and succeeds.
+        assert!(matches!(assets.picture(&name), Picture::Ready(_)));
+        let ready_fp = assets.ready_fingerprint(&[name.as_str()]);
+        assert_ne!(after_put_fp, ready_fp);
+    }
+
+    #[test]
+    fn ready_fingerprint_does_not_trigger_decode() {
+        let assets = Assets::in_memory();
+        let bytes = tiny_png();
+        let name = name_for(&bytes, "png");
+        assets.put_memory(&name, bytes);
+        let _ = assets.ready_fingerprint(&[name.as_str()]);
+        assert!(
+            assets.decoded.lock().unwrap().slots.is_empty(),
+            "ready_fingerprint must be strictly read-only"
+        );
+    }
+}
