@@ -28,12 +28,12 @@ impl CommandEngine {
         let program = settings.program.trim();
         if program.is_empty() {
             return Err(VoiceError::new(
-                "No voice program is set. Choose a preset or enter a program in Settings > Voice.",
+                "No voice program is set. Choose a preset or enter a program in Settings > AI & models.",
             ));
         }
         let resolved_program = resolve_program(program).ok_or_else(|| {
             VoiceError::new(format!(
-                "Voice program \"{program}\" was not found. Install it or choose another program in Settings > Voice."
+                "Voice program \"{program}\" was not found. Install it or choose another program in Settings > AI & models."
             ))
         })?;
         Ok(Self {
@@ -126,7 +126,7 @@ impl super::Engine for CommandEngine {
         }
         let metadata = fs::metadata(out).map_err(|_| {
             VoiceError::new(format!(
-                "Voice program \"{}\" produced no audio. Check its arguments in Settings > Voice.",
+                "Voice program \"{}\" produced no audio. Check its arguments in Settings > AI & models.",
                 self.program
             ))
         })?;

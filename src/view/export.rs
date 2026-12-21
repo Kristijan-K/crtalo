@@ -104,7 +104,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                 } else {
                     "Turn narration on"
                 })
-                .help("Speak each scene's narration with the voice configured in Settings > Voice")
+                .help("Speak each scene's narration with the voice configured in Settings > AI & models")
                 .on_press(|s: &mut AppState| s.toggle_export_narration()),
             );
         if let Some(summary) = s.export_narration_summary() {

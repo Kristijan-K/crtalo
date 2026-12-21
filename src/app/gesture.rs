@@ -3153,10 +3153,8 @@ impl AppState {
         if self.snapshot_only || self.canvas_only {
             apply(&mut self.settings);
         } else {
-            let mut next = self.settings.clone();
-            apply(&mut next);
-            match next.save() {
-                Ok(()) => self.settings = next,
+            match crate::ai::Settings::update(apply) {
+                Ok(next) => self.settings = next,
                 Err(error) => {
                     self.error = Some(format!("Settings: {error}"));
                     return;
@@ -6492,7 +6490,7 @@ mod uml_default_relation_tests {
             placed_shape("st", "state"),
             placed_shape("act", "actor"),
             placed_shape("note", "note"),
-            placed_shape("lolli", "interface-lollipop"),
+            placed_shape("comp", "component"),
         ];
 
         let transition = connector_from(&s, "st");
@@ -6525,13 +6523,13 @@ mod uml_default_relation_tests {
         assert_eq!(dependency.style.dash, Dash::Dashed);
         assert_eq!(dependency.style.arrow_end, Some(Arrowhead::Arrow));
 
-        let realization = connector_from(&s, "lolli");
+        let comp_assoc = connector_from(&s, "comp");
         assert_eq!(
-            realization.connector.as_ref().and_then(|c| c.relation),
-            Some(Relation::Realization)
+            comp_assoc.connector.as_ref().and_then(|c| c.relation),
+            Some(Relation::Association)
         );
-        assert_eq!(realization.style.dash, Dash::Dashed);
-        assert_eq!(realization.style.arrow_end, Some(Arrowhead::TriangleOpen));
+        assert_eq!(comp_assoc.style.dash, Dash::Solid);
+        assert_eq!(comp_assoc.style.arrow_end, Some(Arrowhead::None));
     }
 
     #[test]

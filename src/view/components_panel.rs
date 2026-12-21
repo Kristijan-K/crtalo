@@ -133,6 +133,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
             "Reusable masters with linked instances, tokens and named styles. Every change is one undo step.",
         ))
         .child(super::scroll_body("components-scroll", body))
+        .on_press(|_: &mut AppState| {})
 }
 
 /// The preview of a chosen library file: what it holds, where names clash,

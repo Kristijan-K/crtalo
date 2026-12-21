@@ -24,18 +24,14 @@ OUT_DIR = ROOT / "assets" / "packs"
 sys.path.insert(0, str(HERE))
 
 import bpmn  # noqa: E402
-import c4  # noqa: E402
-import cloud  # noqa: E402
 import flowchart  # noqa: E402
 import network  # noqa: E402
 from packlib import write_pack  # noqa: E402
 
 BUILDERS = {
+    "network": network.build,
     "flowchart": flowchart.build,
     "bpmn": bpmn.build,
-    "c4": c4.build,
-    "network": network.build,
-    "cloud": cloud.build,
 }
 
 

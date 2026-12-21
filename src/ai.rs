@@ -269,15 +269,108 @@ impl Settings {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     }
+    /// In unit tests, skip touching the real user config file unless a test explicitly
+    /// overrides `CRTALO_HOME` or `XDG_CONFIG_HOME`.
+    fn test_write_skipped() -> bool {
+        #[cfg(test)]
+        {
+            std::env::var_os("CRTALO_HOME").is_none()
+                && std::env::var_os("XDG_CONFIG_HOME").is_none()
+        }
+        #[cfg(not(test))]
+        {
+            false
+        }
+    }
+
+    fn write_atomic(path: &Path, settings: &Settings) -> Result<(), String> {
+        let dir = path.parent().ok_or("Missing settings directory")?;
+        let temp = dir.join(format!(
+            "settings.{}.{}.tmp",
+            std::process::id(),
+            Uuid::new_v4().simple()
+        ));
+        let bytes = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, path)?;
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = fs::remove_file(&temp);
+            return Err(e.to_string());
+        }
+        Ok(())
+    }
+
+    fn open_lock(path: &Path) -> Result<fs::File, String> {
+        let dir = path.parent().ok_or("Missing settings directory")?;
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let lock_path = dir.join("settings.lock");
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| e.to_string())?;
+        file.lock().map_err(|e| e.to_string())?;
+        Ok(file)
+    }
+
+    /// Locked read-modify-write against an explicit `settings.json` path.
+    /// If the file is missing, starts from `Settings::default()`.
+    /// If the file exists but cannot be read or parsed as JSON, refuses to overwrite it.
+    pub(crate) fn update_at(
+        path: &Path,
+        f: impl FnOnce(&mut Settings),
+    ) -> Result<Settings, String> {
+        let _lock = Self::open_lock(path)?;
+        let mut current = match fs::read(path) {
+            Ok(bytes) => serde_json::from_slice::<Settings>(&bytes).map_err(|e| {
+                format!(
+                    "Refusing to overwrite unreadable settings file {}: {e}",
+                    path.display()
+                )
+            })?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+            Err(e) => {
+                return Err(format!(
+                    "Refusing to overwrite unreadable settings file {}: {e}",
+                    path.display()
+                ));
+            }
+        };
+        f(&mut current);
+        Self::write_atomic(path, &current)?;
+        Ok(current)
+    }
+
+    /// Locked read-modify-write of the user's `settings.json`.
+    pub fn update(f: impl FnOnce(&mut Settings)) -> Result<Settings, String> {
+        crate::migrate::write_allowed()?;
+        if Self::test_write_skipped() {
+            let mut next = Self::load();
+            f(&mut next);
+            return Ok(next);
+        }
+        Self::update_at(&Self::path(), f)
+    }
+
     pub fn save(&self) -> Result<(), String> {
         crate::migrate::write_allowed()?;
+        if Self::test_write_skipped() {
+            return Ok(());
+        }
         let path = Self::path();
-        fs::create_dir_all(path.parent().ok_or("Missing settings directory")?)
-            .map_err(|e| e.to_string())?;
-        let temp = path.with_extension("tmp");
-        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(&temp, bytes).map_err(|e| e.to_string())?;
-        fs::rename(&temp, path).map_err(|e| e.to_string())
+        let _lock = Self::open_lock(&path)?;
+        Self::write_atomic(&path, self)
     }
     pub fn model_ref(&self) -> Result<Option<Value>, String> {
         if self.model.trim().is_empty() {
@@ -2525,5 +2618,70 @@ mod settings_tests {
         assert_eq!(back.server, "s");
         assert_eq!(back.model, "m");
         assert_eq!(back.mcp_port, 9);
+    }
+
+    #[test]
+    fn update_at_merges_independent_fields_without_clobbering() {
+        use super::{Uuid, VoiceEngine};
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("crtalo-settings-merge-{}", Uuid::new_v4()));
+        let path = dir.join("settings.json");
+
+        // Starting from a missing file creates it with defaults + mutation.
+        let initial = Settings::update_at(&path, |s| {
+            s.model = "anthropic/claude-sonnet".into();
+            s.server = "http://127.0.0.1:4096".into();
+            s.display_name = "Kristijan".into();
+            s.voice.engine = VoiceEngine::Http;
+            s.voice.http.base_url = "http://127.0.0.1:8880/v1".into();
+        })
+        .expect("initial update_at");
+        assert_eq!(initial.display_name, "Kristijan");
+
+        // Independent theme update keeps model, server, display_name, and voice intact.
+        let after_theme = Settings::update_at(&path, |s| {
+            s.theme = "nord".into();
+        })
+        .expect("theme update_at");
+        assert_eq!(after_theme.theme, "nord");
+        assert_eq!(after_theme.model, "anthropic/claude-sonnet");
+        assert_eq!(after_theme.server, "http://127.0.0.1:4096");
+        assert_eq!(after_theme.display_name, "Kristijan");
+        assert_eq!(after_theme.voice.engine, VoiceEngine::Http);
+        assert_eq!(after_theme.voice.http.base_url, "http://127.0.0.1:8880/v1");
+
+        // Independent update-check update keeps everything else intact.
+        let after_check = Settings::update_at(&path, |s| {
+            s.last_update_check = 1_700_000_000;
+            s.last_update_check_build = "0.1.0 abc".into();
+        })
+        .expect("check update_at");
+        assert_eq!(after_check.theme, "nord");
+        assert_eq!(after_check.model, "anthropic/claude-sonnet");
+        assert_eq!(after_check.display_name, "Kristijan");
+        assert_eq!(after_check.voice.engine, VoiceEngine::Http);
+        assert_eq!(after_check.last_update_check, 1_700_000_000);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_at_refuses_to_overwrite_corrupt_json() {
+        use super::Uuid;
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("crtalo-settings-corrupt-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let corrupt = "{ not valid json";
+        fs::write(&path, corrupt).unwrap();
+
+        let err = Settings::update_at(&path, |s| {
+            s.theme = "nord".into();
+        })
+        .expect_err("corrupt settings must not be overwritten");
+        assert!(err.contains("Refusing to overwrite"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), corrupt);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

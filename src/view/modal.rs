@@ -792,7 +792,6 @@ fn shortcuts_content(p: &Palette, width: f32) -> El {
                 ("Shift+U", "UML"),
                 ("Shift+M", "Markdown note"),
                 ("Backtick", "Code card"),
-                ("U", "UI component"),
                 ("I", "Image"),
             ],
         ))
@@ -905,7 +904,7 @@ fn section_heading(p: &Palette, label: &str, key: &'static str) -> El {
 
 /// The Settings categories in selector order: chip key, section-heading key, label.
 /// The keys are the ones the old jump strip used, so the selector stays findable.
-const SETTINGS_SECTIONS: [(&str, &str, &str); 8] = [
+const SETTINGS_SECTIONS: [(&str, &str, &str); 7] = [
     (
         "settings-jump-appearance",
         "settings-section-appearance",
@@ -937,7 +936,6 @@ const SETTINGS_SECTIONS: [(&str, &str, &str); 8] = [
         "settings-section-advanced",
         "Advanced",
     ),
-    ("settings-jump-voice", "settings-section-voice", "Voice"),
 ];
 
 /// The one Settings category on show: its heading and its existing fields, nothing
@@ -952,12 +950,15 @@ fn settings_category(s: &AppState, p: &Palette, section: usize) -> El {
     content = match section {
         0 => content.child(theme_section(s, p)),
         1 => content.child(drawing_section(s, p)),
-        2 => content.child(ai_summary(s, p)),
+        2 => content
+            .child(ai_summary(s, p))
+            .child(el().h(1.0).w_full().fill(p.border))
+            .child(section_heading(p, "Narration voice", "settings-section-voice"))
+            .child(voice_section(s, p)),
         3 => content.child(live_row(s, p)).child(agent_connections(s, p)),
         4 => content.child(files_section(s, p)),
         5 => content.child(updates_section(s, p)),
-        6 => content.child(advanced_section(s, p)),
-        _ => content.child(voice_section(s, p)),
+        _ => content.child(advanced_section(s, p)),
     };
     content
 }
@@ -1694,6 +1695,101 @@ fn voice_section(s: &AppState, p: &Palette) -> El {
                     .key("settings-voice-host-hint"),
                 );
             }
+        }
+    }
+
+    if engine != VoiceEngine::None {
+        let mut default_row = row()
+            .key("settings-voice-default-row")
+            .gap(6.0)
+            .items_center()
+            .w_full()
+            .child(small(p, "Default voice"))
+            .child(
+                super::single_line_input(
+                    p,
+                    &s.voice_ui.default_voice,
+                    "settings-voice-default",
+                    "Default voice",
+                )
+                .on_edit(|s: &mut AppState| &mut s.voice_ui.default_voice)
+                .placeholder("Engine default (optional)", p.muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .h(34.0)
+                .padding(7.0)
+                .radius(6.0)
+                .fill(p.wash),
+            )
+            .child(
+                button(
+                    p,
+                    if s.voice_ui.settings_voices_loading {
+                        "Loading\u{2026}"
+                    } else {
+                        "List voices"
+                    },
+                    false,
+                )
+                .key("settings-voice-list")
+                .label("List available voices")
+                .help("Ask the selected voice engine for its voices")
+                .on_press(|s: &mut AppState| s.refresh_settings_voices()),
+            );
+        if !s.voice_ui.default_voice.text.trim().is_empty() {
+            default_row = default_row.child(
+                button(p, "Clear", false)
+                    .key("settings-voice-default-clear")
+                    .label("Clear default voice")
+                    .on_press(|s: &mut AppState| s.set_settings_default_voice(None)),
+            );
+        }
+        section = section.child(default_row);
+        if let Some(message) = &s.voice_ui.settings_voices_message {
+            section = section.child(
+                small(p, message.clone())
+                    .key("settings-voice-list-status")
+                    .w_full()
+                    .wrap(),
+            );
+        } else if s.voice_ui.settings_voices_loading {
+            section = section.child(
+                small(p, "Loading voices\u{2026}")
+                    .key("settings-voice-list-status")
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        if !s.voice_ui.settings_voices.is_empty() {
+            let current_voice = s.voice_ui.default_voice.text.trim().to_owned();
+            let mut chips = row().w_full().gap(4.0).flex_wrap().items_center();
+            for (index, voice) in s.voice_ui.settings_voices.iter().enumerate() {
+                let active = current_voice.eq_ignore_ascii_case(voice.trim());
+                let chosen = voice.clone();
+                chips = chips.child(
+                    button(p, voice.clone(), active)
+                        .key(format!("settings-voice-option-{index}"))
+                        .label(format!("Use default voice {voice}"))
+                        .px(7.0)
+                        .py(3.0)
+                        .on_press(move |s: &mut AppState| {
+                            s.set_settings_default_voice(Some(&chosen))
+                        }),
+                );
+            }
+            section = section.child(
+                col()
+                    .key("settings-voice-options")
+                    .role("listbox")
+                    .label("Available voices")
+                    .w_full()
+                    .max_h(92.0)
+                    .radius(7.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(chips),
+            );
         }
     }
 
@@ -2461,7 +2557,7 @@ mod settings_tests {
         );
 
         // Each remaining category shows its existing fields — and only its own.
-        let categories: [(&str, &str, &[&str], &str); 7] = [
+        let categories: [(&str, &str, &[&str], &str); 6] = [
             (
                 "settings-jump-drawing",
                 "settings-section-drawing",
@@ -2475,7 +2571,14 @@ mod settings_tests {
             (
                 "settings-jump-ai",
                 "settings-section-ai",
-                &["settings-setup"],
+                &[
+                    "settings-setup",
+                    "settings-section-voice",
+                    "settings-voice-engine-none",
+                    "settings-voice-engine-command",
+                    "settings-voice-engine-http",
+                    "settings-voice-test",
+                ],
                 "settings-smart-snap",
             ),
             (
@@ -2502,18 +2605,11 @@ mod settings_tests {
                 &["settings-shortcuts", "settings-fit-view"],
                 "settings-check-updates",
             ),
-            (
-                "settings-jump-voice",
-                "settings-section-voice",
-                &[
-                    "settings-voice-engine-none",
-                    "settings-voice-engine-command",
-                    "settings-voice-engine-http",
-                    "settings-voice-test",
-                ],
-                "settings-shortcuts",
-            ),
         ];
+        assert!(
+            !has(&rt, "settings-jump-voice"),
+            "Voice is now inside AI & models rather than a standalone tab"
+        );
         for (jump, heading, keys, absent) in categories {
             click(&mut rt, jump);
             assert!(has(&rt, heading), "{heading} is shown after {jump}");
@@ -2532,9 +2628,14 @@ mod settings_tests {
     fn voice_settings_section_offers_engines_presets_consent_and_test() {
         let mut s = state();
         s.open_settings();
-        s.settings_section = 7;
+        s.settings_section = 2;
         let mut rt = rt_sized(s, 1200.0, 1500.0);
+        assert!(
+            !has(&rt, "settings-jump-voice"),
+            "standalone Voice jump chip should be removed"
+        );
         for key in [
+            "settings-section-ai",
             "settings-section-voice",
             "settings-voice-engine-none",
             "settings-voice-engine-command",
@@ -2546,9 +2647,14 @@ mod settings_tests {
         ] {
             assert!(has(&rt, key), "{key} is missing from Voice settings");
         }
-        // Local program shows its program and one-argument-per-line fields.
+        // Local program shows its program, args, default voice and List voices button.
         click(&mut rt, "settings-voice-engine-command");
-        for key in ["settings-voice-program", "settings-voice-args"] {
+        for key in [
+            "settings-voice-program",
+            "settings-voice-args",
+            "settings-voice-default",
+            "settings-voice-list",
+        ] {
             assert!(
                 has(&rt, key),
                 "{key} is missing for the local program engine"
@@ -2565,6 +2671,8 @@ mod settings_tests {
             "settings-voice-base-url",
             "settings-voice-model",
             "settings-voice-key-env",
+            "settings-voice-default",
+            "settings-voice-list",
         ] {
             assert!(has(&rt, key), "{key} is missing for the speech server");
         }
@@ -2772,11 +2880,14 @@ mod settings_tests {
             "settings-jump-files",
             "settings-jump-updates",
             "settings-jump-advanced",
-            "settings-jump-voice",
             "settings-section-appearance",
         ] {
             assert!(has(&rt, key), "{key} is missing from Settings");
         }
+        assert!(
+            !has(&rt, "settings-jump-voice"),
+            "standalone Voice jump chip should be removed"
+        );
         for heading in [
             "settings-section-drawing",
             "settings-section-ai",

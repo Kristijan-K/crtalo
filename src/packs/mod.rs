@@ -28,8 +28,8 @@ pub const BUNDLED: &[(&str, &str)] = &[
         include_str!("../../assets/packs/test.crtalo-pack.json"),
     ),
     (
-        "uml",
-        include_str!("../../assets/packs/uml.crtalo-pack.json"),
+        "network",
+        include_str!("../../assets/packs/network.crtalo-pack.json"),
     ),
     (
         "flowchart",
@@ -39,30 +39,9 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "bpmn",
         include_str!("../../assets/packs/bpmn.crtalo-pack.json"),
     ),
-    ("c4", include_str!("../../assets/packs/c4.crtalo-pack.json")),
     (
-        "network",
-        include_str!("../../assets/packs/network.crtalo-pack.json"),
-    ),
-    (
-        "cloud",
-        include_str!("../../assets/packs/cloud.crtalo-pack.json"),
-    ),
-    (
-        "kubernetes",
-        include_str!("../../assets/packs/kubernetes.crtalo-pack.json"),
-    ),
-    (
-        "aws",
-        include_str!("../../assets/packs/aws.crtalo-pack.json"),
-    ),
-    (
-        "azure",
-        include_str!("../../assets/packs/azure.crtalo-pack.json"),
-    ),
-    (
-        "gcp",
-        include_str!("../../assets/packs/gcp.crtalo-pack.json"),
+        "uml",
+        include_str!("../../assets/packs/uml.crtalo-pack.json"),
     ),
 ];
 
@@ -659,11 +638,14 @@ impl Registry {
         if !self.persist {
             return;
         }
-        let mut settings = Settings::load();
-        settings.packs_disabled = self.disabled.iter().cloned().collect();
-        settings.shape_favourites = self.favourites.clone();
-        settings.shape_recents = self.recents.clone();
-        let _ = settings.save();
+        let disabled: Vec<String> = self.disabled.iter().cloned().collect();
+        let favourites = self.favourites.clone();
+        let recents = self.recents.clone();
+        let _ = Settings::update(|settings| {
+            settings.packs_disabled = disabled;
+            settings.shape_favourites = favourites;
+            settings.shape_recents = recents;
+        });
     }
 }
 

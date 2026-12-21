@@ -1010,8 +1010,11 @@ impl AppState {
     /// Pauses or resumes persistent links as a whole. Off pauses every link and refuses new ones.
     pub fn set_persistent_links_allowed(&mut self, allowed: bool) {
         self.settings.persistent_links = allowed;
-        if let Err(e) = self.settings.save() {
-            self.share_links.error = Some(e);
+        if !(self.snapshot_only || self.canvas_only) {
+            match crate::ai::Settings::update(|s| s.persistent_links = allowed) {
+                Ok(updated) => self.settings = updated,
+                Err(e) => self.share_links.error = Some(e),
+            }
         }
         if !allowed {
             self.share_links_run(LinkOp::StopAll);

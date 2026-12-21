@@ -33,6 +33,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         .child(title(p, "Place a saved drawing"))
         .child(super::muted_wrap(p, "Click a stamp to place it where the pointer was."))
         .child(super::scroll_body("stamps-scroll", body))
+        .on_press(|_: &mut AppState| {})
 }
 
 fn stamp_row(stamp: &crate::stamps::Stamp, p: &Palette) -> El {

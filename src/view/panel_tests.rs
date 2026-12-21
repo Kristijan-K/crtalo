@@ -492,7 +492,6 @@ fn insert_menu_labels_are_consistent_and_have_no_trailing_ellipsis() {
         ("insert-chart", "Chart"),
         ("insert-markdown", "Markdown note"),
         ("insert-code", "Code card"),
-        ("insert-ui", "UI wireframes"),
         ("insert-image", "Image"),
         ("insert-components", "My components"),
     ] {
@@ -539,7 +538,6 @@ fn the_insert_menu_shows_the_hotkey_of_every_action_that_has_one() {
         ("insert-chart", "Alt+C"),
         ("insert-markdown", "Shift+M"),
         ("insert-code", "Backtick"),
-        ("insert-ui", "U"),
         ("insert-image", "I"),
     ] {
         let item = rect_of(&rt, key);
@@ -694,19 +692,12 @@ fn small_window_menus_scroll_to_every_item() {
     rt.frame(0.1);
     rt.frame(0.1);
     assert!(inside(
-        rect_of(&rt, "insert-ui"),
+        rect_of(&rt, "insert-components"),
         rect_of(&rt, "diagram-menu")
     ));
-    click(&mut rt, "insert-ui");
-    assert_eq!(rt.state.popover, Some(crate::app::Popover::Shapes));
-    assert!(
-        rt.state
-            .shapes_panel
-            .selected_packs
-            .as_ref()
-            .is_some_and(|set| set.contains("ui"))
-    );
-    click(&mut rt, "shapes-close");
+    click(&mut rt, "insert-components");
+    assert_eq!(rt.state.popover, Some(crate::app::Popover::Components));
+    click(&mut rt, "components-close");
 
     click(&mut rt, "tool-more");
     let [x, y, w, h] = rect_of(&rt, "more-tools-scroll");
@@ -817,15 +808,8 @@ fn insert_and_component_picker_fit_and_remain_separate_from_file() {
         assert!(inside(menu, [0.0, 0.0, w, h]), "menu {menu:?}");
         assert!(!has(&rt, "file-menu"));
         if h >= 600.0 {
-            click(&mut rt, "insert-ui");
+            click(&mut rt, "insert-shapes");
             assert_eq!(rt.state.popover, Some(crate::app::Popover::Shapes));
-            assert!(
-                rt.state
-                    .shapes_panel
-                    .selected_packs
-                    .as_ref()
-                    .is_some_and(|set| set.contains("ui"))
-            );
             click(&mut rt, "shapes-close");
         }
         let mut s = state();

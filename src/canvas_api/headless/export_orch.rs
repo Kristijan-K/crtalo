@@ -54,10 +54,47 @@ impl ServiceHost {
 /// `seconds`: a long paced video is easy to start without meaning to.
 const LONG_REPLAY_SECONDS: f64 = 60.0;
 
+/// How a narration request chooses its voice.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum VoiceChoice {
+    /// Omitted / null / "": inherit drawing's voice, else machine default_voice, else engine default.
+    #[default]
+    Inherit,
+    /// "default" (case-insensitive): explicitly use machine default_voice (or engine default), ignoring drawing's voice.
+    Default,
+    /// Explicit voice id overriding both drawing and machine default.
+    Specific(String),
+}
+
+impl VoiceChoice {
+    pub(super) fn parse(raw: Option<&str>) -> Self {
+        let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Self::Inherit;
+        };
+        if trimmed.eq_ignore_ascii_case("default") {
+            Self::Default
+        } else {
+            Self::Specific(trimmed.to_owned())
+        }
+    }
+
+    pub(super) fn resolve(
+        &self,
+        drawing_voice: Option<&str>,
+        machine_default: Option<&str>,
+    ) -> Option<String> {
+        match self {
+            Self::Inherit => drawing_voice.or(machine_default).map(str::to_owned),
+            Self::Default => machine_default.map(str::to_owned),
+            Self::Specific(voice) => Some(voice.clone()),
+        }
+    }
+}
+
 /// The narration choices for one export, after argument defaults are applied.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct NarrationRequest {
-    pub voice: Option<String>,
+    pub voice: VoiceChoice,
     pub burn: bool,
     pub track: bool,
     pub files: bool,
@@ -69,6 +106,7 @@ pub(super) struct NarrationInfo {
     pub scenes: usize,
     pub seconds: f32,
     pub engine: &'static str,
+    pub voice: Option<String>,
     pub leaves_machine: Option<String>,
 }
 
@@ -78,6 +116,7 @@ impl NarrationInfo {
             "scenes": self.scenes,
             "seconds": self.seconds,
             "engine": self.engine,
+            "voice": self.voice,
             "leaves_machine": self.leaves_machine,
         })
     }
@@ -127,6 +166,9 @@ pub(super) fn build_narration_with(
     let engine = crate::voice::engine(settings).map_err(|e| e.to_string())?;
     let leaves_machine = engine.leaves_machine();
     let meta = document.meta.narration.clone().unwrap_or_default();
+    let resolved_voice = spec
+        .voice
+        .resolve(meta.voice.as_deref(), settings.default_voice.as_deref());
     let total = narrated.len();
     let mut clips = Vec::with_capacity(total);
     let mut seconds = 0.0f32;
@@ -134,7 +176,7 @@ pub(super) fn build_narration_with(
         progress(index + 1, total);
         let request = crate::voice::SpeechRequest {
             text: scene.narration.unwrap_or_default(),
-            voice: spec.voice.clone().or_else(|| meta.voice.clone()),
+            voice: resolved_voice.clone(),
             rate: meta.rate,
         };
         let clip = crate::voice::speak(&*engine, &request).map_err(|e| e.to_string())?;
@@ -149,6 +191,7 @@ pub(super) fn build_narration_with(
         scenes: clips.len(),
         seconds,
         engine: engine_name(settings.engine),
+        voice: resolved_voice,
         leaves_machine,
     };
     Ok(Some(BuiltNarration {
@@ -175,9 +218,12 @@ pub(super) fn voices(_s: &Service, args: &Value) -> Result<Value, Value> {
     let settings = crate::ai::Settings::load();
     let engine_kind = engine_name(settings.voice.engine);
     if settings.voice.engine == crate::ai::VoiceEngine::None {
-        return Ok(ToolResult::ok(
-            json!({"engine": engine_kind, "voices": [], "leaves_machine": null}),
-        )
+        return Ok(ToolResult::ok(json!({
+            "engine": engine_kind,
+            "default_voice": settings.voice.default_voice,
+            "voices": [],
+            "leaves_machine": null,
+        }))
         .to_mcp());
     }
     let engine = crate::voice::engine(&settings.voice).map_err(|e| failure(e.to_string()))?;
@@ -185,32 +231,34 @@ pub(super) fn voices(_s: &Service, args: &Value) -> Result<Value, Value> {
     let list = engine.voices().map_err(|e| failure(e.to_string()))?;
     Ok(ToolResult::ok(json!({
         "engine": engine_kind,
+        "default_voice": settings.voice.default_voice,
         "voices": list,
         "leaves_machine": leaves_machine,
     }))
     .to_mcp())
 }
 
-/// `crtalo.narration_plan({id})`: per narrated scene text length, spoken seconds (exact when the
+/// `crtalo.narration_plan({id, voice?})`: per narrated scene text length, spoken seconds (exact when the
 /// clip is cached, otherwise estimated at 15 chars/s) and its start in the natural Draw plan, plus
 /// the totals. Read-only; speaks nothing and sends nothing.
 pub(super) fn narration_plan(s: &Service, args: &Value) -> Result<Value, Value> {
     let mut p = Problems::default();
-    let a = Object::read(args, "", &[("id", &[])], &mut p);
+    let a = Object::read(args, "", &[("id", &[]), ("voice", &[])], &mut p);
     let id = a.text("id", 128, &mut p).unwrap_or_default();
     if id.is_empty() {
         p.add("id", "required");
     }
+    let voice = VoiceChoice::parse(a.text("voice", 200, &mut p).as_deref());
     checked(p)?;
     let lock = s.drawing_lock(&id).map_err(failure)?;
     let _guard = lock.lock().map_err(|_| failure("Drawing unavailable"))?;
     let dir = dir(s, &id).map_err(failure)?;
     let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
     let (draft, _, _, _) = load(s, &id).map_err(|e| e.to_mcp())?;
-    Ok(ToolResult::ok(plan_json(&draft.document, draft.canvas, draft.dark)).to_mcp())
+    Ok(ToolResult::ok(plan_json(&draft.document, draft.canvas, draft.dark, &voice)).to_mcp())
 }
 
-fn plan_json(document: &Document, canvas: [f32; 4], dark: bool) -> Value {
+fn plan_json(document: &Document, canvas: [f32; 4], dark: bool, voice: &VoiceChoice) -> Value {
     let settings = crate::ai::Settings::load();
     let engine_kind = engine_name(settings.voice.engine);
     let built = if settings.voice.engine == crate::ai::VoiceEngine::None {
@@ -224,6 +272,10 @@ fn plan_json(document: &Document, canvas: [f32; 4], dark: bool) -> Value {
     };
     let leaves_machine = engine.as_ref().and_then(|engine| engine.leaves_machine());
     let meta = document.meta.narration.clone().unwrap_or_default();
+    let resolved_voice = voice.resolve(
+        meta.voice.as_deref(),
+        settings.voice.default_voice.as_deref(),
+    );
     let scenes = crate::scenes::scenes(document);
     let mut entries = Vec::new();
     let mut durations = std::collections::BTreeMap::new();
@@ -237,7 +289,7 @@ fn plan_json(document: &Document, canvas: [f32; 4], dark: bool) -> Value {
         let chars = text.chars().count();
         let request = crate::voice::SpeechRequest {
             text: text.clone(),
-            voice: meta.voice.clone(),
+            voice: resolved_voice.clone(),
             rate: meta.rate,
         };
         let cached = engine
@@ -296,6 +348,8 @@ fn plan_json(document: &Document, canvas: [f32; 4], dark: bool) -> Value {
         .collect();
     let mut answer = json!({
         "engine": engine_kind,
+        "voice": resolved_voice,
+        "default_voice": settings.voice.default_voice,
         "leaves_machine": leaves_machine,
         "scenes": scenes,
         "count": count,
@@ -646,10 +700,10 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     }
     let flow = flow.unwrap_or(true);
     let narration_requested = a.flag("narration", &mut p);
-    let voice = a
-        .text("voice", 200, &mut p)
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty());
+    let voice_explicit = args
+        .get("voice")
+        .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty()));
+    let voice = VoiceChoice::parse(a.text("voice", 200, &mut p).as_deref());
     let mut burn = false;
     let mut track = false;
     let mut files = false;
@@ -719,6 +773,12 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             "narration applies to mp4 and gif videos, not stills",
         );
     }
+    if voice_explicit && format.is_some_and(|format| !format.is_video()) {
+        p.add("voice", "voice applies to mp4 and gif videos, not stills");
+    }
+    if voice_explicit && narration_requested == Some(false) {
+        p.add("voice", "cannot combine voice with narration: false");
+    }
     if args.get("subtitles").is_some() && format.is_some_and(|format| !format.is_video()) {
         p.add(
             "subtitles",
@@ -742,7 +802,10 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let has_narration = scene_list.iter().any(|scene| scene.narration.is_some());
     let settings = crate::ai::Settings::load();
     let engine_configured = settings.voice.engine != crate::ai::VoiceEngine::None;
-    let narration_on = narration_requested.unwrap_or(has_narration && engine_configured);
+    let narration_on = narration_requested.unwrap_or(
+        (has_narration && engine_configured)
+            || (voice_explicit && format.is_some_and(ExportFormat::is_video)),
+    );
     let narration_request = if narration_on && format.is_some_and(ExportFormat::is_video) {
         if !has_narration {
             late.add("narration", "no scene has narration to speak");
@@ -884,7 +947,8 @@ pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         && !narration_on
     {
         notes.push(
-            "Narration was not spoken: no voice engine is configured in Settings > Voice.".into(),
+            "Narration was not spoken: no voice engine is configured in Settings > AI & models."
+                .into(),
         );
     }
     if narration_request.is_some() && format == Some(ExportFormat::Gif) {
@@ -1328,5 +1392,153 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("api.openai.com"), "{error}");
         assert!(error.contains("not allowed"), "{error}");
+    }
+
+    #[test]
+    fn voice_choice_parses_and_resolves_explicit_default_and_inherit() {
+        assert_eq!(VoiceChoice::parse(None), VoiceChoice::Inherit);
+        assert_eq!(VoiceChoice::parse(Some("")), VoiceChoice::Inherit);
+        assert_eq!(VoiceChoice::parse(Some("   ")), VoiceChoice::Inherit);
+        assert_eq!(VoiceChoice::parse(Some("default")), VoiceChoice::Default);
+        assert_eq!(VoiceChoice::parse(Some("  DEFAULT  ")), VoiceChoice::Default);
+        assert_eq!(
+            VoiceChoice::parse(Some(" af_heart ")),
+            VoiceChoice::Specific("af_heart".into())
+        );
+
+        // Inherit: drawing voice -> machine default -> None.
+        assert_eq!(
+            VoiceChoice::Inherit.resolve(Some("drawing_v"), Some("machine_v")),
+            Some("drawing_v".into())
+        );
+        assert_eq!(
+            VoiceChoice::Inherit.resolve(None, Some("machine_v")),
+            Some("machine_v".into())
+        );
+        assert_eq!(VoiceChoice::Inherit.resolve(None, None), None);
+
+        // Default: machine default (or None), always ignoring drawing voice.
+        assert_eq!(
+            VoiceChoice::Default.resolve(Some("drawing_v"), Some("machine_v")),
+            Some("machine_v".into())
+        );
+        assert_eq!(VoiceChoice::Default.resolve(Some("drawing_v"), None), None);
+
+        // Specific: overrides both.
+        assert_eq!(
+            VoiceChoice::Specific("custom_v".into())
+                .resolve(Some("drawing_v"), Some("machine_v")),
+            Some("custom_v".into())
+        );
+    }
+
+    #[test]
+    fn build_narration_voice_default_overrides_drawing_voice() {
+        let mut document = two_narrated_scenes();
+        document.meta.narration = Some(NarrationSettings {
+            voice: Some("drawing_voice".into()),
+            ..Default::default()
+        });
+        // Use a local command engine that writes a dummy WAV and logs the requested voice.
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-voice-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out_log = dir.join("voice.txt");
+        let script = dir.join("tts.sh");
+        let out_path = out_log.display();
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho \"$2\" > \"{out_path}\"\nffmpeg -y -f lavfi -i anullsrc=r=48000:cl=mono -t 0.1 -c:a pcm_s16le \"$3\" >/dev/null 2>&1\n"
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+        }
+        let settings = crate::ai::VoiceSettings {
+            engine: crate::ai::VoiceEngine::Command,
+            default_voice: Some("machine_default".into()),
+            command: crate::ai::CommandVoice {
+                program: script.display().to_string(),
+                args: vec!["{text}".into(), "{voice}".into(), "{out}".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let built = build_narration_with(
+            &document,
+            &settings,
+            &NarrationRequest {
+                voice: VoiceChoice::Default,
+                burn: true,
+                ..Default::default()
+            },
+            |_, _| {},
+        )
+        .expect("synthesis succeeds")
+        .expect("narration built");
+        assert_eq!(built.info.voice.as_deref(), Some("machine_default"));
+        assert_eq!(built.info.to_json()["voice"], json!("machine_default"));
+        let logged = std::fs::read_to_string(&out_log).unwrap();
+        assert_eq!(logged.trim(), "machine_default");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn test_service(root: &Path) -> Service {
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex, atomic::AtomicUsize};
+        Service {
+            token: Arc::new(String::new()),
+            root: Arc::new(root.to_path_buf()),
+            active: Arc::new(AtomicUsize::new(0)),
+            prompt_lock: Arc::new(Mutex::new(())),
+            prompt_client: Arc::new(Mutex::new(None)),
+            catalogue_lock: Arc::new(Mutex::new(())),
+            drawing_locks: Arc::new(Mutex::new(HashMap::new())),
+            live: Arc::new(Mutex::new(HashMap::new())),
+            live_directory: Arc::new(root.join("live")),
+            import_root: None,
+            leases: crate::file_lease::Registry::at(root.join("leases")),
+            share: None,
+            share_handle: None,
+        }
+    }
+
+    #[test]
+    fn export_validation_rejects_voice_on_png_and_with_narration_false() {
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-export-val-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let service = test_service(&root);
+        let err = export(
+            &service,
+            &json!({"id": "d1", "format": "png", "voice": "af_heart"}),
+        )
+        .unwrap_err();
+        let text = err.to_string();
+        assert!(
+            text.contains("voice applies to mp4 and gif videos, not stills"),
+            "{text}"
+        );
+
+        let err = export(
+            &service,
+            &json!({"id": "d1", "format": "mp4", "narration": false, "voice": "default"}),
+        )
+        .unwrap_err();
+        let text = err.to_string();
+        assert!(
+            text.contains("cannot combine voice with narration: false"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

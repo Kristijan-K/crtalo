@@ -559,7 +559,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.run(Command::EditSource, tx);
                 true
             } else {
-                false
+                s.edit_selected_label()
             }
         }
         Key::Delete | Key::Backspace => {
@@ -1020,11 +1020,6 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "t" => {
                 s.run(Command::SelectTool(Tool::Text), tx);
                 s.run(Command::OpenText, tx);
-                true
-            }
-            "u" => {
-                s.run(Command::SelectTool(Tool::Ui), tx);
-                s.modal = Modal::Picker;
                 true
             }
             _ => false,

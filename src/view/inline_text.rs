@@ -147,6 +147,10 @@ fn label_place(
     } else if target.kind == "lane" {
         let placed = render::lane_title_place(target, content);
         return (origin, placed, render::lane_title_color(target, theme));
+    } else if target.kind == "shape"
+        && let Some(shape) = target.shape.as_ref()
+    {
+        return shape_label_place(target, shape, content, theme);
     } else if let Some(placed) = typeset::place_text(target, content) {
         return (origin, placed, theme.label(target));
     }
@@ -163,6 +167,87 @@ fn label_place(
         align: geometry::align(target),
     };
     (origin, placed, theme.label(target))
+}
+
+/// Inline label placement and readable colour for a vector `shape` element, matching
+/// `shape::label_child` so typing lands inside `label_box` or right below/above/right of an icon.
+fn shape_label_place(
+    target: &Element,
+    shape: &crate::scene::ShapeData,
+    content: &str,
+    theme: &Theme,
+) -> ([f32; 2], Placed, Color) {
+    use crate::packs::format::LabelAt;
+    let origin = [target.x, target.y];
+    let look = Type {
+        font: geometry::font(target),
+        size: geometry::font_size(target),
+        weight: render::text::weight(target, 550.0),
+        italic: render::text::italic(target),
+    };
+    match shape.label_at {
+        LabelAt::Inside => {
+            let [bx, by, bw, bh] = shape.label_box.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            let box_w = (bw * target.w).max(24.0);
+            let box_h = (bh * target.h).max(look.size * typeset::LINE);
+            let mut virtual_box = target.clone();
+            virtual_box.kind = "rect".into();
+            virtual_box.w = box_w;
+            virtual_box.h = box_h;
+            virtual_box.style.align = Some(target.style.align.unwrap_or(Align::Center));
+            let mut placed = typeset::place_text(&virtual_box, content).unwrap_or_else(|| Placed {
+                lines: vec![String::new()],
+                look,
+                at: [0.0, ((box_h - look.size * typeset::LINE) / 2.0).max(0.0)],
+                width: box_w,
+                align: target.style.align.unwrap_or(Align::Center),
+            });
+            placed.at[0] += bx * target.w;
+            placed.at[1] += by * target.h;
+            let color = if let Some(explicit) = target.style.text_color.as_deref() {
+                theme.color(explicit)
+            } else if let Some(bg) = crate::shape::solid_fill_color(target, theme) {
+                theme.on(bg)
+            } else {
+                theme.ink
+            };
+            (origin, placed, color)
+        }
+        LabelAt::Below | LabelAt::Above | LabelAt::Right | LabelAt::None => {
+            let width = 240.0_f32.max(target.w);
+            let wrapped = typeset::wrap(content, look, width, 8);
+            let lines = if wrapped.lines.is_empty() {
+                vec![String::new()]
+            } else {
+                wrapped.lines
+            };
+            let height = (lines.len().max(1) as f32 * look.size * typeset::LINE)
+                .ceil()
+                .max(look.size * typeset::LINE);
+            let (at, align) = match shape.label_at {
+                LabelAt::Above => ([(target.w - width) / 2.0, -6.0 - height], Align::Center),
+                LabelAt::Right => ([target.w + 6.0, (target.h - height) / 2.0], Align::Left),
+                _ => ([(target.w - width) / 2.0, target.h + 6.0], Align::Center),
+            };
+            let color = target
+                .style
+                .text_color
+                .as_deref()
+                .map(|c| theme.color(c))
+                .unwrap_or(theme.ink);
+            (
+                origin,
+                Placed {
+                    lines,
+                    look,
+                    at,
+                    width,
+                    align,
+                },
+                color,
+            )
+        }
+    }
 }
 
 /// Whether an element's editor is source text: multi-line by nature, so Enter starts a line in it
@@ -672,5 +757,72 @@ mod tests {
         let mut sequence = element("uml_sequence", "");
         sequence.uml_sequence = Some(crate::scene::SequenceData::default());
         assert!(is_source(&sequence));
+    }
+
+    #[test]
+    fn shape_inline_editor_places_inside_and_below_labels_and_saves_without_error() {
+        use crate::packs::format::LabelAt;
+        // Inside label with a custom label_box (like a BPMN task or Boundary)
+        let mut boxed = element("shape", "");
+        boxed.x = 100.0;
+        boxed.y = 100.0;
+        boxed.w = 200.0;
+        boxed.h = 100.0;
+        boxed.style.fill = "#dbeafe".into();
+        boxed.style.fill_style = crate::scene::FillStyle::Solid;
+        boxed.shape = Some(crate::scene::ShapeData {
+            parts: crate::shape::rect_parts(),
+            label_at: LabelAt::Inside,
+            label_box: Some([0.1, 0.2, 0.8, 0.6]),
+            ..crate::scene::ShapeData::default()
+        });
+        let dark = Theme::on_paper(None, true);
+        let (_, placed, color) = shape_label_place(&boxed, boxed.shape.as_ref().unwrap(), "Task", &dark);
+        assert!(placed.at[0] >= 20.0, "inside x respects label_box: {:?}", placed.at);
+        assert!(placed.at[1] >= 20.0, "inside y respects label_box: {:?}", placed.at);
+        let bg = rune::color::hex("#dbeafe").unwrap();
+        assert!(
+            Theme::contrast_ratio(color, bg) >= 4.5,
+            "inline editor text colour contrasts with light fill on dark theme"
+        );
+
+        // Below label (like a Tech & Cloud icon)
+        let mut icon = element("shape", "");
+        icon.id = "srv".into();
+        icon.x = 200.0;
+        icon.y = 150.0;
+        icon.w = 64.0;
+        icon.h = 64.0;
+        icon.shape = Some(crate::scene::ShapeData {
+            parts: crate::shape::rect_parts(),
+            keep_aspect: true,
+            label_at: LabelAt::Below,
+            label_box: None,
+        });
+        let (_, below_placed, _) = shape_label_place(&icon, icon.shape.as_ref().unwrap(), "Web", &dark);
+        assert!(
+            (below_placed.at[1] - 70.0).abs() < 0.01,
+            "below label starts 6px under the icon: {:?}",
+            below_placed.at
+        );
+
+        // Full save round-trip through AppState::finish_text must succeed (regression for shape SourceKind bug).
+        let mut s = crate::app::tests::state();
+        s.store.document.elements.push(icon);
+        s.selected = vec!["srv".into()];
+        assert!(s.edit_selected_label());
+        assert_eq!(s.modal, Modal::Text);
+        s.edit = rune::TextEdit::new("Web server");
+        s.finish_text(false);
+        assert_eq!(s.modal, Modal::None);
+        assert!(s.error.is_none(), "{:?}", s.error);
+        let saved = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "srv")
+            .unwrap();
+        assert_eq!(saved.label.as_deref(), Some("Web server"));
     }
 }

@@ -110,7 +110,7 @@ fn resolve_fill(e: &Element, theme: &crate::render::Theme) -> String {
     }
 }
 
-fn solid_fill_color(e: &Element, theme: &crate::render::Theme) -> Option<rune::Color> {
+pub(crate) fn solid_fill_color(e: &Element, theme: &crate::render::Theme) -> Option<rune::Color> {
     if e.style.fill_style == FillStyle::None {
         return None;
     }
@@ -133,9 +133,7 @@ fn contrasting_inner_stroke(
     theme: &crate::render::Theme,
 ) -> String {
     if let Some(bg) = solid_fill {
-        let is_theme_ink = e.style.stroke == "auto"
-            || e.style.stroke == "ink"
-            || theme.color(&e.style.stroke) == theme.ink;
+        let is_theme_ink = e.style.stroke == "auto" || e.style.stroke == "ink";
         if is_theme_ink {
             return crate::contrast::color_to_hex(theme.on(bg));
         }

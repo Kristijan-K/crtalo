@@ -473,7 +473,11 @@ impl AppState {
             .unwrap_or_else(|| self.collab_display_name());
         if !name.is_empty() && name != self.settings.display_name {
             self.settings.display_name = name.clone();
-            let _ = self.settings.save();
+            if !(self.snapshot_only || self.canvas_only)
+                && let Ok(updated) = crate::ai::Settings::update(|s| s.display_name = name.clone())
+            {
+                self.settings = updated;
+            }
         }
 
         // Flush any open local file before replacing the window with the remote room.

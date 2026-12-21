@@ -8,31 +8,15 @@
     "url": "https://opensource.org/licenses/MIT",
     "attribution": "Crtalo authors"
   },
-  "description": "Standard flowchart shapes: processes, decisions, data, documents, storage, connectors and logic junctions.",
+  "description": "Essential flowcharting shapes: steps, decisions, terminators, data, documents and notes.",
   "categories": [
     {
-      "id": "process",
-      "name": "Process"
+      "id": "steps",
+      "name": "Steps"
     },
     {
       "id": "data",
-      "name": "Data"
-    },
-    {
-      "id": "documents",
-      "name": "Documents"
-    },
-    {
-      "id": "storage",
-      "name": "Storage"
-    },
-    {
-      "id": "flow",
-      "name": "Flow"
-    },
-    {
-      "id": "annotation",
-      "name": "Annotation"
+      "name": "Data & Notes"
     }
   ],
   "tokens": {},
@@ -40,13 +24,14 @@
     {
       "id": "process",
       "name": "Process",
-      "category": "process",
+      "category": "steps",
       "keywords": [
         "step",
         "action",
         "task",
         "box",
-        "activity"
+        "activity",
+        "flowchart"
       ],
       "type": "path",
       "size": [
@@ -71,14 +56,15 @@
     },
     {
       "id": "alternate-process",
-      "name": "Alternate process",
-      "category": "process",
+      "name": "Rounded step",
+      "category": "steps",
       "keywords": [
         "rounded",
+        "alternate process",
         "step",
         "action",
         "task",
-        "subroutine"
+        "flowchart"
       ],
       "type": "path",
       "size": [
@@ -104,13 +90,14 @@
     {
       "id": "decision",
       "name": "Decision",
-      "category": "process",
+      "category": "steps",
       "keywords": [
         "branch",
         "if",
         "condition",
         "choice",
-        "diamond"
+        "diamond",
+        "flowchart"
       ],
       "type": "path",
       "size": [
@@ -135,15 +122,16 @@
     },
     {
       "id": "terminator",
-      "name": "Terminator",
-      "category": "process",
+      "name": "Start / End",
+      "category": "steps",
       "keywords": [
+        "terminator",
         "start",
         "end",
         "oval",
         "pill",
-        "terminal",
-        "stop"
+        "stop",
+        "flowchart"
       ],
       "type": "path",
       "size": [
@@ -167,15 +155,59 @@
       "ports": "box"
     },
     {
+      "id": "predefined-process",
+      "name": "Subprocess",
+      "category": "steps",
+      "keywords": [
+        "predefined process",
+        "subprocess",
+        "subroutine",
+        "call",
+        "module",
+        "flowchart"
+      ],
+      "type": "path",
+      "size": [
+        160,
+        80
+      ],
+      "parts": [
+        {
+          "d": "M0 0 L1 0 L1 1 L0 1 Z"
+        },
+        {
+          "d": "M0.11 0 L0.11 1",
+          "paint": "stroke",
+          "width": 0.9
+        },
+        {
+          "d": "M0.89 0 L0.89 1",
+          "paint": "stroke",
+          "width": 0.9
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.16,
+          0.12,
+          0.68,
+          0.76
+        ]
+      },
+      "ports": "box"
+    },
+    {
       "id": "data",
-      "name": "Data",
+      "name": "Data / I/O",
       "category": "data",
       "keywords": [
+        "data",
         "input",
         "output",
         "parallelogram",
         "io",
-        "information"
+        "flowchart"
       ],
       "type": "path",
       "size": [
@@ -228,91 +260,33 @@
       ]
     },
     {
-      "id": "manual-input",
-      "name": "Manual input",
+      "id": "document",
+      "name": "Document",
       "category": "data",
       "keywords": [
-        "keyboard",
-        "entry",
-        "slanted",
-        "input"
+        "document",
+        "file",
+        "report",
+        "page",
+        "wave",
+        "flowchart"
       ],
       "type": "path",
       "size": [
-        160,
-        80
+        150,
+        84
       ],
       "parts": [
         {
-          "d": "M0 0.26 L1 0 L1 1 L0 1 Z"
+          "d": "M0 0 L1 0 L1 0.82 C0.78 1.02 0.62 0.74 0.4 0.88 C0.26 0.96 0.12 0.94 0 0.9 Z"
         }
       ],
       "label": {
         "at": "inside",
         "box": [
           0.08,
-          0.36,
+          0.12,
           0.84,
-          0.56
-        ]
-      },
-      "ports": [
-        {
-          "name": "n",
-          "at": [
-            0.5,
-            0.13
-          ]
-        },
-        {
-          "name": "e",
-          "at": [
-            1,
-            0.55
-          ]
-        },
-        {
-          "name": "s",
-          "at": [
-            0.5,
-            1
-          ]
-        },
-        {
-          "name": "w",
-          "at": [
-            0,
-            0.65
-          ]
-        }
-      ]
-    },
-    {
-      "id": "manual-operation",
-      "name": "Manual operation",
-      "category": "process",
-      "keywords": [
-        "manual",
-        "trapezoid",
-        "operation",
-        "hand"
-      ],
-      "type": "path",
-      "size": [
-        160,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0 0 L1 0 L0.82 1 L0.18 1 Z"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.22,
-          0.16,
-          0.56,
           0.64
         ]
       },
@@ -327,291 +301,87 @@
         {
           "name": "e",
           "at": [
-            0.91,
-            0.5
-          ]
-        },
-        {
-          "name": "s",
-          "at": [
-            0.5,
-            1
-          ]
-        },
-        {
-          "name": "w",
-          "at": [
-            0.09,
-            0.5
-          ]
-        }
-      ]
-    },
-    {
-      "id": "preparation",
-      "name": "Preparation",
-      "category": "process",
-      "keywords": [
-        "hexagon",
-        "setup",
-        "initialization",
-        "prepare"
-      ],
-      "type": "path",
-      "size": [
-        150,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0.2 0 L0.8 0 L1 0.5 L0.8 1 L0.2 1 L0 0.5 Z"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.2,
-          0.15,
-          0.6,
-          0.7
-        ]
-      },
-      "ports": "box"
-    },
-    {
-      "id": "delay",
-      "name": "Delay",
-      "category": "process",
-      "keywords": [
-        "wait",
-        "pause",
-        "d shape",
-        "delay"
-      ],
-      "type": "path",
-      "size": [
-        150,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0 0 L0.5 0 C0.78 0 1 0.22 1 0.5 C1 0.78 0.78 1 0.5 1 L0 1 Z"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.08,
-          0.14,
-          0.62,
-          0.72
-        ]
-      },
-      "ports": "box"
-    },
-    {
-      "id": "display",
-      "name": "Display",
-      "category": "data",
-      "keywords": [
-        "screen",
-        "show",
-        "output",
-        "monitor",
-        "display"
-      ],
-      "type": "path",
-      "size": [
-        160,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0.26 0 L1 0 L1 1 L0.26 1 C0.1 1 0.04 0.78 0.04 0.5 C0.04 0.22 0.1 0 0.26 0 Z"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.2,
-          0.16,
-          0.72,
-          0.68
-        ]
-      },
-      "ports": "box"
-    },
-    {
-      "id": "card",
-      "name": "Card",
-      "category": "data",
-      "keywords": [
-        "punch card",
-        "deck",
-        "input",
-        "card"
-      ],
-      "type": "path",
-      "size": [
-        150,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0 0.18 L0.18 0 L1 0 L1 1 L0 1 Z"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.1,
-          0.24,
-          0.82,
-          0.66
-        ]
-      },
-      "ports": [
-        {
-          "name": "n",
-          "at": [
-            0.5,
-            0
-          ]
-        },
-        {
-          "name": "e",
-          "at": [
             1,
-            0.5
+            0.45
           ]
         },
         {
           "name": "s",
           "at": [
             0.5,
-            1
+            0.88
           ]
         },
         {
           "name": "w",
           "at": [
             0,
-            0.6
-          ]
-        }
-      ]
-    },
-    {
-      "id": "document",
-      "name": "Document",
-      "category": "documents",
-      "keywords": [
-        "paper",
-        "report",
-        "file",
-        "document",
-        "printout"
-      ],
-      "type": "path",
-      "size": [
-        150,
-        90
-      ],
-      "parts": [
-        {
-          "d": "M0 0 L1 0 L1 0.82 C0.78 1.02 0.62 0.74 0.4 0.88 C0.26 0.96 0.12 0.94 0 0.9 Z"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.08,
-          0.1,
-          0.84,
-          0.62
-        ]
-      },
-      "ports": [
-        {
-          "name": "n",
-          "at": [
-            0.5,
-            0
-          ]
-        },
-        {
-          "name": "e",
-          "at": [
-            1,
-            0.42
-          ]
-        },
-        {
-          "name": "s",
-          "at": [
-            0.5,
-            0.9
-          ]
-        },
-        {
-          "name": "w",
-          "at": [
-            0,
-            0.42
+            0.45
           ]
         }
       ]
     },
     {
       "id": "multi-document",
-      "name": "Multi-document",
-      "category": "documents",
+      "name": "Documents",
+      "category": "data",
       "keywords": [
+        "multi document",
         "documents",
+        "files",
+        "batch",
         "reports",
-        "stack",
-        "pages",
-        "files"
+        "flowchart"
       ],
       "type": "path",
       "size": [
         160,
-        100
+        92
       ],
       "parts": [
         {
-          "d": "M0.16 0 L1 0 L1 0.6396 C0.8152 0.7956 0.6808 0.5772 0.496 0.6864 C0.3784 0.7488 0.2608 0.7332 0.16 0.702 Z M0.08 0.08 L0.92 0.08 L0.92 0.7196 C0.7352 0.8756 0.6008 0.6572 0.416 0.7664 C0.2984 0.8288 0.1808 0.8132 0.08 0.782 Z M0 0.16 L0.84 0.16 L0.84 0.816 C0.6552 0.976 0.5208 0.752 0.336 0.864 C0.2184 0.928 0.1008 0.912 0 0.88 Z"
+          "d": "M0 0.16 L0.82 0.16 L0.82 0.8488 C0.6396 1.0168 0.5084 0.7816 0.328 0.8992 C0.2132 0.9664 0.0984 0.9496 0 0.916 Z"
+        },
+        {
+          "d": "M0.09 0.08 L0.91 0.08 L0.91 0.7688 C0.7296 0.9368 0.5984 0.7016 0.418 0.8192 C0.3032 0.8864 0.1884 0.8696 0.09 0.836 Z",
+          "paint": "stroke",
+          "width": 0.9
+        },
+        {
+          "d": "M0.18 0 L1 0 L1 0.6888 C0.8196 0.8568 0.6884 0.6216 0.508 0.7392 C0.3932 0.8064 0.2784 0.7896 0.18 0.756 Z",
+          "paint": "stroke",
+          "width": 0.9
         }
       ],
       "label": {
         "at": "inside",
         "box": [
-          0.04,
-          0.18,
-          0.72,
-          0.4
+          0.06,
+          0.24,
+          0.7,
+          0.54
         ]
       },
       "ports": [
         {
           "name": "n",
           "at": [
-            0.58,
-            0
+            0.5,
+            0.06
           ]
         },
         {
           "name": "e",
           "at": [
-            1,
-            0.4
+            0.96,
+            0.46
           ]
         },
         {
           "name": "s",
           "at": [
-            0.44,
-            0.96
+            0.42,
+            0.92
           ]
         },
         {
@@ -624,622 +394,76 @@
       ]
     },
     {
-      "id": "predefined-process",
-      "name": "Predefined process",
-      "category": "process",
-      "keywords": [
-        "subroutine",
-        "subprocess",
-        "call",
-        "predefined",
-        "function"
-      ],
-      "type": "path",
-      "size": [
-        160,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0 0 L1 0 L1 1 L0 1 Z"
-        },
-        {
-          "d": "M0.1 0 L0.1 1",
-          "paint": "stroke"
-        },
-        {
-          "d": "M0.9 0 L0.9 1",
-          "paint": "stroke"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.14,
-          0.08,
-          0.72,
-          0.84
-        ]
-      },
-      "ports": "box"
-    },
-    {
-      "id": "internal-storage",
-      "name": "Internal storage",
-      "category": "storage",
-      "keywords": [
-        "memory",
-        "storage",
-        "internal",
-        "register"
-      ],
-      "type": "path",
-      "size": [
-        150,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0 0 L1 0 L1 1 L0 1 Z"
-        },
-        {
-          "d": "M0.14 0 L0.14 1",
-          "paint": "stroke"
-        },
-        {
-          "d": "M0 0.18 L1 0.18",
-          "paint": "stroke"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.2,
-          0.26,
-          0.72,
-          0.62
-        ]
-      },
-      "ports": "box"
-    },
-    {
       "id": "database",
       "name": "Database",
-      "category": "storage",
+      "category": "data",
       "keywords": [
-        "storage",
+        "database",
         "cylinder",
+        "db",
+        "storage",
         "sql",
-        "data",
-        "database"
+        "flowchart"
       ],
       "type": "path",
       "size": [
         110,
-        100
+        90
       ],
       "parts": [
         {
-          "d": "M0 0.14 C0 0.06 0.22 0 0.5 0 C0.78 0 1 0.06 1 0.14 L1 0.86 C1 0.94 0.78 1 0.5 1 C0.22 1 0 0.94 0 0.86 Z"
+          "d": "M0 0.16 C0 0.07 0.22 0 0.5 0 C0.78 0 1 0.07 1 0.16 L1 0.84 C1 0.93 0.78 1 0.5 1 C0.22 1 0 0.93 0 0.84 Z"
         },
         {
-          "d": "M0 0.14 C0 0.22 0.22 0.28 0.5 0.28 C0.78 0.28 1 0.22 1 0.14",
-          "paint": "stroke"
+          "d": "M0 0.16 C0 0.25 0.22 0.32 0.5 0.32 C0.78 0.32 1 0.25 1 0.16",
+          "paint": "stroke",
+          "width": 0.85
         }
       ],
       "label": {
         "at": "inside",
         "box": [
-          0.14,
+          0.1,
           0.38,
-          0.72,
+          0.8,
           0.48
         ]
       },
       "ports": "box"
     },
     {
-      "id": "direct-data",
-      "name": "Direct data (drum)",
-      "category": "storage",
-      "keywords": [
-        "drum",
-        "direct data",
-        "sequential",
-        "storage",
-        "cylinder"
-      ],
-      "type": "path",
-      "size": [
-        140,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0.12 0 L0.88 0 C0.95 0 1 0.22 1 0.5 C1 0.78 0.95 1 0.88 1 L0.12 1 C0.05 1 0 0.78 0 0.5 C0 0.22 0.05 0 0.12 0 Z"
-        },
-        {
-          "d": "M0.86 0 C0.8 0 0.76 0.22 0.76 0.5 C0.76 0.78 0.8 1 0.86 1",
-          "paint": "stroke"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.18,
-          0.22,
-          0.56,
-          0.56
-        ]
-      },
-      "ports": "box"
-    },
-    {
-      "id": "stored-data",
-      "name": "Stored data",
-      "category": "storage",
-      "keywords": [
-        "stored data",
-        "data store",
-        "barrel",
-        "archive",
-        "storage"
-      ],
-      "type": "path",
-      "size": [
-        150,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0.13 0 L0.87 0 C1.03 0 1.03 1 0.87 1 L0.13 1 C-0.03 1 -0.03 0 0.13 0 Z"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.16,
-          0.2,
-          0.68,
-          0.6
-        ]
-      },
-      "ports": [
-        {
-          "name": "n",
-          "at": [
-            0.5,
-            0
-          ]
-        },
-        {
-          "name": "e",
-          "at": [
-            0.99,
-            0.5
-          ]
-        },
-        {
-          "name": "s",
-          "at": [
-            0.5,
-            1
-          ]
-        },
-        {
-          "name": "w",
-          "at": [
-            0.01,
-            0.5
-          ]
-        }
-      ]
-    },
-    {
-      "id": "off-page-connector",
-      "name": "Off-page connector",
-      "category": "flow",
-      "keywords": [
-        "connector",
-        "off page",
-        "link",
-        "jump",
-        "pentagon"
-      ],
-      "type": "path",
-      "size": [
-        80,
-        80
-      ],
-      "keep_aspect": true,
-      "parts": [
-        {
-          "d": "M0 0 L1 0 L1 0.62 L0.5 1 L0 0.62 Z"
-        }
-      ],
-      "label": {
-        "at": "inside",
-        "box": [
-          0.16,
-          0.12,
-          0.68,
-          0.46
-        ]
-      },
-      "ports": "box"
-    },
-    {
-      "id": "on-page-connector",
-      "name": "On-page connector",
-      "category": "flow",
-      "keywords": [
-        "connector",
-        "on page",
-        "link",
-        "reference",
-        "circle"
-      ],
-      "type": "path",
-      "size": [
-        90,
-        90
-      ],
-      "keep_aspect": true,
-      "parts": [
-        {
-          "d": "M1 0.5 C1 0.7761 0.7761 1 0.5 1 C0.2239 1 0 0.7761 0 0.5 C0 0.2239 0.2239 0 0.5 0 C0.7761 0 1 0.2239 1 0.5 Z"
-        }
-      ],
-      "label": {
-        "at": "below"
-      },
-      "ports": "box"
-    },
-    {
-      "id": "merge",
-      "name": "Merge",
-      "category": "flow",
-      "keywords": [
-        "merge",
-        "combine",
-        "join",
-        "triangle"
-      ],
-      "type": "path",
-      "size": [
-        90,
-        70
-      ],
-      "parts": [
-        {
-          "d": "M0 0 L1 0 L0.5 1 Z"
-        }
-      ],
-      "label": {
-        "at": "below"
-      },
-      "ports": [
-        {
-          "name": "n",
-          "at": [
-            0.5,
-            0
-          ]
-        },
-        {
-          "name": "e",
-          "at": [
-            0.75,
-            0.5
-          ]
-        },
-        {
-          "name": "s",
-          "at": [
-            0.5,
-            1
-          ]
-        },
-        {
-          "name": "w",
-          "at": [
-            0.25,
-            0.5
-          ]
-        }
-      ]
-    },
-    {
-      "id": "extract",
-      "name": "Extract",
-      "category": "flow",
-      "keywords": [
-        "extract",
-        "split",
-        "separate",
-        "triangle"
-      ],
-      "type": "path",
-      "size": [
-        90,
-        70
-      ],
-      "parts": [
-        {
-          "d": "M0.5 0 L1 1 L0 1 Z"
-        }
-      ],
-      "label": {
-        "at": "below"
-      },
-      "ports": [
-        {
-          "name": "n",
-          "at": [
-            0.5,
-            0
-          ]
-        },
-        {
-          "name": "e",
-          "at": [
-            0.75,
-            0.5
-          ]
-        },
-        {
-          "name": "s",
-          "at": [
-            0.5,
-            1
-          ]
-        },
-        {
-          "name": "w",
-          "at": [
-            0.25,
-            0.5
-          ]
-        }
-      ]
-    },
-    {
-      "id": "sort",
-      "name": "Sort",
-      "category": "flow",
-      "keywords": [
-        "sort",
-        "order",
-        "arrange",
-        "diamond"
-      ],
-      "type": "path",
-      "size": [
-        100,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0.5 0 L1 0.5 L0.5 1 L0 0.5 Z"
-        },
-        {
-          "d": "M0.2 0.5 L0.8 0.5",
-          "paint": "stroke"
-        }
-      ],
-      "label": {
-        "at": "below"
-      },
-      "ports": "box"
-    },
-    {
-      "id": "collate",
-      "name": "Collate",
-      "category": "flow",
-      "keywords": [
-        "collate",
-        "combine",
-        "order",
-        "diamond"
-      ],
-      "type": "path",
-      "size": [
-        100,
-        80
-      ],
-      "parts": [
-        {
-          "d": "M0.5 0 L1 0.5 L0.5 1 L0 0.5 Z"
-        },
-        {
-          "d": "M0.26 0.36 L0.74 0.36",
-          "paint": "stroke"
-        },
-        {
-          "d": "M0.26 0.64 L0.74 0.64",
-          "paint": "stroke"
-        }
-      ],
-      "label": {
-        "at": "below"
-      },
-      "ports": "box"
-    },
-    {
-      "id": "summing-junction",
-      "name": "Summing junction",
-      "category": "flow",
-      "keywords": [
-        "sum",
-        "junction",
-        "cross",
-        "and",
-        "logic",
-        "circle"
-      ],
-      "type": "path",
-      "size": [
-        70,
-        70
-      ],
-      "keep_aspect": true,
-      "parts": [
-        {
-          "d": "M1 0.5 C1 0.7761 0.7761 1 0.5 1 C0.2239 1 0 0.7761 0 0.5 C0 0.2239 0.2239 0 0.5 0 C0.7761 0 1 0.2239 1 0.5 Z"
-        },
-        {
-          "d": "M0.27 0.27 L0.73 0.73",
-          "paint": "stroke"
-        },
-        {
-          "d": "M0.73 0.27 L0.27 0.73",
-          "paint": "stroke"
-        }
-      ],
-      "label": {
-        "at": "below"
-      },
-      "ports": "box"
-    },
-    {
-      "id": "or",
-      "name": "Or",
-      "category": "flow",
-      "keywords": [
-        "or",
-        "junction",
-        "plus",
-        "logic",
-        "circle",
-        "branch"
-      ],
-      "type": "path",
-      "size": [
-        70,
-        70
-      ],
-      "keep_aspect": true,
-      "parts": [
-        {
-          "d": "M1 0.5 C1 0.7761 0.7761 1 0.5 1 C0.2239 1 0 0.7761 0 0.5 C0 0.2239 0.2239 0 0.5 0 C0.7761 0 1 0.2239 1 0.5 Z"
-        },
-        {
-          "d": "M0.5 0.28 L0.5 0.72",
-          "paint": "stroke"
-        },
-        {
-          "d": "M0.28 0.5 L0.72 0.5",
-          "paint": "stroke"
-        }
-      ],
-      "label": {
-        "at": "below"
-      },
-      "ports": "box"
-    },
-    {
-      "id": "punched-tape",
-      "name": "Punched tape",
-      "category": "storage",
-      "keywords": [
-        "tape",
-        "punched",
-        "ribbon",
-        "storage",
-        "paper"
-      ],
-      "type": "path",
-      "size": [
-        170,
-        70
-      ],
-      "parts": [
-        {
-          "d": "M0 0.36 C0.18 0.2 0.3 0.5 0.5 0.34 C0.7 0.18 0.82 0.48 1 0.3 L1 0.68 C0.82 0.86 0.7 0.56 0.5 0.72 C0.3 0.88 0.18 0.58 0 0.76 Z"
-        },
-        {
-          "d": "M0.255 0.5 C0.255 0.5193 0.2393 0.535 0.22 0.535 C0.2007 0.535 0.185 0.5193 0.185 0.5 C0.185 0.4807 0.2007 0.465 0.22 0.465 C0.2393 0.465 0.255 0.4807 0.255 0.5 Z",
-          "paint": "ink"
-        },
-        {
-          "d": "M0.455 0.51 C0.455 0.5293 0.4393 0.545 0.42 0.545 C0.4007 0.545 0.385 0.5293 0.385 0.51 C0.385 0.4907 0.4007 0.475 0.42 0.475 C0.4393 0.475 0.455 0.4907 0.455 0.51 Z",
-          "paint": "ink"
-        },
-        {
-          "d": "M0.655 0.49 C0.655 0.5093 0.6393 0.525 0.62 0.525 C0.6007 0.525 0.585 0.5093 0.585 0.49 C0.585 0.4707 0.6007 0.455 0.62 0.455 C0.6393 0.455 0.655 0.4707 0.655 0.49 Z",
-          "paint": "ink"
-        },
-        {
-          "d": "M0.855 0.47 C0.855 0.4893 0.8393 0.505 0.82 0.505 C0.8007 0.505 0.785 0.4893 0.785 0.47 C0.785 0.4507 0.8007 0.435 0.82 0.435 C0.8393 0.435 0.855 0.4507 0.855 0.47 Z",
-          "paint": "ink"
-        }
-      ],
-      "label": {
-        "at": "below"
-      },
-      "ports": [
-        {
-          "name": "n",
-          "at": [
-            0.5,
-            0.34
-          ]
-        },
-        {
-          "name": "e",
-          "at": [
-            1,
-            0.5
-          ]
-        },
-        {
-          "name": "s",
-          "at": [
-            0.5,
-            0.72
-          ]
-        },
-        {
-          "name": "w",
-          "at": [
-            0,
-            0.56
-          ]
-        }
-      ]
-    },
-    {
       "id": "comment",
       "name": "Comment",
-      "category": "annotation",
+      "category": "data",
       "keywords": [
-        "annotation",
         "comment",
         "note",
-        "memo",
-        "remark"
+        "annotation",
+        "callout",
+        "flowchart"
       ],
       "type": "path",
       "size": [
         160,
-        90
+        84
       ],
       "parts": [
         {
-          "d": "M0 0 L0.78 0 L1 0.22 L1 1 L0 1 Z"
+          "d": "M0 0 L0.82 0 L1 0.22 L1 1 L0 1 Z"
         },
         {
-          "d": "M0.78 0 L0.78 0.22 L1 0.22",
-          "paint": "stroke"
+          "d": "M0.82 0 L0.82 0.22 L1 0.22",
+          "paint": "stroke",
+          "width": 0.85
         }
       ],
       "label": {
         "at": "inside",
         "box": [
-          0.07,
-          0.3,
-          0.66,
-          0.6
+          0.08,
+          0.14,
+          0.72,
+          0.72
         ]
       },
       "ports": "box"

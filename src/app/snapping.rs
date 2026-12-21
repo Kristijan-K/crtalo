@@ -138,10 +138,8 @@ impl AppState {
         if self.snapshot_only || self.canvas_only {
             self.settings.smart_snap = on;
         } else {
-            let mut next = self.settings.clone();
-            next.smart_snap = on;
-            match next.save() {
-                Ok(()) => self.settings = next,
+            match crate::ai::Settings::update(|s| s.smart_snap = on) {
+                Ok(next) => self.settings = next,
                 Err(error) => {
                     self.error = Some(format!("Settings: {error}"));
                     return;

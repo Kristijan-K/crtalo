@@ -72,6 +72,40 @@ fn wait_until(s: &mut AppState, mut done: impl FnMut(&AppState) -> bool) {
 }
 
 #[test]
+fn default_voice_round_trips_through_voice_ui_draft_and_setter() {
+    let mut s = state();
+    s.voice_ui.open_from(&VoiceSettings {
+        engine: VoiceEngine::Http,
+        default_voice: Some("af_heart".into()),
+        ..Default::default()
+    });
+    assert_eq!(s.voice_ui.default_voice.text, "af_heart");
+    assert_eq!(
+        s.voice_ui.settings_from_edits().default_voice.as_deref(),
+        Some("af_heart")
+    );
+
+    // Whitespace is trimmed when reading edits.
+    s.voice_ui.default_voice = TextEdit::new("  af_bella  ");
+    assert_eq!(
+        s.voice_ui.settings_from_edits().default_voice.as_deref(),
+        Some("af_bella")
+    );
+
+    // Empty or whitespace-only clears default_voice to None.
+    s.voice_ui.default_voice = TextEdit::new("   ");
+    assert_eq!(s.voice_ui.settings_from_edits().default_voice, None);
+
+    // set_settings_default_voice updates both draft and text field.
+    s.set_settings_default_voice(Some("  am_adam "));
+    assert_eq!(s.voice_ui.default_voice.text, "am_adam");
+    assert_eq!(s.voice_ui.draft.default_voice.as_deref(), Some("am_adam"));
+    s.set_settings_default_voice(None);
+    assert_eq!(s.voice_ui.default_voice.text, "");
+    assert_eq!(s.voice_ui.draft.default_voice, None);
+}
+
+#[test]
 fn host_and_consent_rules_match_the_speech_engine() {
     assert_eq!(
         base_url_host("http://127.0.0.1:8880/v1"),

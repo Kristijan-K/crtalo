@@ -1319,7 +1319,7 @@ fn shape_packs_script_api_places_stencils_binds_ports_and_revises_on_both_engine
                 .any(|p| p["name"] == "e"),
             "{engine}: {gw}"
         );
-        assert_eq!(gw["style"]["fill"], "#ffffff", "{engine}: {gw}");
+        assert_eq!(gw["style"]["fill"], "auto", "{engine}: {gw}");
         assert_eq!(gw["style"]["stroke"], "auto", "{engine}: {gw}");
         let raw = find("raw");
         assert_eq!(
@@ -1365,7 +1365,7 @@ fn shape_packs_script_api_places_stencils_binds_ports_and_revises_on_both_engine
             "{engine}: {found}"
         );
         let gateway = found["value"]["gateway"].as_array().unwrap();
-        assert_eq!(gateway.len(), 5, "{engine}: {gateway:?}");
+        assert_eq!(gateway.len(), 4, "{engine}: {gateway:?}");
         assert!(
             gateway
                 .iter()
@@ -1444,9 +1444,9 @@ fn shape_packs_script_api_places_stencils_binds_ports_and_revises_on_both_engine
         let packs = value_of(&s, "return crtalo.packs()");
         let list = packs["packs"].as_array().expect("packs array");
         let bpmn = list.iter().find(|p| p["id"] == "bpmn").expect("bpmn pack");
-        assert_eq!(bpmn["name"], "BPMN 2.0", "{engine}: {bpmn}");
+        assert_eq!(bpmn["name"], "Process", "{engine}: {bpmn}");
         assert_eq!(bpmn["enabled"], true, "{engine}: {bpmn}");
-        assert!(bpmn["shapes"].as_u64().unwrap() >= 50, "{engine}: {bpmn}");
+        assert_eq!(bpmn["shapes"].as_u64(), Some(14), "{engine}: {bpmn}");
         assert!(bpmn["license"]["name"].is_string(), "{engine}: {bpmn}");
         assert!(
             list.iter().any(|p| p["id"] == "flowchart"),

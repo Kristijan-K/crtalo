@@ -870,7 +870,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
             .role("button")
             .label("Insert")
             .focusable(true)
-            .help("Insert elements, diagrams, tables, notes and UI wireframes (/)")
+            .help("Insert elements, diagrams, tables and notes (/)")
             .child(text("Insert ▾").font(type_::LABEL).color(p.ink))
             .on_press(|s: &mut AppState| {
                 s.uml.submenu_open = false;
@@ -1179,7 +1179,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
                 s.insert_chart();
             }),
         )
-        .child(section("NOTES, MEDIA & UI"))
+        .child(section("NOTES & MEDIA"))
         .child(
             item("insert-markdown", "Markdown note", "Shift+M").on_press(|s: &mut AppState| {
                 s.popover = None;
@@ -1190,12 +1190,6 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
             item("insert-code", "Code card", "Backtick").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert("code");
-            }),
-        )
-        .child(
-            item("insert-ui", "UI wireframes", "U").on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.open_shapes_panel_pack("ui");
             }),
         )
         .child(item("insert-image", "Image", "I").on_press(

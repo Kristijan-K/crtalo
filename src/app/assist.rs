@@ -458,25 +458,43 @@ impl AppState {
             );
             return;
         }
+        let agent = self.settings_agent;
         let model = self.settings_model.text.trim().to_owned();
-        let mut next = self.settings.clone();
-        next.agent = self.settings_agent;
-        if next.agent == crate::agents::Agent::OpenCode {
-            next.model = model;
-            next.server = self.settings_server.text.trim().to_owned();
-            if let Err(e) = next.model_ref() {
+        let server = self.settings_server.text.trim().to_owned();
+        if agent == crate::agents::Agent::OpenCode {
+            let mut probe = self.settings.clone();
+            probe.model = model.clone();
+            if let Err(e) = probe.model_ref() {
                 self.error = Some(e);
                 return;
             }
+        }
+        let voice = self
+            .voice_ui
+            .is_open()
+            .then(|| self.voice_ui.settings_from_edits());
+        let apply_fields = |s: &mut ai::Settings| {
+            s.agent = agent;
+            if agent == crate::agents::Agent::OpenCode {
+                s.model = model.clone();
+                s.server = server.clone();
+            } else {
+                // The other agents take their own model name; OpenCode's server and model are kept.
+                s.agent_model = model.clone();
+            }
+            if let Some(ref voice) = voice {
+                s.voice = Box::new(voice.clone());
+            }
+        };
+        let saved = if self.snapshot_only || self.canvas_only {
+            let mut next = self.settings.clone();
+            apply_fields(&mut next);
+            Ok(next)
         } else {
-            // The other agents take their own model name; OpenCode's server and model are kept.
-            next.agent_model = model;
-        }
-        if self.voice_ui.is_open() {
-            next.voice = Box::new(self.voice_ui.settings_from_edits());
-        }
-        match next.save() {
-            Ok(()) => {
+            ai::Settings::update(apply_fields)
+        };
+        match saved {
+            Ok(next) => {
                 self.settings = next.clone();
                 self.voice_ui.close();
                 if let Some(client) = &mut self.client {

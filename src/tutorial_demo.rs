@@ -1054,7 +1054,7 @@ fn shape_packs(id: &str) -> Document {
         78.0,
         520.0,
         42.0,
-        "Search 333 shapes · 10 packs",
+        "Search 60 shapes · 4 packs",
     );
     for (i, name) in ["Flowchart", "BPMN", "UML", "AWS", "GCP"]
         .iter()
@@ -5340,7 +5340,7 @@ mod tests {
             (
                 "shape-packs",
                 &[
-                    "333 shapes · 10 packs",
+                    "60 shapes · 4 packs",
                     "Flowchart",
                     "BPMN",
                     "UML",

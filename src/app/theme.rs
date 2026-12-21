@@ -67,10 +67,8 @@ impl AppState {
         if self.snapshot_only || self.canvas_only {
             self.settings.interface_scale = scale;
         } else {
-            let mut next = self.settings.clone();
-            next.interface_scale = scale;
-            match next.save() {
-                Ok(()) => self.settings = next,
+            match crate::ai::Settings::update(|s| s.interface_scale = scale) {
+                Ok(next) => self.settings = next,
                 Err(e) => {
                     self.error = Some(format!("Settings: {e}"));
                     return;
@@ -86,10 +84,16 @@ impl AppState {
         if *self.themes.choice() == choice {
             return;
         }
-        let mut next = self.settings.clone();
-        next.theme = choice.to_setting();
-        match next.save() {
-            Ok(()) => {
+        let theme = choice.to_setting();
+        let saved = if self.snapshot_only || self.canvas_only {
+            let mut next = self.settings.clone();
+            next.theme = theme;
+            Ok(next)
+        } else {
+            crate::ai::Settings::update(|s| s.theme = theme)
+        };
+        match saved {
+            Ok(next) => {
                 self.settings = next;
                 self.themes.set_choice(choice);
                 let name = self.resolved_theme(self.system_dark.get()).name;

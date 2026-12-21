@@ -768,10 +768,8 @@ impl AppState {
             self.settings.project_scan_enabled = on;
             return;
         }
-        let mut next = self.settings.clone();
-        next.project_scan_enabled = on;
-        match next.save() {
-            Ok(()) => {
+        match crate::ai::Settings::update(|s| s.project_scan_enabled = on) {
+            Ok(next) => {
                 self.settings = next;
                 if on {
                     self.projects_scan_started = false;
@@ -793,10 +791,8 @@ impl AppState {
             self.settings.project_scan_roots = roots;
             return;
         }
-        let mut next = self.settings.clone();
-        next.project_scan_roots = roots;
-        match next.save() {
-            Ok(()) => {
+        match crate::ai::Settings::update(|s| s.project_scan_roots = roots) {
+            Ok(next) => {
                 self.settings = next;
                 self.projects_scan_started = false;
             }

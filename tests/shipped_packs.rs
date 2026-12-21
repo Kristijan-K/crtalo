@@ -33,7 +33,7 @@ fn shipped_pack_list_excludes_the_test_fixture_and_has_real_packs() {
         !ids.contains(&"test"),
         "shipped pack list leaked test fixture: {ids:?}"
     );
-    for expected in ["uml", "flowchart", "bpmn", "c4", "network", "cloud"] {
+    for expected in ["network", "flowchart", "bpmn", "uml"] {
         assert!(
             ids.contains(&expected),
             "missing shipped pack {expected}: {ids:?}"

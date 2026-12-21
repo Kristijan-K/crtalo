@@ -657,16 +657,26 @@ impl UpdateState {
     }
 }
 
-/// Writes the settings file. Tests skip the write, so they never change the person's settings.
+/// Updates the settings file with a field-scoped mutation. Tests skip the write, so they never
+/// change the person's settings.
 #[cfg(not(test))]
-fn persist(settings: &ai::Settings) -> Result<(), String> {
-    settings.save()
+fn update_settings(
+    current: &ai::Settings,
+    f: impl FnOnce(&mut ai::Settings),
+) -> Result<ai::Settings, String> {
+    let _ = current;
+    ai::Settings::update(f)
 }
 
 /// Tests keep the settings in memory only. See the non-test version above.
 #[cfg(test)]
-fn persist(_settings: &ai::Settings) -> Result<(), String> {
-    Ok(())
+fn update_settings(
+    current: &ai::Settings,
+    f: impl FnOnce(&mut ai::Settings),
+) -> Result<ai::Settings, String> {
+    let mut next = current.clone();
+    f(&mut next);
+    Ok(next)
 }
 
 impl AppState {
@@ -703,9 +713,11 @@ impl AppState {
         let Check::Available(available) = &self.updates.check else {
             return;
         };
-        self.settings.skipped_update = available.version.clone();
-        if let Err(e) = persist(&self.settings) {
-            self.error = Some(format!("Settings: {e}"));
+        let version = available.version.clone();
+        self.settings.skipped_update = version.clone();
+        match update_settings(&self.settings, |s| s.skipped_update = version) {
+            Ok(updated) => self.settings = updated,
+            Err(e) => self.error = Some(format!("Settings: {e}")),
         }
         self.updates.offer = None;
         self.modal = Modal::None;
@@ -713,10 +725,9 @@ impl AppState {
 
     /// Turns the launch check on or off and saves the choice. The setting is kept only when it saves.
     pub fn toggle_update_check(&mut self) {
-        let mut next = self.settings.clone();
-        next.update_check_on_launch = !next.update_check_on_launch;
-        match persist(&next) {
-            Ok(()) => self.settings = next,
+        let next = !self.settings.update_check_on_launch;
+        match update_settings(&self.settings, |s| s.update_check_on_launch = next) {
+            Ok(updated) => self.settings = updated,
             Err(e) => self.error = Some(format!("Settings: {e}")),
         }
     }
@@ -787,11 +798,17 @@ impl AppState {
     /// checks again. A launch check's result is then shown or dropped by `apply_auto_check`.
     fn check_finished(&mut self, now: SystemTime) {
         if matches!(self.updates.check, Check::UpToDate | Check::Available(_)) {
-            self.settings.last_update_check =
-                now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            self.settings.last_update_check_build = running_build();
+            let secs = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let build = running_build();
+            self.settings.last_update_check = secs;
+            self.settings.last_update_check_build = build.clone();
             // A save error is not shown: the next launch simply checks again.
-            let _ = persist(&self.settings);
+            if let Ok(updated) = update_settings(&self.settings, |s| {
+                s.last_update_check = secs;
+                s.last_update_check_build = build;
+            }) {
+                self.settings = updated;
+            }
         }
         if self.updates.auto {
             self.apply_auto_check();

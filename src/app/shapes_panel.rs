@@ -31,16 +31,6 @@ pub enum SyntheticTile {
     DatabaseCylinder,
     /// Table (`configure_insert(InsertKind::Table)`).
     Table,
-    /// UI wireframe button (`ui_button`).
-    UiButton,
-    /// UI wireframe input (`ui_input`).
-    UiInput,
-    /// UI wireframe card (`ui_card`).
-    UiCard,
-    /// UI wireframe navbar (`ui_navbar`).
-    UiNavbar,
-    /// UI wireframe modal (`ui_modal`).
-    UiModal,
 }
 
 const ALL_SYNTHETIC_TILES: &[SyntheticTile] = &[
@@ -51,11 +41,6 @@ const ALL_SYNTHETIC_TILES: &[SyntheticTile] = &[
     SyntheticTile::ErdTable,
     SyntheticTile::DatabaseCylinder,
     SyntheticTile::Table,
-    SyntheticTile::UiButton,
-    SyntheticTile::UiInput,
-    SyntheticTile::UiCard,
-    SyntheticTile::UiNavbar,
-    SyntheticTile::UiModal,
 ];
 
 /// Starter Mermaid sequence diagram inserted by the Elements drawer and UML submenu.
@@ -287,17 +272,6 @@ impl ShapesPanelState {
                 self.push_toggle_section("data", "tables", "Data & Tables", tiles);
             }
 
-            if allowed("ui") {
-                let tiles = vec![
-                    synthetic_tile(SyntheticTile::UiButton, "cat"),
-                    synthetic_tile(SyntheticTile::UiInput, "cat"),
-                    synthetic_tile(SyntheticTile::UiCard, "cat"),
-                    synthetic_tile(SyntheticTile::UiNavbar, "cat"),
-                    synthetic_tile(SyntheticTile::UiModal, "cat"),
-                ];
-                self.push_toggle_section("ui", "wireframes", "UI Wireframes", tiles);
-            }
-
             if allowed("uml") {
                 let tiles = vec![
                     synthetic_tile(SyntheticTile::UmlClass, "cat"),
@@ -462,41 +436,6 @@ fn synthetic_meta(
             "table grid rows columns spreadsheet data",
             "data tables",
         ),
-        SyntheticTile::UiButton => (
-            "ui",
-            "ui-button",
-            "Button",
-            "ui wireframe button control click cta",
-            "ui wireframes",
-        ),
-        SyntheticTile::UiInput => (
-            "ui",
-            "ui-input",
-            "Input",
-            "ui wireframe input field form textbox",
-            "ui wireframes",
-        ),
-        SyntheticTile::UiCard => (
-            "ui",
-            "ui-card",
-            "Card",
-            "ui wireframe card panel box container",
-            "ui wireframes",
-        ),
-        SyntheticTile::UiNavbar => (
-            "ui",
-            "ui-navbar",
-            "Navbar",
-            "ui wireframe navbar navigation header topbar",
-            "ui wireframes",
-        ),
-        SyntheticTile::UiModal => (
-            "ui",
-            "ui-modal",
-            "Modal",
-            "ui wireframe modal dialog popup overlay",
-            "ui wireframes",
-        ),
     }
 }
 
@@ -625,11 +564,6 @@ impl AppState {
                 self.shapes_panel
                     .expanded
                     .insert(("data".into(), "tables".into()));
-            }
-            "ui" => {
-                self.shapes_panel
-                    .expanded
-                    .insert(("ui".into(), "wireframes".into()));
             }
             "uml" => {
                 self.shapes_panel
@@ -797,10 +731,9 @@ impl AppState {
         }
         self.settings.icon_look = look;
         if !(self.snapshot_only || self.canvas_only) {
-            let mut saved = Settings::load();
-            saved.icon_look = look;
-            if let Err(error) = saved.save() {
-                self.error = Some(format!("Settings: {error}"));
+            match Settings::update(|s| s.icon_look = look) {
+                Ok(updated) => self.settings = updated,
+                Err(error) => self.error = Some(format!("Settings: {error}")),
             }
         }
         self.status = match look {
@@ -878,11 +811,6 @@ impl AppState {
                 SyntheticTile::ErdTable => self.configure_insert(super::InsertKind::Erd),
                 SyntheticTile::DatabaseCylinder => self.insert("database"),
                 SyntheticTile::Table => self.configure_insert(super::InsertKind::Table),
-                SyntheticTile::UiButton => self.insert("ui_button"),
-                SyntheticTile::UiInput => self.insert("ui_input"),
-                SyntheticTile::UiCard => self.insert("ui_card"),
-                SyntheticTile::UiNavbar => self.insert("ui_navbar"),
-                SyntheticTile::UiModal => self.insert("ui_modal"),
             }
             return;
         }
@@ -1427,12 +1355,12 @@ mod tests {
         assert!(
             s.shapes_panel
                 .expanded
-                .contains(&("uml".into(), "use-case".into())),
+                .contains(&("network".into(), "devices".into())),
             "fresh install expands the first real category: {:?}",
             s.shapes_panel.expanded
         );
         let ids = entry_ids(&s);
-        assert!(ids.iter().any(|e| e == "uml/actor"), "{ids:?}");
+        assert!(ids.iter().any(|e| e == "network/user"), "{ids:?}");
         assert!(
             !ids.iter().any(|e| e.starts_with("test/")),
             "the test fixture is collapsed and not shown as a fresh category: {ids:?}"
@@ -1455,7 +1383,6 @@ mod tests {
             "bpmn/gateway-parallel",
             "bpmn/gateway-inclusive",
             "bpmn/gateway-event",
-            "bpmn/gateway-complex",
         ] {
             assert!(
                 ids.iter().any(|e| e == expected),
@@ -1572,11 +1499,11 @@ mod tests {
                 .unwrap()
                 .is_favourite("flowchart/process")
         );
-        s.toggle_shape_favourite("bpmn", "gateway-complex");
-        search(&mut s, "complex gateway");
+        s.toggle_shape_favourite("bpmn", "gateway-event");
+        search(&mut s, "event gateway");
         assert_eq!(
             entry_ids(&s).first().map(String::as_str),
-            Some("bpmn/gateway-complex"),
+            Some("bpmn/gateway-event"),
             "a favourite ranks first above other matches"
         );
         let _ = std::fs::remove_dir_all(root);
@@ -1858,19 +1785,19 @@ mod tests {
             Some(HashSet::from(["flowchart".to_owned()]))
         );
         // Switching to another pack replaces the selection instead of multi-selecting.
-        s.select_shape_pack_chip(Some("gcp"));
+        s.select_shape_pack_chip(Some("bpmn"));
         assert_eq!(
             s.shapes_panel.selected_packs,
-            Some(HashSet::from(["gcp".to_owned()]))
+            Some(HashSet::from(["bpmn".to_owned()]))
         );
         // Clicking the active solo chip returns to All.
-        s.select_shape_pack_chip(Some("gcp"));
+        s.select_shape_pack_chip(Some("bpmn"));
         assert_eq!(s.shapes_panel.selected_packs, None);
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn elements_drawer_exposes_native_uml_data_and_ui_synthetic_tiles() {
+    fn elements_drawer_exposes_native_uml_and_data_synthetic_tiles_without_ui_clutter() {
         let (mut s, root) = isolated("synthetic-elements");
         s.open_shapes_panel_pack("data");
         assert_eq!(s.popover, Some(Popover::Shapes));
@@ -1881,12 +1808,6 @@ mod tests {
             "{data_ids:?}"
         );
         assert!(data_ids.iter().any(|e| e == "data/table"), "{data_ids:?}");
-
-        s.open_shapes_panel_pack("ui");
-        let ui_ids = entry_ids(&s);
-        for id in ["ui/ui-button", "ui/ui-input", "ui/ui-card", "ui/ui-navbar", "ui/ui-modal"] {
-            assert!(ui_ids.iter().any(|e| e == id), "missing {id}: {ui_ids:?}");
-        }
 
         s.open_shapes_panel_pack("uml");
         let uml_ids = entry_ids(&s);
@@ -1911,7 +1832,53 @@ mod tests {
 
         s.select_shape_pack_chip(None);
         search(&mut s, "modal");
-        assert!(entry_ids(&s).iter().any(|e| e == "ui/ui-modal"));
+        assert!(
+            !entry_ids(&s).iter().any(|e| e.starts_with("ui/")),
+            "redundant UI wireframe tiles are removed from Elements drawer"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn placed_pack_shapes_accept_label_text_and_background_and_stroke_colour_edits() {
+        let (mut s, root) = isolated("shape-edit-style");
+        open_panel(&mut s);
+        s.choose_shape_tile("network", "server", None);
+        s.close_shapes_panel();
+        let id = s.selected[0].clone();
+
+        // Enter starts inline label editing on the selected shape and saves without error.
+        let mut tx = Tx::default();
+        assert!(on_key(
+            &mut s,
+            &KeyEvent {
+                key: Key::Enter,
+                mods: Mods::default(),
+            },
+            &mut tx
+        ));
+        assert_eq!(s.modal, Modal::Text);
+        assert_eq!(s.edit_id.as_deref(), Some(id.as_str()));
+        s.edit = TextEdit::new("Auth API");
+        s.finish_text(false);
+        assert_eq!(s.modal, Modal::None);
+        assert!(s.error.is_none(), "{:?}", s.error);
+
+        // Background fill, stroke and label colour all apply cleanly.
+        s.set_fill("#1971c2");
+        s.set_stroke("#f08c00");
+        s.set_text_color("#ffffff");
+        let placed = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .expect("placed shape");
+        assert_eq!(placed.label.as_deref(), Some("Auth API"));
+        assert_eq!(placed.style.fill, "#1971c2");
+        assert_eq!(placed.style.stroke, "#f08c00");
+        assert_eq!(placed.style.text_color.as_deref(), Some("#ffffff"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

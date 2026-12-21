@@ -36,7 +36,7 @@ impl HttpEngine {
         let base_url = settings.base_url.trim().trim_end_matches('/').to_owned();
         if base_url.is_empty() {
             return Err(VoiceError::new(
-                "No speech server URL is set. Enter one in Settings > Voice.",
+                "No speech server URL is set. Enter one in Settings > AI & models.",
             ));
         }
         let url = Url::parse(&base_url).map_err(|error| {
@@ -58,7 +58,7 @@ impl HttpEngine {
         let model = settings.model.trim().to_owned();
         if model.is_empty() {
             return Err(VoiceError::new(
-                "No speech model is set. Enter a model in Settings > Voice.",
+                "No speech model is set. Enter a model in Settings > AI & models.",
             ));
         }
         Ok(Self {
@@ -87,7 +87,7 @@ impl HttpEngine {
         match &self.allowed_host {
             Some(allowed) if allowed.eq_ignore_ascii_case(&self.host) => Ok(()),
             _ => Err(VoiceError::new(format!(
-                "Narration text would be sent to {}, which is not allowed. Allow sending narration text to {} in Settings > Voice first.",
+                "Narration text would be sent to {}, which is not allowed. Allow sending narration text to {} in Settings > AI & models first.",
                 self.host, self.host
             ))),
         }

@@ -138,7 +138,6 @@ pub enum UiAction {
     DuplicateStyle,
     EditStyleBoard,
     DeleteStyle,
-    ComponentPicker,
     Stamps,
     ToggleLayers,
     ToggleScenes,
@@ -1413,14 +1412,6 @@ pub fn builtin_actions() -> Vec<Action> {
             T(Tool::Scene),
         ),
         Action::plain(
-            "tool.ui",
-            "UI component picker",
-            "Tools",
-            "button input card navbar modal wireframe",
-            Some("U"),
-            U(UiAction::ComponentPicker),
-        ),
-        Action::plain(
             "tool.stamps",
             "Stamps library",
             "Tools",
@@ -1841,7 +1832,6 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
         UiAction::Replay
         | UiAction::AskAi
         | UiAction::Shapes
-        | UiAction::ComponentPicker
         | UiAction::Stamps
         | UiAction::ToggleLayers
         | UiAction::ToggleScenes
@@ -2364,11 +2354,6 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::Shapes => {
             if s.modal == Modal::None {
                 s.open_shapes_panel();
-            }
-        }
-        UiAction::ComponentPicker => {
-            if s.modal == Modal::None {
-                s.modal = Modal::Picker;
             }
         }
         UiAction::Stamps => s.open_stamps(),

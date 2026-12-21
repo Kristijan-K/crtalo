@@ -146,7 +146,8 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             .text("voice", crate::scene::MAX_SCENE_NARRATION, &mut problems)
             .map(|text| {
                 let trimmed = text.trim();
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+                (!trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("default"))
+                    .then(|| trimmed.to_owned())
             }),
         rate: narration_object.number(
             "rate",
@@ -1032,6 +1033,42 @@ mod tests {
             &mut d,
             "scenes",
             json!({"slides": {"narration": {"voice": ""}}}),
+        );
+        assert_eq!(
+            value["slides"]["narration"]["voice"],
+            serde_json::Value::Null
+        );
+        assert_eq!(d.document.meta.narration.as_ref().unwrap().voice, None);
+
+        // "default" (case-insensitive) also clears the drawing's voice back to None.
+        run(
+            &mut d,
+            "scenes",
+            json!({"slides": {"narration": {"voice": "af_heart"}}}),
+        );
+        assert_eq!(
+            d.document.meta.narration.as_ref().unwrap().voice.as_deref(),
+            Some("af_heart")
+        );
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"slides": {"narration": {"voice": "default"}}}),
+        );
+        assert_eq!(
+            value["slides"]["narration"]["voice"],
+            serde_json::Value::Null
+        );
+        assert_eq!(d.document.meta.narration.as_ref().unwrap().voice, None);
+        run(
+            &mut d,
+            "scenes",
+            json!({"slides": {"narration": {"voice": "am_echo"}}}),
+        );
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"slides": {"narration": {"voice": "DEFAULT"}}}),
         );
         assert_eq!(
             value["slides"]["narration"]["voice"],

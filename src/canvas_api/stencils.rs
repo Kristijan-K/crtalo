@@ -1220,20 +1220,49 @@ mod tests {
     #[test]
     fn pack_tokens_resolve_against_the_drawing_then_the_pack() {
         let root = std::env::temp_dir().join(format!("crtalo-tokens-{}", Uuid::new_v4().simple()));
+        let packs_dir = root.join("data").join("packs").join("themed");
+        fs::create_dir_all(&packs_dir).unwrap();
+        fs::write(
+            packs_dir.join("pack.json"),
+            serde_json::to_vec(&json!({
+                "format": "crtalo-pack/1",
+                "id": "themed",
+                "name": "Themed fixture",
+                "version": "1.0.0",
+                "license": {"name": "MIT"},
+                "description": "Token resolution fixture.",
+                "tokens": {
+                    "box-fill": "#e0f2fe",
+                    "box-stroke": "#438dd5"
+                },
+                "shapes": [{
+                    "id": "box",
+                    "name": "Box",
+                    "type": "path",
+                    "size": [140, 80],
+                    "parts": [{"d": "M0 0 L1 0 L1 1 L0 1 Z"}],
+                    "label": {"at": "inside"},
+                    "ports": "box",
+                    "style": {"fill": "$box-fill", "stroke": "$box-stroke", "stroke_width": 2}
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
         let registry = Registry::load_in(&root.join("data"), &Settings::default());
-        let (c4, container) = find_stencil(&registry, "c4/container").unwrap();
+        let (themed, box_shape) = find_stencil(&registry, "themed/box").unwrap();
         let doc = Document::default();
-        let (fill, stroke, width) = pack_style(&doc, c4, container).unwrap();
+        let (fill, stroke, width) = pack_style(&doc, themed, box_shape).unwrap();
         assert_eq!(fill, "#e0f2fe");
         assert_eq!(stroke, "#438dd5");
         assert_eq!(width, 2.0);
         let mut tuned = Document::default();
         tuned.tokens.push(crate::components::DesignToken {
-            name: "c4-container-fill".into(),
+            name: "box-fill".into(),
             kind: crate::components::TokenKind::Color,
             value: "#abcdef".into(),
         });
-        let (fill, stroke, _) = pack_style(&tuned, c4, container).unwrap();
+        let (fill, stroke, _) = pack_style(&tuned, themed, box_shape).unwrap();
         assert_eq!(fill, "#abcdef");
         assert_eq!(stroke, "#438dd5");
         let (flow, process) = find_stencil(&registry, "flowchart/process").unwrap();

@@ -316,9 +316,76 @@ impl AppState {
         self.modal = Modal::None;
     }
 
+    fn setup_ai_dirty(&self) -> bool {
+        let model = self.settings_model.text.trim();
+        let server = self.settings_server.text.trim();
+        self.settings_agent != self.settings.agent
+            || model != self.stored_model(self.settings_agent)
+            || (self.settings_agent == Agent::OpenCode && server != self.settings.server)
+    }
+
+    /// Persists only the AI fields edited in the setup guide (agent, model, server).
+    /// Leaves voice settings and `Modal::Setup` untouched.
+    fn persist_setup_ai_settings(&mut self) -> Result<(), String> {
+        if self.working_jobs() > 0 {
+            return Err(
+                "Wait for the AI request to finish or cancel it before changing settings.".into(),
+            );
+        }
+        let agent = self.settings_agent;
+        let model = self.settings_model.text.trim().to_owned();
+        let server = self.settings_server.text.trim().to_owned();
+        if agent == Agent::OpenCode {
+            let mut probe = self.settings.clone();
+            probe.model = model.clone();
+            probe.model_ref()?;
+        }
+        let apply_fields = |s: &mut ai::Settings| {
+            s.agent = agent;
+            if agent == Agent::OpenCode {
+                s.model = model.clone();
+                s.server = server.clone();
+            } else {
+                s.agent_model = model.clone();
+            }
+        };
+        let next = if self.snapshot_only || self.canvas_only {
+            let mut next = self.settings.clone();
+            apply_fields(&mut next);
+            next
+        } else {
+            ai::Settings::update(apply_fields).map_err(|e| format!("Settings: {e}"))?
+        };
+        self.settings = next.clone();
+        if let Some(client) = &mut self.client {
+            client.settings = next;
+        } else if !(self.snapshot_only || self.canvas_only) {
+            match ai::Client::start(next) {
+                Ok(client) => self.client = Some(client),
+                Err(e) => {
+                    self.doc_import
+                        .backend
+                        .refresh_ai(self.settings.clone(), self.client.clone());
+                    return Err(e);
+                }
+            }
+        }
+        self.doc_import
+            .backend
+            .refresh_ai(self.settings.clone(), self.client.clone());
+        Ok(())
+    }
+
     pub fn setup_next_page(&mut self) {
         self.model_picker_open = false;
         self.model_search.focused = false;
+        if self.setup.step == 0 && self.setup_ai_dirty() {
+            if let Err(error) = self.persist_setup_ai_settings() {
+                self.setup.message = Some(error);
+                return;
+            }
+            self.setup.message = Some("Model and server saved.".into());
+        }
         self.setup.step = (self.setup.step + 1).min(LAST_STEP);
     }
 
@@ -343,20 +410,9 @@ impl AppState {
     pub fn setup_save_settings(&mut self) {
         self.model_picker_open = false;
         self.model_search = TextEdit::new("");
-        let previous = self.error.take();
-        self.apply_settings();
-        match self.error.take() {
-            Some(error) => {
-                self.error = previous;
-                self.setup.message = Some(error);
-            }
-            None => {
-                self.error = previous;
-                self.setup.message = Some("Model and server saved.".into());
-            }
-        }
-        if self.modal == Modal::None {
-            self.modal = Modal::Setup;
+        match self.persist_setup_ai_settings() {
+            Ok(()) => self.setup.message = Some("Model and server saved.".into()),
+            Err(error) => self.setup.message = Some(error),
         }
     }
 
@@ -885,5 +941,34 @@ mod tests {
         s.close_setup_guide();
         assert!(!s.setup.start_confirmation);
         assert!(!s.setup.verify_confirmation);
+    }
+
+    #[test]
+    fn next_auto_saves_changed_ai_fields_while_skip_and_close_discard_them() {
+        let mut s = state();
+        s.open_setup_guide();
+        s.settings_model = TextEdit::new("provider/next-model");
+        s.settings_server = TextEdit::new("http://127.0.0.1:4096");
+        s.setup_next_page();
+        assert_eq!(s.setup.step, 1);
+        assert_eq!(s.settings.model, "provider/next-model");
+        assert_eq!(s.settings.server, "http://127.0.0.1:4096");
+        assert_eq!(s.setup.message(), Some("Model and server saved."));
+
+        // Skip discards unsaved edits on a fresh visit.
+        s.open_setup_guide();
+        s.settings_model = TextEdit::new("provider/discarded-skip");
+        s.settings_server = TextEdit::new("http://127.0.0.1:9999");
+        s.setup_skip();
+        assert_eq!(s.modal, Modal::None);
+        assert_eq!(s.settings.model, "provider/next-model");
+        assert_eq!(s.settings.server, "http://127.0.0.1:4096");
+
+        // Close (×) also discards unsaved edits.
+        s.open_setup_guide();
+        s.settings_model = TextEdit::new("provider/discarded-close");
+        s.close_setup_guide();
+        assert_eq!(s.modal, Modal::None);
+        assert_eq!(s.settings.model, "provider/next-model");
     }
 }

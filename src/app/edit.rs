@@ -82,6 +82,24 @@ impl AppState {
         true
     }
 
+    /// Open the inline label editor for a single selected unlocked label-bearing element
+    /// (such as a pack shape, box, diamond, ellipse, sticky, frame, lane, text or connector).
+    pub fn edit_selected_label(&mut self) -> bool {
+        if self.gesture.is_some() || self.modal != Modal::None || self.selected.len() != 1 {
+            return false;
+        }
+        let id = self.selected[0].clone();
+        let Some(e) = self.store.document.elements.iter().find(|e| e.id == id) else {
+            return false;
+        };
+        if e.locked || has_source(e) || e.kind == "image" || e.kind == "scene" {
+            return false;
+        }
+        let value = e.label.clone().unwrap_or_default();
+        self.begin_source_edit(id, value);
+        true
+    }
+
     /// Put the text editor on `id`, holding `source`. A double-click and the Edit command
     /// share this, so both save through `finish_text` the same way.
     pub(super) fn begin_source_edit(&mut self, id: String, source: String) {
@@ -420,7 +438,9 @@ impl AppState {
                     .elements
                     .iter()
                     .find(|e| e.id == id)
-                    .and_then(crate::source_element::of);
+                    .and_then(|e| {
+                        crate::source_element::of(e).filter(|kind| kind.source(e).is_some())
+                    });
                 let erd = next
                     .elements
                     .iter()

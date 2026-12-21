@@ -1,4 +1,4 @@
-//! Settings > Voice, the presentation-settings voice picker and the narration voice preview.
+//! Settings > AI & models (Narration voice), the presentation-settings voice picker and the narration voice preview.
 //!
 //! The draft edited in Settings lives here until Save settings writes it to `ai::Settings`.
 //! Network engines only run after the person allowed the host; every check happens before a
@@ -17,6 +17,10 @@ enum VoiceUiEvent {
     Test {
         seq: u64,
         result: Result<(f32, PathBuf), String>,
+    },
+    SettingsVoices {
+        seq: u64,
+        result: Result<Vec<String>, String>,
     },
     PresentationVoices {
         seq: u64,
@@ -40,17 +44,22 @@ struct PreviewClip {
 pub struct VoiceUi {
     /// The Settings draft is live (Settings is open and its edits have not been discarded).
     open: bool,
-    /// The voice settings draft edited in Settings > Voice.
+    /// The voice settings draft edited in Settings > AI & models.
     pub draft: VoiceSettings,
     pub program: TextEdit,
     pub args: TextEdit,
     pub base_url: TextEdit,
     pub model: TextEdit,
     pub key_env: TextEdit,
+    pub default_voice: TextEdit,
     /// True while the Test button's synthesis runs.
     pub testing: bool,
     pub test_status: Option<String>,
     pub test_ok: bool,
+    /// Voices listed asynchronously for Settings > AI & models.
+    pub settings_voices: Vec<String>,
+    pub settings_voices_loading: bool,
+    pub settings_voices_message: Option<String>,
     /// Voices listed asynchronously for Presentation settings.
     pub presentation_voices: Vec<String>,
     pub presentation_voices_loading: bool,
@@ -62,6 +71,7 @@ pub struct VoiceUi {
     tx: Sender<VoiceUiEvent>,
     rx: Receiver<VoiceUiEvent>,
     test_seq: u64,
+    settings_voices_seq: u64,
     voices_seq: u64,
     preview_seq: u64,
     /// Tests can point synthesis at a temporary cache folder.
@@ -81,9 +91,13 @@ impl VoiceUi {
             base_url: TextEdit::new(""),
             model: TextEdit::new(""),
             key_env: TextEdit::new(""),
+            default_voice: TextEdit::new(""),
             testing: false,
             test_status: None,
             test_ok: false,
+            settings_voices: Vec::new(),
+            settings_voices_loading: false,
+            settings_voices_message: None,
             presentation_voices: Vec::new(),
             presentation_voices_loading: false,
             presentation_voices_message: None,
@@ -93,6 +107,7 @@ impl VoiceUi {
             tx,
             rx,
             test_seq: 0,
+            settings_voices_seq: 0,
             voices_seq: 0,
             preview_seq: 0,
             cache_dir_override: None,
@@ -109,6 +124,7 @@ impl VoiceUi {
         self.base_url = TextEdit::new(self.draft.http.base_url.clone());
         self.model = TextEdit::new(self.draft.http.model.clone());
         self.key_env = TextEdit::new(self.draft.http.key_env.clone().unwrap_or_default());
+        self.default_voice = TextEdit::new(self.draft.default_voice.clone().unwrap_or_default());
         self.testing = false;
         self.test_status = None;
         self.test_ok = false;
@@ -131,6 +147,7 @@ impl VoiceUi {
         self.base_url = TextEdit::new(self.draft.http.base_url.clone());
         self.model = TextEdit::new(self.draft.http.model.clone());
         self.key_env = TextEdit::new(self.draft.http.key_env.clone().unwrap_or_default());
+        self.default_voice = TextEdit::new(self.draft.default_voice.clone().unwrap_or_default());
     }
 
     /// The draft with the current text fields folded in. A host change resets `allowed_host`.
@@ -142,6 +159,8 @@ impl VoiceUi {
         next.http.model = self.model.text.trim().to_owned();
         let key = self.key_env.text.trim();
         next.http.key_env = (!key.is_empty()).then(|| key.to_owned());
+        let default_voice = self.default_voice.text.trim();
+        next.default_voice = (!default_voice.is_empty()).then(|| default_voice.to_owned());
         next.http.allowed_host = allowed_host_for(&next.http.base_url, next.http.allowed_host);
         self.draft = next.clone();
         next
@@ -253,13 +272,66 @@ impl AppState {
         std::thread::spawn(move || {
             let request = SpeechRequest {
                 text: VOICE_TEST_TEXT.to_owned(),
-                voice: None,
+                voice: settings.default_voice.clone(),
                 rate: 1.0,
             };
             let result = voice::speak_in(&cache, engine.as_ref(), &request, true)
                 .map(|clip| (clip.seconds, clip.path))
                 .map_err(|error| error.to_string());
             let _ = tx.send(VoiceUiEvent::Test { seq, result });
+            crate::ai::wake(&waker);
+        });
+    }
+
+    /// Updates the draft's default voice id from the Settings chip list or Clear button.
+    pub fn set_settings_default_voice(&mut self, voice: Option<&str>) {
+        let cleaned = voice.map(str::trim).filter(|v| !v.is_empty());
+        self.voice_ui.draft.default_voice = cleaned.map(str::to_owned);
+        self.voice_ui.default_voice = TextEdit::new(cleaned.unwrap_or_default());
+        self.voice_ui.test_status = None;
+        self.voice_ui.test_ok = false;
+    }
+
+    /// Fills the Settings voice picker from the draft engine asynchronously.
+    pub fn refresh_settings_voices(&mut self) {
+        let settings = self.voice_ui.settings_from_edits();
+        let engine = match voice::engine(&settings) {
+            Ok(engine) => engine,
+            Err(error) => {
+                self.voice_ui.settings_voices_seq =
+                    self.voice_ui.settings_voices_seq.wrapping_add(1);
+                self.voice_ui.settings_voices.clear();
+                self.voice_ui.settings_voices_loading = false;
+                self.voice_ui.settings_voices_message =
+                    Some(if settings.engine == VoiceEngine::None {
+                        "Voice is off. Choose an engine above, or type a voice id.".to_owned()
+                    } else {
+                        format!("Voices unavailable: {error}")
+                    });
+                return;
+            }
+        };
+        if let Some(error) = consent_error(&settings) {
+            self.voice_ui.settings_voices_seq = self.voice_ui.settings_voices_seq.wrapping_add(1);
+            self.voice_ui.settings_voices.clear();
+            self.voice_ui.settings_voices_loading = false;
+            self.voice_ui.settings_voices_message = Some(error);
+            return;
+        }
+        // A headless render and the tests never run voice-list programs or network calls.
+        if self.snapshot_only {
+            return;
+        }
+        self.voice_ui.settings_voices_seq = self.voice_ui.settings_voices_seq.wrapping_add(1);
+        let seq = self.voice_ui.settings_voices_seq;
+        self.voice_ui.settings_voices.clear();
+        self.voice_ui.settings_voices_loading = true;
+        self.voice_ui.settings_voices_message = Some("Loading voices\u{2026}".into());
+        let tx = self.voice_ui.tx.clone();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let result = engine.voices().map_err(|error| error.to_string());
+            let _ = tx.send(VoiceUiEvent::SettingsVoices { seq, result });
             crate::ai::wake(&waker);
         });
     }
@@ -275,7 +347,7 @@ impl AppState {
                 self.voice_ui.presentation_voices_loading = false;
                 self.voice_ui.presentation_voices_message =
                     Some(if settings.engine == VoiceEngine::None {
-                        "Voice is off. Choose an engine in Settings > Voice, or type a voice id."
+                        "Voice is off. Choose an engine in Settings > AI & models, or type a voice id."
                             .to_owned()
                     } else {
                         format!("Voices unavailable: {error}")
@@ -331,7 +403,7 @@ impl AppState {
         if settings.engine == VoiceEngine::None {
             self.voice_ui.preview_status = None;
             self.status =
-                "Voice preview needs a configured voice engine. Choose one in Settings > Voice."
+                "Voice preview needs a configured voice engine. Choose one in Settings > AI & models."
                     .into();
             return;
         }
@@ -443,6 +515,27 @@ impl AppState {
                         Err(error) => {
                             self.voice_ui.test_ok = false;
                             self.voice_ui.test_status = Some(format!("Voice test failed: {error}"));
+                        }
+                    }
+                }
+                VoiceUiEvent::SettingsVoices { seq, result } => {
+                    if seq != self.voice_ui.settings_voices_seq {
+                        continue;
+                    }
+                    self.voice_ui.settings_voices_loading = false;
+                    match result {
+                        Ok(voices) => {
+                            self.voice_ui.settings_voices = voices;
+                            self.voice_ui.settings_voices_message =
+                                if self.voice_ui.settings_voices.is_empty() {
+                                    Some("This engine has no voice list; type a voice id.".into())
+                                } else {
+                                    None
+                                };
+                        }
+                        Err(error) => {
+                            self.voice_ui.settings_voices_message =
+                                Some(format!("Voices unavailable: {error}"));
                         }
                     }
                 }
@@ -561,7 +654,7 @@ pub fn consent_error(settings: &VoiceSettings) -> Option<String> {
         None
     } else {
         Some(format!(
-            "Narration text would be sent to {host}, which is not allowed. Allow sending narration text to {host} in Settings > Voice first."
+            "Narration text would be sent to {host}, which is not allowed. Allow sending narration text to {host} in Settings > AI & models first."
         ))
     }
 }

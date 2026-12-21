@@ -279,6 +279,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         .pin(None, Some(72.0), Some(20.0), None)
         .w(pop_w)
         .max_h((h - 96.0).max(160.0))
+        .on_press(|_: &mut AppState| {})
         .child(card)
 }
 

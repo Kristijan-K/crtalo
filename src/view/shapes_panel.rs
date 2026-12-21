@@ -71,6 +71,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         .h(pop_h)
         .padding(p.sp(14.0).max(10.0))
         .gap(p.sp(8.0).max(5.0))
+        .on_press(|_: &mut AppState| {})
         .child(body)
 }
 
@@ -155,17 +156,6 @@ fn pack_chips(s: &AppState, p: &Palette) -> El {
             .on_secondary_press(|s: &mut AppState, _, _| s.select_shape_pack_chip(None)),
     );
     let selected = s.shapes_panel.selected_packs.as_ref();
-    for (id, name) in [("data", "Data"), ("ui", "UI")] {
-        let active = selected.is_some_and(|set| set.contains(id));
-        rail = rail.child(
-            button(p, name, active)
-                .key(format!("shape-pack-{id}"))
-                .help("Click to show only this category · click again for All")
-                .on_press(move |s: &mut AppState| s.select_shape_pack_chip(Some(id)))
-                .on_secondary_press(move |s: &mut AppState, _, _| s.solo_shape_pack_chip(id))
-                .on_long_press(move |s: &mut AppState, _, _| s.solo_shape_pack_chip(id)),
-        );
-    }
     let reg = s.shapes_registry.borrow();
     if let Some(reg) = reg.as_ref() {
         for pack in reg.packs() {
@@ -188,6 +178,17 @@ fn pack_chips(s: &AppState, p: &Palette) -> El {
                     .on_long_press(move |s: &mut AppState, _, _| s.solo_shape_pack_chip(&long_id)),
             );
         }
+    }
+    for (id, name) in [("data", "Data")] {
+        let active = selected.is_some_and(|set| set.contains(id));
+        rail = rail.child(
+            button(p, name, active)
+                .key(format!("shape-pack-{id}"))
+                .help("Click to show only this category · click again for All")
+                .on_press(move |s: &mut AppState| s.select_shape_pack_chip(Some(id)))
+                .on_secondary_press(move |s: &mut AppState, _, _| s.solo_shape_pack_chip(id))
+                .on_long_press(move |s: &mut AppState, _, _| s.solo_shape_pack_chip(id)),
+        );
     }
     rail
 }
@@ -575,77 +576,6 @@ fn synthetic_thumbnail(p: &Palette, kind: SyntheticTile, inner: f32, key: &str, 
                 .line([4.0, 14.3], [20.0, 14.3], 1.1, rune::LineCap::Round, ink)
                 .line([9.3, 5.0], [9.3, 19.0], 1.1, rune::LineCap::Round, ink)
                 .line([14.7, 5.0], [14.7, 19.0], 1.1, rune::LineCap::Round, ink);
-        }
-        SyntheticTile::UiButton => {
-            shape = shape
-                .fill(vec![[3.5, 8.0], [20.5, 8.0], [20.5, 16.0], [3.5, 16.0]], accent.alpha(0.18))
-                .stroke_with(
-                    vec![[3.5, 8.0], [20.5, 8.0], [20.5, 16.0], [3.5, 16.0]],
-                    true,
-                    1.4,
-                    rune::LineCap::Round,
-                    ink,
-                )
-                .line([8.0, 12.0], [16.0, 12.0], 1.8, rune::LineCap::Round, accent);
-        }
-        SyntheticTile::UiInput => {
-            shape = shape
-                .stroke_with(
-                    vec![[3.5, 8.0], [20.5, 8.0], [20.5, 16.0], [3.5, 16.0]],
-                    true,
-                    1.4,
-                    rune::LineCap::Round,
-                    ink,
-                )
-                .line([7.0, 10.2], [7.0, 13.8], 1.5, rune::LineCap::Round, accent)
-                .line([9.5, 12.0], [17.0, 12.0], 1.1, rune::LineCap::Round, ink.alpha(0.6));
-        }
-        SyntheticTile::UiCard => {
-            shape = shape
-                .fill(vec![[4.5, 4.5], [19.5, 4.5], [19.5, 11.5], [4.5, 11.5]], ink.alpha(0.18))
-                .stroke_with(
-                    vec![[4.5, 4.5], [19.5, 4.5], [19.5, 19.5], [4.5, 19.5]],
-                    true,
-                    1.4,
-                    rune::LineCap::Round,
-                    ink,
-                )
-                .line([7.0, 14.2], [17.0, 14.2], 1.4, rune::LineCap::Round, ink)
-                .line([7.0, 17.0], [13.5, 17.0], 1.1, rune::LineCap::Round, ink.alpha(0.7));
-        }
-        SyntheticTile::UiNavbar => {
-            shape = shape
-                .fill(vec![[3.0, 8.5], [21.0, 8.5], [21.0, 15.5], [3.0, 15.5]], ink.alpha(0.15))
-                .stroke_with(
-                    vec![[3.0, 8.5], [21.0, 8.5], [21.0, 15.5], [3.0, 15.5]],
-                    true,
-                    1.4,
-                    rune::LineCap::Round,
-                    ink,
-                )
-                .line([5.5, 12.0], [8.0, 12.0], 2.0, rune::LineCap::Round, accent)
-                .line([12.0, 12.0], [14.0, 12.0], 1.3, rune::LineCap::Round, ink)
-                .line([16.0, 12.0], [18.5, 12.0], 1.3, rune::LineCap::Round, ink);
-        }
-        SyntheticTile::UiModal => {
-            shape = shape
-                .stroke_with(
-                    vec![[3.0, 4.0], [21.0, 4.0], [21.0, 20.0], [3.0, 20.0]],
-                    true,
-                    1.1,
-                    rune::LineCap::Round,
-                    ink.alpha(0.55),
-                )
-                .fill(vec![[6.0, 7.0], [18.0, 7.0], [18.0, 17.0], [6.0, 17.0]], p.panel)
-                .stroke_with(
-                    vec![[6.0, 7.0], [18.0, 7.0], [18.0, 17.0], [6.0, 17.0]],
-                    true,
-                    1.4,
-                    rune::LineCap::Round,
-                    ink,
-                )
-                .line([8.5, 10.5], [14.0, 10.5], 1.3, rune::LineCap::Round, ink)
-                .line([12.5, 14.0], [16.0, 14.0], 1.6, rune::LineCap::Round, accent);
         }
     }
     canvas(shape)
@@ -1089,8 +1019,35 @@ mod tests {
         rt.update(|s, _| s.open_shapes_panel());
         rt.frame(0.02);
         assert!(has(&rt, "shapes-panel"));
-        assert!(has(&rt, "shape-tile-cat-uml-actor"));
+        assert!(has(&rt, "shape-tile-cat-network-user"));
         assert!(!has(&rt, "shape-tile-cat-test-exclusive-gateway"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn clicking_inside_shapes_panel_keeps_it_open_and_clicking_outside_closes_it() {
+        let (s, root) = isolated("click-inside");
+        let mut rt = rt_sized(s, 1400.0, 900.0);
+        rt.update(|s, _| s.open_shapes_panel());
+        rt.frame(0.02);
+        assert_eq!(rt.state.popover, Some(Popover::Shapes));
+        // Clicking non-interactive chrome/padding inside the panel must not close it.
+        let [px, py, pw, ph] = rect_of(&rt, "shapes-panel");
+        rt.pointer_down(px + 6.0, py + ph - 6.0);
+        rt.pointer_up(px + 6.0, py + ph - 6.0);
+        rt.frame(0.02);
+        assert_eq!(rt.state.popover, Some(Popover::Shapes));
+        // Clicking the header title area also keeps the panel open.
+        let [hx, hy, _, hh] = rect_of(&rt, "shapes-header");
+        rt.pointer_down(hx + 10.0, hy + hh / 2.0);
+        rt.pointer_up(hx + 10.0, hy + hh / 2.0);
+        rt.frame(0.02);
+        assert_eq!(rt.state.popover, Some(Popover::Shapes));
+        // Clicking outside on the canvas scrim closes it.
+        rt.pointer_down(px + pw + 120.0, py + 120.0);
+        rt.pointer_up(px + pw + 120.0, py + 120.0);
+        rt.frame(0.02);
+        assert_eq!(rt.state.popover, None);
         let _ = std::fs::remove_dir_all(root);
     }
 

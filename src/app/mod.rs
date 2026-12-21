@@ -1595,10 +1595,8 @@ impl AppState {
         if self.snapshot_only || self.canvas_only {
             self.settings.animate_flow = on;
         } else {
-            let mut next = self.settings.clone();
-            next.animate_flow = on;
-            match next.save() {
-                Ok(()) => self.settings = next,
+            match ai::Settings::update(|s| s.animate_flow = on) {
+                Ok(next) => self.settings = next,
                 Err(error) => {
                     self.error = Some(format!("Settings: {error}"));
                     return;

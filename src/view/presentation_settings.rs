@@ -506,6 +506,17 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
             .w_full()
             .wrap(),
         );
+    let default_voice_placeholder = match s
+        .settings
+        .voice
+        .default_voice
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        Some(id) => format!("Default ({id})"),
+        None => "Engine default".to_owned(),
+    };
     let voice_row = row()
         .gap(4.0)
         .items_center()
@@ -518,7 +529,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                 .single_line()
                 .on_edit(|s: &mut AppState| &mut s.narration_edits.voice)
                 .on_submit(|s: &mut AppState, _| s.save_narration_voice_edit())
-                .placeholder("Engine default", p.muted)
+                .placeholder(default_voice_placeholder, p.muted)
                 .caret(p.accent, p.accent.alpha(0.3))
                 .color(p.ink)
                 .w(170.0)

@@ -325,7 +325,7 @@ Add rectangles, ellipses, text, notes, and frames fast.
 2. Press T for text, S for a sticky note, or F for a frame.
 3. A key places it at the pointer; drag with the tool to size it.
 4. Double-click to edit the label, or Ctrl+E for a source-backed item such as a diagram block or UML class.
-5. For pack shapes press Shift+S (or open Insert ▾ → Shapes): 333 shapes in 10 packs, click or drag to place (see Shape packs & stencils).
+5. For pack shapes press Shift+S (or open Insert ▾ → Shapes): 60 curated shapes in 4 packs, click or drag to place (see Shape packs & stencils).
 
 **Keywords:** shape, rectangle, ellipse, diamond, text, sticky, note, frame, insert, tool, shape packs, stencils
 
@@ -360,16 +360,16 @@ Choose plain arrowheads or ERD one-and-many ends.
 
 **ID** `shape-packs` · **Shortcut** `Shift+S` · **Icon** `packs`
 
-Place from 333 bundled shapes in 10 packs, with ports that arrows bind to.
+Place from 60 curated hand-drawn shapes in 4 packs, with ports that arrows bind to.
 
 1. Press Shift+S, or open Insert ▾ → Shapes, or use the command palette's Shapes…: search all enabled packs live and narrow with pack chips.
-2. Bundled packs are Flowchart, BPMN, C4, Network, Cloud, Kubernetes, AWS, Azure, GCP and UML — 333 original shapes between them.
-3. Click a tile to place it, drag it onto the canvas, star favourites, and switch an icon between Picture and Ink look in the panel.
+2. Bundled packs are Tech & Cloud, Flowchart, Process (BPMN) and UML — 60 hand-drawn shapes between them, all supporting fill, stroke and inline text.
+3. Click a tile to place it, drag it onto the canvas, star favourites, and double-click or press Enter to edit its label.
 4. Change shape… swaps the selected shape, icon, rect, ellipse or diamond in place, keeping its label, size, style and connections.
 5. Arrows bind to named ports (from {id, port}); a placed shape keeps its own outline and ports even in another project.
 6. From a program: search canvas.stencils({query}), place kind 'shape' with stencil 'pack/id', and list packs with crtalo.packs().
 
-**Keywords:** shape packs, packs, stencils, stencil, flowchart, bpmn, kubernetes, aws, azure, gcp, c4, network, cloud, ports, search
+**Keywords:** shape packs, packs, stencils, stencil, flowchart, bpmn, process, uml, network, cloud, tech, ports, search
 
 ### Smart grid & connector flow
 

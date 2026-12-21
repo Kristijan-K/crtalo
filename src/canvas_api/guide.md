@@ -76,7 +76,7 @@ Database: `kind: 'database'`. ERD: `kind: 'erd_table'` with `label` and `fields`
 
 `canvas.tidy` (deterministic Region Tidy): `ids` or `region` `[x,y,w,h]`; grids/levels/spaces/straightens, skips locked/rotated, never moves a lane/frame alone. `canvas.layout_align` aligns a row/column/gap (never a lane and its children together).
 
-Packs/UML/blocks/routing: `canvas.stencils({query})` searches 333 shapes in 10 packs (`kind: 'shape', stencil: 'pack/id'`). Native UML: `kind: 'uml_class'` (`uml {...}`) and `canvas.place({uml_sequence: text, at})`, edited via `canvas.uml_edit`/`sequence_edit`; use-case/state/activity use UML stencils. `canvas.place({diagram: {lang: 'mermaid'|'d2', text}})` keeps an editable block (`canvas.diagram_edit`/`diagram_source`). Elbow arrows: `smart_grid: true` (`grid_step`, `clearance`, `pinned_segment`, `line_jump`); `flow` animates in editor/present/replay/video only.
+Packs/UML/blocks/routing: `canvas.stencils({query})` searches 60 shapes in 4 packs (`kind: 'shape', stencil: 'pack/id'`). Native UML: `kind: 'uml_class'` (`uml {...}`) and `canvas.place({uml_sequence: text, at})`, edited via `canvas.uml_edit`/`sequence_edit`; use-case/state/activity use UML stencils. `canvas.place({diagram: {lang: 'mermaid'|'d2', text}})` keeps an editable block (`canvas.diagram_edit`/`diagram_source`). Elbow arrows: `smart_grid: true` (`grid_step`, `clearance`, `pinned_segment`, `line_jump`); `flow` animates in editor/present/replay/video only.
 
 ## Charts
 

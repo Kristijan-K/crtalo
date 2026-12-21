@@ -119,7 +119,7 @@ pub trait Engine: Send + Sync {
 pub fn engine(settings: &VoiceSettings) -> VoiceResult<Box<dyn Engine>> {
     match settings.engine {
         VoiceEngine::None => Err(VoiceError::new(
-            "Voice is off. Choose a local program or speech server in Settings > Voice.",
+            "Voice is off. Choose a local program or speech server in Settings > AI & models.",
         )),
         VoiceEngine::Command => Ok(Box::new(command::CommandEngine::from_settings(
             &settings.command,
