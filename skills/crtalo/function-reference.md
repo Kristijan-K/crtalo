@@ -641,8 +641,9 @@ Crop, redact, blur, pixelate, spotlight, trace or reset one picture, in draw mod
 |---|---|
 | `id`, `revision` | Required. |
 | `picture` | The id of a picture on the drawing. |
-| `action` | `crop`, `redact`, `blur`, `pixelate`, `spotlight`, `trace` or `reset`. |
+| `action` | `crop`, `redact`, `blur`, `pixelate`, `remove_redact`, `remove_obscure`, `spotlight`, `trace` or `reset`. |
 | `rect` | `[x,y,w,h]` in world units for `crop`, `redact`, `blur`, `pixelate` and `spotlight`. It must lie inside the visible picture, at least 1 unit on a side. |
+| `index` | `remove_redact` and `remove_obscure` only: 0-based index of the region to remove while keeping crop, spotlight and all other regions. |
 | `on` | `trace` only: `true` (default) traces, `false` restores the picture. |
 | `strength` | `blur` and `pixelate` only: `light`, `medium` (default), `strong` or a number from 0.006 to 0.08. |
 

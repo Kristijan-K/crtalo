@@ -593,15 +593,15 @@ Paste at the pointer and pick how the content lands.
 
 **ID** `smart-import` · **Shortcut** — · **Icon** `import`
 
-Turn PowerPoint slides, PDF pages and Excel sheets into editable scenes and tables.
+Turn 13 document formats (PowerPoint, PDF, Excel, draw.io, Visio, Word, OpenDocument, Excalidraw, HTML, JSON, notebooks and Marp Markdown) into editable scenes and tables.
 
-1. Choose File → Import document…, or paste or drop a .pptx, .pdf or .xlsx file.
-2. Pick the slides, pages or worksheets; type a range such as 2, 5-7, and tick Show hidden only if you want those units.
+1. Choose File → Import document…, or paste or drop a .pptx, .pdf or .xlsx file (pasted .drawio, .vsdx, .docx, .odp, .ods, .ipynb and .excalidraw files open it too; .html/.htm, .json and Marp .md work through the shared backend and MCP).
+2. Pick the slides, pages or worksheets; type a range such as 2, 5-7, and tick Show hidden only if you want those units. For PDFs, choose Editable mode or Page images mode for complex layouts.
 3. Convert and review the result; an Original pane appears only when an independent original rendering is available, otherwise it is labelled Converted preview.
 4. Use Import to add everything in one undoable edit; images are embedded in the drawing and saving works offline.
-5. AI redraw is optional per unit, needs a configured agent and keeps the automatic result as fallback; limits are 64 MiB a file, and legacy, encrypted or macro files are refused.
+5. AI redraw is optional per unit, needs a configured agent and keeps the automatic result as fallback; MCP agents can use crtalo.documents.* and canvas.documents with --import-root. Limits are 64 MiB a file, and legacy, encrypted or macro files are refused.
 
-**Keywords:** smart import, import document, PowerPoint, pptx, PDF, Excel, xlsx, slides, pages, sheets, scenes, tables, drop, paste, review, original, converted preview
+**Keywords:** smart import, import document, PowerPoint, pptx, PDF, page images, Excel, xlsx, drawio, vsdx, docx, odp, ods, excalidraw, html, json, ipynb, marp, slides, pages, sheets, scenes, tables, drop, paste, review, original, converted preview
 
 ### AI redraw an imported slide
 

@@ -732,13 +732,14 @@ pub(crate) fn picture_tool(_profile: Profile) -> Tool {
         title: "Edit a picture",
         read_only: false,
         destructive: false,
-        description: r##"Picture edits, draw only. crop keeps a rectangle; blur/pixelate obscure one (casual look, not redaction; strength light/medium/strong or 0.006–0.08); redact blackens it in SVG/PDF/PNG/MP4 (source kept, not secure deletion); spotlight dims outside a rectangle; trace fades and locks, on:false restores; reset undoes all. rect [x,y,w,h] world units inside picture. Example: {"picture":"shot1","action":"redact","rect":[420,180,160,24]}"##,
+        description: r##"Picture edits, draw only. crop keeps a rectangle; blur/pixelate obscure one (casual look, not redaction; strength light/medium/strong or 0.006–0.08); redact blackens it in SVG/PDF/PNG/MP4 (source kept, not secure deletion); remove_redact/remove_obscure delete one region by 0-based index; spotlight dims outside a rectangle; trace fades and locks, on:false restores; reset undoes all. rect [x,y,w,h] world units inside picture. Example: {"picture":"shot1","action":"redact","rect":[420,180,160,24]}"##,
         schema: object(
             &["picture", "action"],
             json!({
                 "picture": text("Id of the picture"),
-                "action": choice(&["crop", "redact", "blur", "pixelate", "spotlight", "trace", "reset"]),
+                "action": choice(&["crop", "redact", "blur", "pixelate", "remove_redact", "remove_obscure", "spotlight", "trace", "reset"]),
                 "rect": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"[x,y,w,h] world units inside the picture"},
+                "index": {"type":"integer","minimum":0,"description":"remove_redact/remove_obscure only: 0-based index of the region to remove"},
                 "on": {"type":"boolean","description":"trace only: true (default) traces, false restores the picture"},
                 "strength": {"type":["string","number"],"anyOf":[choice(&["light", "medium", "strong"]),{"type":"number","minimum":MIN_OBSCURE,"maximum":MAX_OBSCURE}]},
             }),

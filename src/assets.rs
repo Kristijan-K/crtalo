@@ -148,6 +148,14 @@ impl Decoded {
     }
 }
 
+#[derive(Clone)]
+struct MemoryAsset {
+    bytes: Vec<u8>,
+    /// True when the server already baked `redact`/`obscure` regions into a PNG, so
+    /// the bytes intentionally do not match the original content-hash asset name.
+    baked: bool,
+}
+
 pub struct Assets {
     folder: PathBuf,
     /// The shared folder of embedded images, searched after `folder`.
@@ -158,7 +166,7 @@ pub struct Assets {
     cache: Arc<OnceLock<ImageCache>>,
     /// Images supplied in memory by name (the browser viewer, whose drawings carry
     /// their images embedded). Empty on native, where folders are the only store.
-    memory: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    memory: Arc<Mutex<HashMap<String, MemoryAsset>>>,
     pending: Arc<AtomicUsize>,
     waker: Arc<Mutex<Option<Waker>>>,
     /// Headless renders wait for every image instead of drawing a placeholder first.
@@ -693,8 +701,21 @@ impl Assets {
     /// immediately instead of waiting out `RETRY`.
     #[allow(dead_code)]
     pub fn put_memory(&self, name: &str, bytes: Vec<u8>) {
+        self.insert_memory(name, bytes, false);
+    }
+
+    /// Register a server-baked image (whose `redact`/`obscure` regions were already
+    /// flattened to PNG by the Live Share host, so the bytes intentionally differ from
+    /// the original content-hash `name`). Skips `matches_name` and avoids double-applying
+    /// client-side `obscure` effects.
+    #[allow(dead_code)]
+    pub fn put_baked_memory(&self, name: &str, bytes: Vec<u8>) {
+        self.insert_memory(name, bytes, true);
+    }
+
+    fn insert_memory(&self, name: &str, bytes: Vec<u8>, baked: bool) {
         if let Ok(mut memory) = self.memory.lock() {
-            memory.insert(name.to_owned(), bytes);
+            memory.insert(name.to_owned(), MemoryAsset { bytes, baked });
         }
         if let Ok(mut decoded) = self.decoded.lock() {
             decoded
@@ -715,7 +736,7 @@ impl Assets {
         let memory_presence: Vec<Option<usize>> = if let Ok(memory) = self.memory.lock() {
             names
                 .iter()
-                .map(|name| memory.get(*name).map(Vec::len))
+                .map(|name| memory.get(*name).map(|entry| entry.bytes.len()))
                 .collect()
         } else {
             vec![None; names.len()]
@@ -968,11 +989,17 @@ impl Assets {
             };
             let cache = cache.get_or_init(|| ImageCache::new(Arc::new(wake.clone())));
             let from_memory = memory.lock().ok().and_then(|m| m.get(&owned).cloned());
+            let mut server_baked = false;
             let loaded = match from_memory {
-                Some(bytes) if matches_name(&owned, &bytes) => Ok(bytes),
+                Some(entry) if entry.baked => {
+                    server_baked = true;
+                    Ok(entry.bytes)
+                }
+                Some(entry) if matches_name(&owned, &entry.bytes) => Ok(entry.bytes),
                 Some(_) => Err(format!("The image {owned} does not match its name")),
                 None => load_from(&folders, &owned),
             };
+            let fx_work = if server_baked { None } else { fx_work };
             let picture = match loaded.and_then(|bytes| {
                 // Files may have been put there by someone else, so check them again.
                 inspect(&bytes, false).map(|found| (bytes, found))
@@ -1184,5 +1211,18 @@ mod put_memory_tests {
             assets.decoded.lock().unwrap().slots.is_empty(),
             "ready_fingerprint must be strictly read-only"
         );
+    }
+
+    #[test]
+    fn put_baked_memory_allows_server_baked_png_while_put_memory_rejects_mismatch() {
+        let assets = Assets::in_memory();
+        let original_name = name_for(b"original-unredacted-bytes", "png");
+        let baked_png = tiny_png();
+
+        assets.put_memory(&original_name, baked_png.clone());
+        assert!(matches!(assets.picture(&original_name), Picture::Broken(_)));
+
+        assets.put_baked_memory(&original_name, baked_png);
+        assert!(matches!(assets.picture(&original_name), Picture::Ready(_)));
     }
 }
