@@ -63,8 +63,10 @@ Redaction and obscuring change the picture itself, so they are only in draw mode
 |---|---|
 | `crop` | Keeps a rectangle; the picture's box becomes that rectangle and the other pixels stop being shown. |
 | `redact` | Draws a rectangle black in SVG, PDF, PNG and MP4 exports of this drawing. |
+| `remove_redact` | Removes one redacted region by index or matching point/rect. |
 | `blur` | Blurs a rectangle in SVG, PDF, PNG and MP4 exports. A casual look only, not a redaction. |
 | `pixelate` | Pixelates a rectangle (mosaic) in SVG, PDF, PNG and MP4 exports. A casual look only, not a redaction. |
+| `remove_obscure` | Removes one blurred or pixelated region by index or matching point/rect. |
 | `spotlight` | Dims everything outside a rectangle. It does not hide pixels. |
 | `trace` | Makes the picture faint and locked so marks can be drawn over it. `on: false` restores it. |
 | `reset` | Removes the crop, redactions, blurs, pixelations, spotlight and brings back the whole picture. |

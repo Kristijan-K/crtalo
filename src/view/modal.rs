@@ -787,7 +787,7 @@ fn shortcuts_content(p: &Palette, width: f32) -> El {
                 ("Shift+T", "Table"),
                 ("Alt+T", "Timeline"),
                 ("Alt+C", "Chart"),
-                ("Shift+S", "Shapes"),
+                ("Shift+S", "Elements drawer"),
                 ("Shift+G", "Diagram (Mermaid/D2)"),
                 ("Shift+U", "UML"),
                 ("Shift+M", "Markdown note"),
@@ -1207,7 +1207,7 @@ fn icon_look_row(s: &AppState, p: &Palette) -> El {
                 .child(text("Icon look").font(p.font_body()).color(p.ink))
                 .child(super::muted_wrap(
                     p,
-                    "How icon-pack shapes are inserted from the Shapes panel: Picture keeps the SVG faithful; Ink converts it to a hand-drawn outline with a marker wash. Also switchable in the Shapes panel. Saves at once.",
+                    "How icon-pack shapes are inserted from the Elements drawer: Picture keeps the SVG faithful; Ink converts it to a hand-drawn outline with a marker wash. Also switchable in the Elements drawer. Saves at once.",
                 )),
         )
         .child(

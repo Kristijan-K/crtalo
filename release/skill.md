@@ -115,7 +115,7 @@ crtalo rollback              # go back to the version before the last update
 crtalo doctor                # check the installation
 crtalo share list            # persistent Live Share links (docs/cli.md)
 crtalo share create FILE --view-only  # native persistent link, view-only guests
-crtalo pack list             # installed shape packs (333 bundled shapes in 10 packs)
+crtalo pack list             # installed shape packs (60 curated shapes in 4 packs)
 crtalo service status        # also: restart, stop
 crtalo uninstall             # remove the program; keeps settings, never deletes drawings
 crtalo merge <ours> <theirs>... # merge copies back into their drawing, in turn; exit 1 when conflicts are left

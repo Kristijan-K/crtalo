@@ -84,8 +84,8 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `No stamp called x. The saved stamps are: …` | The name given to `place` `stamp` is not a saved stamp | Use a name from `stamps` |
 | `A Mermaid Gantt chart cannot become shapes` | A Mermaid kind other than flowchart, sequence, state, class, ER, pie or xychart | Draw it with shapes, or send it as `code` |
 | `Choose either seconds or speed, not both` | `export` received both `seconds` and `speed` | Pass either `seconds` or `speed` |
-| `Voice is off. Choose a local program or speech server` | `export` with narration on has no engine in Settings > Voice | Set up an engine in Settings > Voice, or pass `narration: false` |
-| `Narration text would be sent to HOST, which is not allowed` | Speech server on a non-loopback host has not been allowed | Allow that host in Settings > Voice, or use a loopback server |
+| `Voice is off. Choose a local program or speech server` | `export` with narration on has no engine in Settings > AI & models | Set up an engine in Settings > AI & models, or pass `narration: false` |
+| `Narration text would be sent to HOST, which is not allowed` | Speech server on a non-loopback host has not been allowed | Allow that host in Settings > AI & models, or use a loopback server |
 | `no scene has narration to speak` | `export` passed `narration: true` but no scene has narration text | Add narration with `canvas.scenes` `set[].narration`, or omit `narration` |
 | `Narration needs the camera on the scenes. Choose camera Scenes.` | `export` asked for narration with a fixed camera (or a scope that forces one) | Use `camera: 'scenes'` (or `auto` with scenes), or pass `narration: false` for a silent video |
 | `narration applies to mp4 and gif videos, not stills` | `export` passed `narration: true` or `subtitles` with a still format | Use `mp4` or `gif`, or remove the narration options |
@@ -309,7 +309,7 @@ Searches the installed, enabled shape packs for path stencils and icons. Read-on
 | Argument | Meaning |
 |---|---|
 | `query` | Words matched against name, keywords, category and pack name; empty lists everything (default). |
-| `pack` | Only shapes from this pack id, such as `bpmn` or `kubernetes`. |
+| `pack` | Only shapes from this pack id, such as `bpmn` or `network`. |
 | `category` | Only shapes in this category id. |
 | `limit` | Most results to return, 1 to 100 (default 20). |
 

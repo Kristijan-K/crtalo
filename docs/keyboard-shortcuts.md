@@ -34,9 +34,9 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `?` | Open Help: Shortcuts and What's new (installed highlights, previous releases and the offline full changelog) |
 | `F1` | Open the tutorial library |
 | **Insert** | |
-| `/` | Open the Insert menu (then press `S` for Shapes, `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `G`, `` ` ``, `U`, `I`, or `Y` for the UML submenu) |
-| `/`, then `S` | Open the Shapes panel (searchable shape packs; drag a tile to insert at the pointer) |
-| Shift+S | Open the Shapes panel directly (same as `/`, then `S`) |
+| `/` | Open the Insert menu (then press `S` for Browse Elements & Shapes…, `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `G`, `` ` ``, `I`, or `Y` for the UML submenu) |
+| `/`, then `S` | Open the Elements drawer (searchable shape packs; drag a tile to insert at the pointer) |
+| Shift+S | Open the Elements drawer directly (same as `/`, then `S`) |
 | Alt+H / Alt+V | Horizontal / vertical swimlanes |
 | Shift+D | Database cylinder |
 | Shift+E | ERD table |
@@ -47,11 +47,11 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `G` (in the Insert menu) | Diagram (Mermaid/D2) block |
 | Shift+G | Insert a Diagram (Mermaid/D2) block (same as `/`, then `G`) |
 | `Y`, then `C` (in the Insert menu) | UML class box |
-| `Y`, then `S` (in the Insert menu) | UML sequence diagram |
-| Shift+U | Open the Insert menu at its UML submenu; then `C` for a UML class box or `S` for a UML sequence diagram (same as `/`, then `Y`) |
+| `Y`, then `S` (in the Insert menu) | Mermaid sequence diagram block |
+| `Y`, then `A` (in the Insert menu) | All UML shapes (opens the Elements drawer filtered to UML) |
+| Shift+U | Open the Insert menu at its UML submenu; then `C` for a UML class box, `S` for a sequence diagram, or `A` for all UML shapes (same as `/`, then `Y`) |
 | `` ` `` | Code card at the pointer (the backtick key) |
 | `I` | Image from a file: choose a PNG, JPEG, WebP or SVG and it lands centred on the pointer |
-| `U`, then `B` / `I` / `K` / `N` / `M` | UI button, input, card, navbar or modal |
 | **Selection and editing** | |
 | Shift+click | Add or remove an element from the selection |
 | `Tab` / `Shift+Tab` | Select the next or previous element |

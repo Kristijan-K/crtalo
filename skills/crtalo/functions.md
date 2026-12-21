@@ -855,7 +855,7 @@ _Not run by the test suite: The picture is written by a child of the running bin
 
 ### `crtalo.voices`
 
-The configured narration voice engine, its voice ids, and the remote host narration text goes to (null for local engines and loopback servers).
+The configured narration voice engine, its saved default_voice, its voice ids, and the remote host narration text goes to (null for local engines and loopback s….
 
 - Arguments: none
 - Works in: service-level runs and drawing runs
@@ -867,9 +867,9 @@ return crtalo.voices()
 
 ### `crtalo.narration_plan`
 
-A drawing's narration timing plan: per narrated scene {id, label, chars, seconds (cached or estimated at 15 chars/s), cached, start}, and the total seconds, cha….
+A drawing's narration timing plan: per narrated scene {id, label, chars, seconds (cached or estimated at 15 chars/s), cached, start}, resolved voice and default….
 
-- Arguments: `id` (string, required)
+- Arguments: `id` (string, required), `voice` (string)
 - Works in: service-level runs and drawing runs
 - Effect: read
 

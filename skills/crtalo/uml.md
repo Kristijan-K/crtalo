@@ -138,18 +138,16 @@ const edited = canvas.sequence_edit({
 return edited.sequence; // { source, participants, messages, marks, warnings }
 ```
 
-Give either `text` or `add_message`, not both. The answer includes `sequence` with the new `source`, participant ids, message count, marks and parse warnings. In the app, Insert ▾ ▸ UML ▸ Sequence (`/`, `Y`, `S`, or `Shift+U`, `S`) inserts one, double-click or Ctrl+E edits the source with a live preview, double-clicking a message label edits just that line, dragging a message arrow reorders its source line, and the sequence bar adds participants/messages or toggles `autonumber`. Replay draws participants and frames first, then each message arrow and label top to bottom, with activation bars growing in step.
+Give either `text` or `add_message`, not both. `canvas.sequence_edit` works on both standalone `uml_sequence` elements and Mermaid sequence `diagram` blocks. The answer includes `sequence` with the new `source`, participant ids, message count, marks and parse warnings. In the app, Insert ▾ ▸ UML ▸ Sequence (`/`, `Y`, `S`, or `Shift+U`, `S`) inserts a Mermaid sequence `diagram` block; double-click or Ctrl+E edits the source with a live preview, double-clicking a message label edits just that line, dragging a message arrow reorders its source line, and the sequence bar adds participants/messages or toggles `autonumber`. Replay draws participants and frames first, then each message arrow and label top to bottom, with activation bars growing in step.
 
 ## Use case, state and activity diagrams with the UML pack
 
-The bundled **UML** pack has 30 original vector shapes with named ports and default relations; search with `canvas.stencils({ pack: 'uml' })` and place with `kind: 'shape', stencil: 'uml/...'`:
+The bundled **UML** pack has 12 curated vector shapes with named ports and default relations; search with `canvas.stencils({ pack: 'uml' })` and place with `kind: 'shape', stencil: 'uml/...'`:
 
 | Category | Shapes |
 |---|---|
-| `use-case` | `uml/actor`, `uml/use-case`, `uml/system-boundary`, `uml/collaboration` |
-| `structure` | `uml/note`, `uml/package`, `uml/component`, `uml/node`, `uml/artifact`, `uml/interface-lollipop`, `uml/required-interface`, `uml/port` |
-| `state` | `uml/initial`, `uml/final`, `uml/state`, `uml/choice`, `uml/junction`, `uml/fork-join`, `uml/shallow-history`, `uml/deep-history`, `uml/terminate` |
-| `activity` | `uml/action`, `uml/decision`, `uml/activity-fork-join`, `uml/object-node`, `uml/send-signal`, `uml/accept-event`, `uml/time-event`, `uml/activity-final`, `uml/flow-final` |
+| `use-case` | `uml/actor`, `uml/use-case`, `uml/system-boundary`, `uml/package`, `uml/component`, `uml/node`, `uml/note` |
+| `activity` | `uml/initial`, `uml/final`, `uml/state`, `uml/choice`, `uml/fork-join` |
 
 For a **use case** diagram, put actors outside or beside a `system-boundary`, use cases inside it, and connect with `association`; between use cases use `include` (dashed arrow, `«include»`) or `extend` (`«extend»`):
 

@@ -120,10 +120,6 @@ fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.insert("diagram");
         }
         "y" => s.uml.submenu_open = true,
-        "u" => {
-            s.popover = None;
-            s.open_shapes_panel_pack("ui");
-        }
         "s" => {
             s.popover = None;
             s.open_shapes_panel();

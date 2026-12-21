@@ -325,7 +325,7 @@ Add rectangles, ellipses, text, notes, and frames fast.
 2. Press T for text, S for a sticky note, or F for a frame.
 3. A key places it at the pointer; drag with the tool to size it.
 4. Double-click to edit the label, or Ctrl+E for a source-backed item such as a diagram block or UML class.
-5. For pack shapes press Shift+S (or open Insert ▾ → Shapes): 60 curated shapes in 4 packs, click or drag to place (see Shape packs & stencils).
+5. For pack shapes press Shift+S (or open Insert ▾ → Browse Elements & Shapes…): 60 curated shapes in 4 packs, click or drag to place (see Shape packs & stencils).
 
 **Keywords:** shape, rectangle, ellipse, diamond, text, sticky, note, frame, insert, tool, shape packs, stencils
 
@@ -362,7 +362,7 @@ Choose plain arrowheads or ERD one-and-many ends.
 
 Place from 60 curated hand-drawn shapes in 4 packs, with ports that arrows bind to.
 
-1. Press Shift+S, or open Insert ▾ → Shapes, or use the command palette's Shapes…: search all enabled packs live and narrow with pack chips.
+1. Press Shift+S, or open Insert ▾ → Browse Elements & Shapes…, or use the command palette's Shapes…: search all enabled packs live and narrow with pack chips.
 2. Bundled packs are Tech & Cloud, Flowchart, Process (BPMN) and UML — 60 hand-drawn shapes between them, all supporting fill, stroke and inline text.
 3. Click a tile to place it, drag it onto the canvas, star favourites, and double-click or press Enter to edit its label.
 4. Change shape… swaps the selected shape, icon, rect, ellipse or diamond in place, keeping its label, size, style and connections.
@@ -388,14 +388,13 @@ Route elbows around boxes on a grid, and animate direction along connectors in m
 
 ### UI wireframe pieces
 
-**ID** `ui-components` · **Shortcut** `U` · **Icon** `ui`
+**ID** `ui-components` · **Shortcut** — · **Icon** `ui`
 
-Place editable buttons, inputs, cards, bars, and modals.
+Edit buttons, inputs, cards, bars, and modals created by AI or script.
 
-1. Press U, then B for a button, I for an input, or K for a card.
-2. Press N for a navigation bar, or pick Modal from the list.
-3. The piece lands at the pointer; drag or resize it into place.
-4. Restyle it with the normal controls, or Ctrl+D to duplicate.
+1. Ask AI or a script to place UI pieces via canvas.shapes (ui_button, ui_input, ui_card, ui_navbar, ui_modal).
+2. Once on the canvas, drag or resize them like any other shape.
+3. Double-click to edit their label, restyle with the normal controls, or Ctrl+D to duplicate.
 
 **Keywords:** UI, wireframe, button, input, card, navbar, modal, component, mockup
 
@@ -474,12 +473,12 @@ Move around a large drawing without changing the document.
 
 Draw native UML classes and sequences, with pack shapes for the other diagram kinds.
 
-1. Insert a native UML class (Shift+U, then C) or sequence (Shift+U, then S) in the editor; from a program, canvas.shapes takes kind 'uml_class', while a sequence is placed separately with canvas.place({uml_sequence: text, at}).
+1. Press Shift+U to open the UML submenu: C inserts a native UML class, S inserts a Mermaid sequence diagram block, and A opens All UML shapes… in the Elements drawer.
 2. A class box holds attributes, operations and enum literals: + Attribute/+ Operation on its bar, double-click a row to edit it, Ctrl+E for the whole text.
 3. Pick a relationship on an arrow for hollow generalization/realization triangles, filled or hollow diamonds, and multiplicity labels at each end.
 4. A sequence is Mermaid sequenceDiagram source: participants, lifelines, activations, notes and alt/opt/loop frames; + Participant and + Message are on its bar.
 5. Use case, state and activity diagrams use the bundled UML shape pack (actors, use cases, states, decisions, fork/joins) and ordinary lanes.
-6. Pasting Mermaid defaults to a diagram block; choose UML classes or UML sequence in the chooser for the native elements, or Shapes for loose shapes.
+6. Pasting Mermaid defaults to a diagram block; class pastes also offer UML classes for native elements, and Shapes offers loose shapes.
 
 **Keywords:** uml, class diagram, sequence diagram, use case, state diagram, activity diagram, generalization, composition, aggregation, multiplicity, lifeline, actor
 
@@ -627,10 +626,10 @@ Paste Mermaid or D2 as one editable block by default, or choose loose Shapes.
 1. Copy Mermaid or D2 text and press Ctrl+V; it defaults to one editable Diagram block that keeps its source. Shift+G inserts an empty Diagram block directly.
 2. Choose Shapes in the chooser only when you explicitly want loose shapes with bound arrows instead of a block.
 3. Double-click the block (or Ctrl+E) to edit its source with a live preview; convert it to shapes in one undo step when the layout needs hand placement.
-4. Mermaid class and sequence pastes also offer native UML classes and a UML sequence beside the block.
+4. Mermaid class pastes also offer native UML classes beside the block; sequence pastes use the editable Diagram block directly.
 5. SQL DDL becomes ERD tables with bound arrows, and Compose or OpenAPI text becomes editable shapes and tables.
 
-**Keywords:** mermaid, flowchart, sequence, state, class, ER, SQL, DDL, docker-compose, OpenAPI, diagram, paste, d2, diagram block, editable source, uml classes, uml sequence
+**Keywords:** mermaid, flowchart, sequence, state, class, ER, SQL, DDL, docker-compose, OpenAPI, diagram, paste, d2, diagram block, editable source, uml classes
 
 ### Drop in text files
 
@@ -939,7 +938,7 @@ Use frames for layout and scenes as camera views.
 Speak scene narration over an MP4, with burned, track or file captions; GIFs get burned captions only.
 
 1. Write per-scene narration in Presentation settings — separate from speaker notes, which are never exported.
-2. Configure a voice engine in Settings → Voice (off by default; local programs speak on this computer, and a remote speech server needs your explicit allow for its host).
+2. Configure a voice engine in Settings → AI & models (off by default; local programs speak on this computer, and a remote speech server needs your explicit allow for its host).
 3. Check crtalo.voices() and crtalo.narration_plan({id}) from a chat, or Preview voice in the panel, before exporting.
 4. Export MP4 or GIF with narration on and the scenes camera: speech stretches a scene's timing and is never cut to fit seconds.
 5. MP4 can burn captions, carry a subtitle track, and write .srt/.vtt files; a GIF has no sound and shows burned captions only.

@@ -1,9 +1,11 @@
-//! Editing a `uml_sequence` element in place: its whole Mermaid `sequenceDiagram` source, or one
-//! appended message. The element keeps its id, style and attached arrows/pins; source edits keep
-//! the marks of participants and messages that remain and refuse removing a bound one.
+//! Editing a `uml_sequence` element or a Mermaid sequence `diagram` block in place: its whole
+//! Mermaid `sequenceDiagram` source, or one appended message. The element keeps its id, style and
+//! attached arrows/pins; source edits keep the marks of participants and messages that remain and
+//! refuse removing a bound one.
 use super::args::{Field, Object, Problems};
 use super::{Draft, Host, Outcome, draw, review};
 use crate::import::mermaid::sequence::Event;
+use crate::scene::DiagramLang;
 use crate::uml::sequence;
 use serde_json::{Value, json};
 
@@ -152,17 +154,32 @@ pub(super) fn sequence_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn
     };
     problems.check()?;
 
-    let current = match draft
-        .element(&id)
-        .filter(|e| e.kind == "uml_sequence")
-        .and_then(|e| e.uml_sequence.as_ref())
-    {
-        Some(data) => data.text.clone(),
-        None => {
-            let found = draft.resolve(std::slice::from_ref(&id), "id", &mut problems);
-            if found.len() == 1 {
+    let (current, is_diagram_block) = match draft.element(&id) {
+        Some(e) if e.kind == "uml_sequence" => match e.uml_sequence.as_ref() {
+            Some(data) => (data.text.clone(), false),
+            None => {
                 problems.add("id", format!("{id} is not a UML sequence"));
+                return Err(problems);
             }
+        },
+        Some(e) if e.kind == "diagram" => match e.diagram.as_ref() {
+            Some(data)
+                if data.lang == DiagramLang::Mermaid
+                    && sequence::parse_text(&data.text).is_ok() =>
+            {
+                (data.text.clone(), true)
+            }
+            _ => {
+                problems.add("id", format!("{id} is not a UML sequence"));
+                return Err(problems);
+            }
+        },
+        Some(_) => {
+            problems.add("id", format!("{id} is not a UML sequence"));
+            return Err(problems);
+        }
+        None => {
+            let _ = draft.resolve(std::slice::from_ref(&id), "id", &mut problems);
             return Err(problems);
         }
     };
@@ -197,8 +214,29 @@ pub(super) fn sequence_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn
         .1;
 
     let mut next = draft.stage();
-    sequence::apply_text(&mut next, &id, next_text.clone())
-        .map_err(|error| Problems::one(edit_path, error))?;
+    if is_diagram_block {
+        let index = next
+            .elements
+            .iter()
+            .position(|e| e.id == id)
+            .ok_or_else(|| Problems::one("id", format!("no element with id {id}")))?;
+        let before_ctx = crate::source_element::Ctx::new(Some(&next), draft.dark);
+        let before_marks = crate::source_element::of(&next.elements[index])
+            .map(|kind| kind.mark_ids(&next.elements[index], &before_ctx))
+            .unwrap_or_default();
+        let kind = crate::source_element::of(&next.elements[index]).expect("a diagram block");
+        kind.set_source(&mut next.elements[index], next_text.clone())
+            .map_err(|err| Problems::one(edit_path, err.full()))?;
+        let after_ctx = crate::source_element::Ctx::new(Some(&next), draft.dark);
+        let after_marks = crate::source_element::of(&next.elements[index])
+            .map(|kind| kind.mark_ids(&next.elements[index], &after_ctx))
+            .unwrap_or_default();
+        crate::diagram::check_removed_marks(&next, &id, &before_marks, &after_marks)
+            .map_err(|err| Problems::one(edit_path, err))?;
+    } else {
+        sequence::apply_text(&mut next, &id, next_text.clone())
+            .map_err(|error| Problems::one(edit_path, error))?;
+    }
     draft.accept(next, None, host)?;
     let mut warnings = review::off_canvas(draft, std::slice::from_ref(&id));
     warnings.extend(review::general(draft));
@@ -327,5 +365,43 @@ mod tests {
             json!({"id": "a1", "text": "sequenceDiagram\nA->>B: x\n"}),
         );
         assert!(error.contains("not a UML sequence"), "{error}");
+    }
+
+    #[test]
+    fn sequence_edit_supports_mermaid_sequence_diagram_blocks() {
+        let mut doc = Document::default();
+        let mut e = Element::new("diagram", 100.0, 100.0);
+        e.id = "diag_seq".into();
+        e.diagram = Some(crate::scene::DiagramData {
+            lang: crate::scene::DiagramLang::Mermaid,
+            text: "sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hello\n"
+                .into(),
+            placed: std::collections::BTreeMap::new(),
+            direction: None,
+            reveal: None,
+        });
+        doc.elements.push(e);
+        let mut d = Draft::new(doc, 3, Profile::Headless, Mode::Diagram);
+        let value = run(
+            &mut d,
+            "sequence_edit",
+            json!({"id": "diag_seq", "add_message": {"from": "B", "to": "A", "label": "Ack", "kind": "reply"}}),
+        );
+        let text = d
+            .element("diag_seq")
+            .unwrap()
+            .diagram
+            .as_ref()
+            .unwrap()
+            .text
+            .clone();
+        assert!(text.contains("B-->>A: Ack"), "{text}");
+        assert_eq!(value["sequence"]["messages"], 2);
+        let error = fails(
+            &mut d,
+            "sequence_edit",
+            json!({"id": "diag_seq", "text": "flowchart LR\nA-->B\n"}),
+        );
+        assert!(error.contains("not a Mermaid sequence"), "{error}");
     }
 }

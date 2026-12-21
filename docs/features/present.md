@@ -78,7 +78,7 @@ Narration is the text a voice speaks over a scene in a **narrated video** (MP4, 
 
 ### Voice settings
 
-**Settings > Voice** picks the engine every narrated export uses on this computer. Settings are per machine and are never saved in a drawing, so a drawing never chooses which program runs.
+**Settings > AI & models** picks the engine every narrated export uses on this computer. Settings are per machine and are never saved in a drawing, so a drawing never chooses which program runs. You can also save a machine-level default voice id (`default_voice`), which MCP exports use when `voice: "default"` is requested (or when the drawing has no voice set).
 
 - **None** is the default: narration is silent and no program runs or network request is made until an engine is chosen.
 - **Local program** runs a program on this computer. Presets fill the program and arguments and stay editable; a command preset appears only when the program is found on PATH: **Piper** (`piper --model {voice} --length_scale {inv_rate} --output_file {out}`, text on stdin), **espeak-ng**, **macOS say** (writing AIFF, converted by ffmpeg) and **Windows SAPI**. Arguments are one per line and are passed without a shell. Placeholders: `{out}` (WAV path to write), `{out_aiff}` (the same path with `.aiff`), `{voice}`, `{rate}`, `{inv_rate}` (`1/rate`), `{wpm}` (`round(175*rate)`) and `{text_file}`; the text is also written to stdin.
