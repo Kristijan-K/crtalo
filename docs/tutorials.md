@@ -325,7 +325,7 @@ Add rectangles, ellipses, text, notes, and frames fast.
 2. Press T for text, S for a sticky note, or F for a frame.
 3. A key places it at the pointer; drag with the tool to size it.
 4. Double-click to edit the label, or Ctrl+E for a source-backed item such as a diagram block or UML class.
-5. For pack shapes open Insert ▾ → Shapes (/ then S): 333 shapes in 10 packs, click or drag to place (see Shape packs & stencils).
+5. For pack shapes press Shift+S (or open Insert ▾ → Shapes): 333 shapes in 10 packs, click or drag to place (see Shape packs & stencils).
 
 **Keywords:** shape, rectangle, ellipse, diamond, text, sticky, note, frame, insert, tool, shape packs, stencils
 
@@ -358,11 +358,11 @@ Choose plain arrowheads or ERD one-and-many ends.
 
 ### Shape packs & stencils
 
-**ID** `shape-packs` · **Shortcut** — · **Icon** `packs`
+**ID** `shape-packs` · **Shortcut** `Shift+S` · **Icon** `packs`
 
 Place from 333 bundled shapes in 10 packs, with ports that arrows bind to.
 
-1. Open Insert ▾ → Shapes (/ then S), or the command palette's Shapes…: search all enabled packs live and narrow with pack chips.
+1. Press Shift+S, or open Insert ▾ → Shapes, or use the command palette's Shapes…: search all enabled packs live and narrow with pack chips.
 2. Bundled packs are Flowchart, BPMN, C4, Network, Cloud, Kubernetes, AWS, Azure, GCP and UML — 333 original shapes between them.
 3. Click a tile to place it, drag it onto the canvas, star favourites, and switch an icon between Picture and Ink look in the panel.
 4. Change shape… swaps the selected shape, icon, rect, ellipse or diamond in place, keeping its label, size, style and connections.
@@ -462,19 +462,19 @@ Move around a large drawing without changing the document.
 1. Hold Space and drag to pan with any tool.
 2. Press H when you want to pan with a plain drag.
 3. Scroll to pan, and Ctrl+scroll to zoom at the pointer.
-4. Ctrl+0 fits 100%, Shift+1 fits all, Shift+2 fits the selection.
+4. Ctrl+0 or Shift+0 fits 100%, Shift+1 fits all, Shift+2 fits the selection.
 
-**Keywords:** pan, zoom, fit, hand, view, space, scroll, shift+1, shift+2, ctrl+0
+**Keywords:** pan, zoom, fit, hand, view, space, scroll, shift+0, shift+1, shift+2, ctrl+0
 
 ## Insert & structure
 
 ### UML diagrams
 
-**ID** `uml-diagrams` · **Shortcut** — · **Icon** `uml`
+**ID** `uml-diagrams` · **Shortcut** `Shift+U` · **Icon** `uml`
 
 Draw native UML classes and sequences, with pack shapes for the other diagram kinds.
 
-1. Insert a native UML class (/ then Y, then C) or sequence (/ then Y, then S) in the editor; from a program, canvas.shapes takes kind 'uml_class', while a sequence is placed separately with canvas.place({uml_sequence: text, at}).
+1. Insert a native UML class (Shift+U, then C) or sequence (Shift+U, then S) in the editor; from a program, canvas.shapes takes kind 'uml_class', while a sequence is placed separately with canvas.place({uml_sequence: text, at}).
 2. A class box holds attributes, operations and enum literals: + Attribute/+ Operation on its bar, double-click a row to edit it, Ctrl+E for the whole text.
 3. Pick a relationship on an arrow for hollow generalization/realization triangles, filled or hollow diamonds, and multiplicity labels at each end.
 4. A sequence is Mermaid sequenceDiagram source: participants, lifelines, activations, notes and alt/opt/loop frames; + Participant and + Message are on its bar.
@@ -593,15 +593,15 @@ Paste at the pointer and pick how the content lands.
 
 **ID** `smart-import` · **Shortcut** — · **Icon** `import`
 
-Turn PowerPoint slides, PDF pages and Excel sheets into editable scenes and tables.
+Turn 13 document formats (PowerPoint, PDF, Excel, draw.io, Visio, Word, OpenDocument, Excalidraw, HTML, JSON, notebooks and Marp Markdown) into editable scenes and tables.
 
-1. Choose File → Import document…, or paste or drop a .pptx, .pdf or .xlsx file.
-2. Pick the slides, pages or worksheets; type a range such as 2, 5-7, and tick Show hidden only if you want those units.
+1. Choose File → Import document…, or paste or drop a .pptx, .pdf or .xlsx file (pasted .drawio, .vsdx, .docx, .odp, .ods, .ipynb and .excalidraw files open it too; .html/.htm, .json and Marp .md work through the shared backend and MCP).
+2. Pick the slides, pages or worksheets; type a range such as 2, 5-7, and tick Show hidden only if you want those units. For PDFs, choose Editable mode or Page images mode for complex layouts.
 3. Convert and review the result; an Original pane appears only when an independent original rendering is available, otherwise it is labelled Converted preview.
 4. Use Import to add everything in one undoable edit; images are embedded in the drawing and saving works offline.
-5. AI redraw is optional per unit, needs a configured agent and keeps the automatic result as fallback; limits are 64 MiB a file, and legacy, encrypted or macro files are refused.
+5. AI redraw is optional per unit, needs a configured agent and keeps the automatic result as fallback; MCP agents can use crtalo.documents.* and canvas.documents with --import-root. Limits are 64 MiB a file, and legacy, encrypted or macro files are refused.
 
-**Keywords:** smart import, import document, PowerPoint, pptx, PDF, Excel, xlsx, slides, pages, sheets, scenes, tables, drop, paste, review, original, converted preview
+**Keywords:** smart import, import document, PowerPoint, pptx, PDF, page images, Excel, xlsx, drawio, vsdx, docx, odp, ods, excalidraw, html, json, ipynb, marp, slides, pages, sheets, scenes, tables, drop, paste, review, original, converted preview
 
 ### AI redraw an imported slide
 
@@ -624,7 +624,7 @@ Redraw one imported unit with your configured AI agent while keeping the automat
 
 Paste Mermaid or D2 as one editable block by default, or choose loose Shapes.
 
-1. Copy Mermaid or D2 text and press Ctrl+V; it defaults to one editable Diagram block that keeps its source.
+1. Copy Mermaid or D2 text and press Ctrl+V; it defaults to one editable Diagram block that keeps its source. Shift+G inserts an empty Diagram block directly.
 2. Choose Shapes in the chooser only when you explicitly want loose shapes with bound arrows instead of a block.
 3. Double-click the block (or Ctrl+E) to edit its source with a live preview; convert it to shapes in one undo step when the layout needs hand placement.
 4. Mermaid class and sequence pastes also offer native UML classes and a UML sequence beside the block.

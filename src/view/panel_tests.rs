@@ -2860,9 +2860,26 @@ fn the_fonts_share_one_row_and_pressing_one_sets_the_selected_text() {
 
 #[test]
 fn minimap_auto_shows_for_large_or_offscreen_boards_and_shifts_status_cleanly() {
+    #[inline(never)]
+    fn assert_minimap(s: AppState, expected: bool, check_status_left: bool) {
+        let rt = rt_sized(s, 1280.0, 800.0);
+        assert_eq!(has(&rt, "minimap"), expected);
+        if check_status_left {
+            let minimap = rect_of(&rt, "minimap");
+            let status = rect_of(&rt, "status");
+            assert!(
+                !overlaps(minimap, status),
+                "status {status:?} overlaps minimap {minimap:?}"
+            );
+            assert!(
+                status[0] + status[2] <= minimap[0],
+                "status {status:?} should sit to the left of minimap {minimap:?}"
+            );
+        }
+    }
+
     // Empty document: hidden.
-    let rt_empty = rt_sized(state(), 1280.0, 800.0);
-    assert!(!has(&rt_empty, "minimap"));
+    assert_minimap(state(), false, false);
 
     // Small document fully inside viewport: auto-hidden.
     let mut s_small = state();
@@ -2871,8 +2888,7 @@ fn minimap_auto_shows_for_large_or_offscreen_boards_and_shifts_status_cleanly() 
         .document
         .elements
         .push(rect_at("a", 300.0, 300.0));
-    let rt_small = rt_sized(s_small, 1280.0, 800.0);
-    assert!(!has(&rt_small, "minimap"));
+    assert_minimap(s_small, false, false);
 
     // Small document extending past the viewport: auto-shown.
     let mut s_off = state();
@@ -2886,18 +2902,7 @@ fn minimap_auto_shows_for_large_or_offscreen_boards_and_shifts_status_cleanly() 
         .document
         .elements
         .push(rect_at("far", 2400.0, 1400.0));
-    let rt_off = rt_sized(s_off, 1280.0, 800.0);
-    assert!(has(&rt_off, "minimap"));
-    let minimap = rect_of(&rt_off, "minimap");
-    let status = rect_of(&rt_off, "status");
-    assert!(
-        !overlaps(minimap, status),
-        "status {status:?} overlaps minimap {minimap:?}"
-    );
-    assert!(
-        status[0] + status[2] <= minimap[0],
-        "status {status:?} should sit to the left of minimap {minimap:?}"
-    );
+    assert_minimap(s_off, true, true);
 
     // >= 20 elements fully inside viewport: auto-shown.
     let mut s_many = state();
@@ -2908,8 +2913,7 @@ fn minimap_auto_shows_for_large_or_offscreen_boards_and_shifts_status_cleanly() 
             200.0 + (i / 5) as f32 * 40.0,
         ));
     }
-    let rt_many = rt_sized(s_many, 1280.0, 800.0);
-    assert!(has(&rt_many, "minimap"));
+    assert_minimap(s_many, true, false);
 }
 
 #[test]

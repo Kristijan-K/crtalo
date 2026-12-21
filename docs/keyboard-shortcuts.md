@@ -29,13 +29,14 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `Y` | Eyedropper |
 | `Q` | Laser pointer |
 | `Z` | Region: drag to mark part of the canvas, then Tidy it or Ask AI |
-| `X` | Scene: mark an area for the replay camera (also turns on Show scenes) |
+| `X` | Scene: mark an area for the replay camera (also turns on Show scenes; `Shift+X` toggles Show scenes) |
 | `Esc` | Close an open menu, clear the tool and selection, or close the open panel/dialog |
 | `?` | Open Help: Shortcuts and What's new (installed highlights, previous releases and the offline full changelog) |
 | `F1` | Open the tutorial library |
 | **Insert** | |
 | `/` | Open the Insert menu (then press `S` for Shapes, `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `G`, `` ` ``, `U`, `I`, or `Y` for the UML submenu) |
 | `/`, then `S` | Open the Shapes panel (searchable shape packs; drag a tile to insert at the pointer) |
+| Shift+S | Open the Shapes panel directly (same as `/`, then `S`) |
 | Alt+H / Alt+V | Horizontal / vertical swimlanes |
 | Shift+D | Database cylinder |
 | Shift+E | ERD table |
@@ -44,8 +45,10 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Alt+C | Chart |
 | Shift+M | Markdown note |
 | `G` (in the Insert menu) | Diagram (Mermaid/D2) block |
+| Shift+G | Insert a Diagram (Mermaid/D2) block (same as `/`, then `G`) |
 | `Y`, then `C` (in the Insert menu) | UML class box |
 | `Y`, then `S` (in the Insert menu) | UML sequence diagram |
+| Shift+U | Open the Insert menu at its UML submenu; then `C` for a UML class box or `S` for a UML sequence diagram (same as `/`, then `Y`) |
 | `` ` `` | Code card at the pointer (the backtick key) |
 | `I` | Image from a file: choose a PNG, JPEG, WebP or SVG and it lands centred on the pointer |
 | `U`, then `B` / `I` / `K` / `N` / `M` | UI button, input, card, navbar or modal |
@@ -53,7 +56,8 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Shift+click | Add or remove an element from the selection |
 | `Tab` / `Shift+Tab` | Select the next or previous element |
 | Ctrl+A | Select all |
-| Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
+| Ctrl+Z | Undo |
+| Ctrl+Y / Ctrl+Shift+Z | Redo |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
 | Ctrl+Shift+V | Paste in place |
 | Ctrl+Alt+C / Ctrl+Alt+V | Copy style / paste style |
@@ -66,7 +70,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Shift+H | Hide / show selection |
 | Shift+H / Shift+V | Flip horizontally / vertically |
 | Ctrl+] / Ctrl+[ | Bring forward / send backward |
-| Ctrl+Shift+] / Ctrl+Shift+[ | Bring to front / send to back |
+| Ctrl+Shift+] / Ctrl+Shift+[ (also `}` / `{` on a US keyboard) | Bring to front / send to back |
 | Alt+Arrows | Align left / right / top / bottom (or move a single selected swimlane earlier / later) |
 | Alt+Shift+H / Alt+Shift+V | Align centre (H) / middle (V) |
 | Alt+Shift+X / Alt+Shift+Y | Distribute horizontally / vertically |
@@ -92,14 +96,14 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Alt+Shift+D | Detach selected component instance(s) |
 | **View & panels** | |
 | Shift+1 | Fit all content |
-| Shift+2 | Fit the selection |
+| Shift+2 | Fit the selection (on every keyboard layout) |
 | Alt+M | Show or hide the overview map (minimap) |
 | Alt+I | Quality inspector: check the drawing for clipped text, overlaps and contrast |
 | Alt+J / Alt+K | Jump to the next / previous finding (while the inspector is open) |
 | Ctrl+= (or `=` / `+`) / Ctrl+- (or `-`) | Zoom in / zoom out |
-| Ctrl+0 | Zoom to 100%, keeping the view centre |
+| Ctrl+0 / Shift+0 | Zoom to 100%, keeping the view centre |
 | Shift+L | Toggle Layers panel |
-| Shift+S | Toggle Show scenes layer |
+| Shift+X | Toggle Show scenes layer |
 | Ctrl+, | Open Settings |
 | **Files** | |
 | Alt+F | Open the File menu |

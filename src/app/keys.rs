@@ -31,6 +31,16 @@ fn alt_shift(ev: &KeyEvent) -> bool {
     ev.mods.alt && ev.mods.shift && !has_cmd(ev)
 }
 
+/// Shift+0 is 100%. Its symbol depends on the keyboard layout (")" on US, "=" on German), so the
+/// physical key decides whenever the platform reports one; without one, the symbol alone is used.
+fn shift_zero(ev: &KeyEvent, text: &str, tx: &Tx) -> bool {
+    shift_only(ev)
+        && match tx.physical_key() {
+            Some(code) => matches!(code, rune::PhysicalKeyCode::Digit0),
+            None => matches!(text, ")" | "0"),
+        }
+}
+
 fn toggle_popover(s: &mut AppState, target: Popover, open: impl FnOnce(&mut AppState)) {
     if s.popover == Some(target) {
         s.popover = None;
@@ -380,6 +390,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::Undo, tx);
             true
         }
+        Key::Command('y') if !ev.mods.alt && !ev.mods.shift => {
+            s.run(Command::Redo, tx);
+            true
+        }
         Key::Command('k') if ev.mods.alt => {
             s.run(Command::SaveStamp, tx);
             true
@@ -619,6 +633,15 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::SendBackward, tx);
             true
         }
+        // A US layout types Ctrl+Shift+] and Ctrl+Shift+[ as } and {.
+        Key::Command('}') if !ev.mods.alt => {
+            s.run(Command::BringToFront, tx);
+            true
+        }
+        Key::Command('{') if !ev.mods.alt => {
+            s.run(Command::SendToBack, tx);
+            true
+        }
         Key::Tab => {
             s.run(
                 Command::CycleSelection {
@@ -665,6 +688,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.open_settings();
             true
         }
+        Key::Text(c) if shift_zero(ev, c, tx) => {
+            s.run(Command::ZoomTo(1.0), tx);
+            true
+        }
         Key::Text(c) if matches!(c.as_str(), "=" | "+") && !ev.mods.alt => {
             s.run(Command::ZoomBy(ZOOM_STEP), tx);
             true
@@ -681,7 +708,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Text(c)
-            if (matches!(c.as_str(), "@" | "\"") || (c == "2" && ev.mods.shift))
+            if (c == "@"
+                || (c == "\""
+                    && matches!(tx.physical_key(), Some(rune::PhysicalKeyCode::Digit2)))
+                || (c == "2" && ev.mods.shift))
                 && !ev.mods.alt
                 && !has_cmd(ev) =>
         {
@@ -720,7 +750,22 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 true
             }
             "s" => {
+                s.popover = None;
+                s.open_shapes_panel();
+                true
+            }
+            "x" => {
                 s.toggle_scenes_layer();
+                true
+            }
+            "g" => {
+                s.popover = None;
+                s.insert("diagram");
+                true
+            }
+            "u" => {
+                s.popover = Some(Popover::DiagramMenu);
+                s.uml.submenu_open = true;
                 true
             }
             _ => false,

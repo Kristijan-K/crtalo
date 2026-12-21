@@ -19,7 +19,7 @@ pub struct Ctx<'a> {
     /// (a staged shape or a `Draft`).
     pub find: Option<Finder<'a>>,
     /// The active theme, when the caller has one (preserves custom Omarchy palettes and `meta.paper`).
-    pub theme: Option<crate::render::Theme>,
+    pub theme: Option<&'a crate::render::Theme>,
 }
 
 impl<'a> Ctx<'a> {
@@ -42,15 +42,16 @@ impl<'a> Ctx<'a> {
     }
 
     /// Attaches the caller's active theme so source kinds use its exact paper, ink and chrome colours.
-    pub fn with_theme(mut self, theme: &crate::render::Theme) -> Self {
+    pub fn with_theme(mut self, theme: &'a crate::render::Theme) -> Self {
         self.dark = theme.dark;
-        self.theme = Some(*theme);
+        self.theme = Some(theme);
         self
     }
 
     /// The active theme, falling back to the default paper theme matching `dark`.
     pub fn resolved_theme(&self) -> crate::render::Theme {
         self.theme
+            .copied()
             .unwrap_or_else(|| crate::render::Theme::on_paper(None, self.dark))
     }
 

@@ -536,6 +536,17 @@ mod wasm {
             }
         }
 
+        fn asset_has_fx(document: &Document, name: &str) -> bool {
+            document
+                .elements
+                .iter()
+                .chain(document.components.iter().flat_map(|c| c.elements.iter()))
+                .filter_map(|e| e.image.as_ref())
+                .any(|img| {
+                    img.asset == name && (!img.obscure.is_empty() || !img.redact.is_empty())
+                })
+        }
+
         fn on_live_text(&mut self, text: &str, tx: &mut Tx) {
             let parsed = WebMsg::parse(text);
             let _ = self.prune_stale_peers();
@@ -543,6 +554,16 @@ mod wasm {
                 Ok(Some(WebMsg::Asset { name, data })) => match STANDARD.decode(data.as_bytes()) {
                     Ok(bytes) if crate::assets::matches_name(&name, &bytes) => {
                         self.assets.put_memory(&name, bytes);
+                        self.loaded_embedded.insert(name.clone());
+                        self.live.note_asset(&name);
+                        self.doc_version += 1;
+                    }
+                    Ok(bytes)
+                        if Self::asset_has_fx(&self.document, &name)
+                            && crate::assets::sniff(&bytes)
+                                .is_ok_and(|(ext, _)| ext == "png") =>
+                    {
+                        self.assets.put_baked_memory(&name, bytes);
                         self.loaded_embedded.insert(name.clone());
                         self.live.note_asset(&name);
                         self.doc_version += 1;

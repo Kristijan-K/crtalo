@@ -1116,7 +1116,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
         .padding(6.0)
         .gap(1.0)
         .child(
-            item("insert-shapes", "Shapes", "S").on_press(|s: &mut AppState| {
+            item("insert-shapes", "Shapes", "Shift+S").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.open_shapes_panel();
             }),
@@ -1164,7 +1164,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
             }),
         )
         .child(
-            item("insert-diagram", "Diagram (Mermaid/D2)", "G").on_press(|s: &mut AppState| {
+            item("insert-diagram", "Diagram (Mermaid/D2)", "Shift+G").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert("diagram");
             }),
@@ -1209,7 +1209,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
             }),
         )
         .child(
-            item("insert-uml", "UML \u{25b8}", "Y").on_press(|s: &mut AppState| {
+            item("insert-uml", "UML \u{25b8}", "Shift+U").on_press(|s: &mut AppState| {
                 s.uml.submenu_open = true;
             }),
         );
@@ -1422,7 +1422,7 @@ pub(super) fn file_menu(
                 } else {
                     "Show scenes"
                 },
-                "Shift+S",
+                "Shift+X",
             )
             .on_press(|s: &mut AppState| {
                 s.popover = None;
