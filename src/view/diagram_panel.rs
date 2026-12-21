@@ -39,6 +39,7 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
     }
     let data = e.diagram.as_ref()?;
     let lang_name = AppState::diagram_language_name(data.lang);
+    let is_sequence = s.diagram_is_sequence(e);
     let current = s.diagram_effective_direction(e);
     let warnings = s.diagram_warnings(e);
     let error = s.diagram_error(e);
@@ -52,35 +53,64 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
         bottom + 10.0
     };
 
-    let mut directions = row()
-        .key("diagram-directions")
-        .gap(2.0)
-        .items_center()
-        .child(small(p, "Direction"));
-    for direction in DIRECTIONS {
-        directions = directions.child(
-            button(p, direction_label(direction), current == Some(direction))
-                .key(format!("diagram-direction-{}", direction.name()))
-                .help(format!("Direction: {}", direction.name()))
-                .on_press(move |s: &mut AppState| s.diagram_set_direction(direction)),
-        );
-    }
-    let actions = row()
-        .key("diagram-actions")
-        .gap(4.0)
-        .items_center()
-        .child(
-            button(p, lang_name, false)
-                .key("diagram-lang")
-                .help(format!("Diagram block · {lang_name} source")),
-        )
-        .child(directions)
-        .child(
+    let mut actions = row().key("diagram-actions").gap(4.0).items_center().child(
+        button(p, lang_name, false)
+            .key("diagram-lang")
+            .help(format!("Diagram block · {lang_name} source")),
+    );
+    if is_sequence {
+        if data.lang == crate::scene::DiagramLang::Mermaid {
+            let add_active = s.sequence_add_active();
+            let numbered = crate::uml::sequence::autonumber_enabled(&data.text);
+            actions = actions
+                .child(
+                    button(p, "+ Participant", false)
+                        .key("uml-add-participant")
+                        .help("Append a participant declaration to the sequence")
+                        .on_press(|s: &mut AppState| s.uml_sequence_add_participant()),
+                )
+                .child(
+                    button(p, "+ Message", add_active)
+                        .key("uml-add-message")
+                        .help("Click the sender's lifeline, then the recipient's, and type the label")
+                        .on_press(|s: &mut AppState| s.uml_sequence_begin_message()),
+                )
+                .child(
+                    button(p, "Autonumber", numbered)
+                        .key("uml-autonumber")
+                        .help("Add or remove the autonumber line in the sequence source")
+                        .on_press(|s: &mut AppState| s.uml_sequence_toggle_autonumber()),
+                );
+            if let Some(hint) = s.sequence_add_hint() {
+                actions = actions.child(
+                    small(p, hint)
+                        .key("uml-sequence-hint")
+                        .help("Cancel with Escape or by pressing + Message again"),
+                );
+            }
+        }
+    } else {
+        let mut directions = row()
+            .key("diagram-directions")
+            .gap(2.0)
+            .items_center()
+            .child(small(p, "Direction"));
+        for direction in DIRECTIONS {
+            directions = directions.child(
+                button(p, direction_label(direction), current == Some(direction))
+                    .key(format!("diagram-direction-{}", direction.name()))
+                    .help(format!("Direction: {}", direction.name()))
+                    .on_press(move |s: &mut AppState| s.diagram_set_direction(direction)),
+            );
+        }
+        actions = actions.child(directions).child(
             button(p, "Re-layout", false)
                 .key("diagram-relayout")
                 .help("Clear dragged node positions and lay out from the source")
                 .on_press(|s: &mut AppState| s.diagram_relayout()),
-        )
+        );
+    }
+    actions = actions
         .child(
             button(p, "Fit box", false)
                 .key("diagram-fit-box")

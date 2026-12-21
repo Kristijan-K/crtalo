@@ -281,6 +281,130 @@ impl AppState {
     }
 }
 
+/// Whether an element is an editable Mermaid sequence: either a legacy `uml_sequence` element
+/// or a Mermaid `diagram` block that parses as `Model::Sequence`.
+pub(crate) fn is_editable_sequence(e: &Element) -> bool {
+    (e.kind == "uml_sequence" && e.uml_sequence.is_some())
+        || (e.kind == "diagram"
+            && e.diagram.as_ref().is_some_and(|d| {
+                d.lang == crate::scene::DiagramLang::Mermaid
+                    && matches!(
+                        crate::diagram::parse(d.lang, &d.text),
+                        Ok((crate::diagram::Model::Sequence(_), _))
+                    )
+            }))
+}
+
+/// The Mermaid source text of an editable sequence element (`uml_sequence` or Mermaid `diagram`).
+pub(crate) fn sequence_source_of(e: &Element) -> Option<&str> {
+    if e.kind == "uml_sequence" {
+        e.uml_sequence.as_ref().map(|s| s.text.as_str())
+    } else if e.kind == "diagram" {
+        e.diagram
+            .as_ref()
+            .filter(|d| d.lang == crate::scene::DiagramLang::Mermaid)
+            .map(|d| d.text.as_str())
+    } else {
+        None
+    }
+}
+
+/// Builds a temporary `uml_sequence` element carrying the geometry and Mermaid source of either
+/// an `uml_sequence` element or a Mermaid sequence `diagram` block, so hit-testing and label
+/// placement in `crate::uml::sequence` work identically for both.
+pub(crate) fn sequence_proxy(e: &Element) -> Option<Element> {
+    if e.kind == "uml_sequence" && e.uml_sequence.is_some() {
+        return Some(e.clone());
+    }
+    if !is_editable_sequence(e) {
+        return None;
+    }
+    let text = sequence_source_of(e)?.to_owned();
+    let mut proxy = Element::new("uml_sequence", e.x, e.y);
+    proxy.id = e.id.clone();
+    proxy.w = e.w;
+    proxy.h = e.h;
+    proxy.hand = e.hand;
+    proxy.uml_sequence = Some(crate::scene::SequenceData { text, reveal: None });
+    Some(proxy)
+}
+
+/// Applies updated Mermaid sequence source to either an `uml_sequence` element or a Mermaid
+/// sequence `diagram` block, refusing removal of a bound mark and resizing to natural size.
+fn apply_sequence_text(
+    document: &mut crate::scene::Document,
+    id: &str,
+    text: String,
+) -> Result<(), String> {
+    let Some(index) = document.elements.iter().position(|e| e.id == id) else {
+        return Err("The sequence no longer exists.".to_owned());
+    };
+    if document.elements[index].kind == "uml_sequence" {
+        return crate::uml::sequence::apply_text(document, id, text);
+    }
+    if !is_editable_sequence(&document.elements[index]) {
+        return Err("This element is not an editable Mermaid sequence.".to_owned());
+    }
+    crate::uml::sequence::parse_text(&text).map_err(|err| err.full())?;
+    let Some(kind) = crate::source_element::of(&document.elements[index]) else {
+        return Err("The diagram kind is not registered.".to_owned());
+    };
+    let before_marks = {
+        let ctx = crate::source_element::Ctx::new(Some(document), false);
+        kind.mark_ids(&document.elements[index], &ctx)
+    };
+    if let Err(err) = kind.set_source(&mut document.elements[index], text.clone()) {
+        return Err(err.full());
+    }
+    let after_marks = {
+        let ctx = crate::source_element::Ctx::new(Some(document), false);
+        kind.mark_ids(&document.elements[index], &ctx)
+    };
+    crate::diagram::check_removed_marks(document, id, &before_marks, &after_marks)?;
+    let (hand, direction) = {
+        let el = &document.elements[index];
+        (
+            el.hand.unwrap_or(crate::scene::Hand::Clean),
+            el.diagram.as_ref().and_then(|d| d.direction),
+        )
+    };
+    if let Ok((model, _)) = crate::diagram::parse(crate::scene::DiagramLang::Mermaid, &text) {
+        let natural = crate::diagram::layout(&model, direction);
+        let scale = crate::import::build::scale_of(hand);
+        let el = &mut document.elements[index];
+        el.w = (natural.size[0] * scale).max(1.0);
+        el.h = (natural.size[1] * scale).max(1.0);
+    }
+    Ok(())
+}
+
+/// Reorders the dragged message in an `uml_sequence` or Mermaid sequence `diagram` block towards
+/// the row under `point`, returning a new document when the drop position changed order.
+pub(crate) fn sequence_reorder_for_point(
+    before: &crate::scene::Document,
+    id: &str,
+    from: usize,
+    point: crate::geometry::Point,
+) -> Option<crate::scene::Document> {
+    let element = before.elements.iter().find(|e| e.id == id)?;
+    if element.kind == "uml_sequence" {
+        return crate::uml::sequence::reorder_for_point(before, id, from, point);
+    }
+    let proxy = sequence_proxy(element)?;
+    let target = crate::uml::sequence::message_index_at_point(&proxy, point)?;
+    if target == from {
+        return None;
+    }
+    let text = sequence_source_of(element)?;
+    let next_text = crate::uml::sequence::reorder_text(text, from, target).ok()?;
+    if next_text == text {
+        return None;
+    }
+    let mut next = before.clone();
+    apply_sequence_text(&mut next, id, next_text).ok()?;
+    Some(next)
+}
+
 impl AppState {
     /// The single selected UML sequence, if exactly one is selected.
     pub fn selected_uml_sequence(&self) -> Option<&Element> {
@@ -292,10 +416,20 @@ impl AppState {
             .find(|e| &e.id == id && e.kind == "uml_sequence" && e.uml_sequence.is_some())
     }
 
-    fn selected_uml_sequence_id(&self) -> Result<String, String> {
+    /// The single selected editable Mermaid sequence (`uml_sequence` or Mermaid `diagram` block).
+    pub fn selected_editable_sequence(&self) -> Option<&Element> {
+        let id = self.selected.first().filter(|_| self.selected.len() == 1)?;
+        self.store
+            .document
+            .elements
+            .iter()
+            .find(|e| &e.id == id && is_editable_sequence(e))
+    }
+
+    fn selected_editable_sequence_id(&self) -> Result<String, String> {
         let e = self
-            .selected_uml_sequence()
-            .ok_or_else(|| "Select one UML sequence to edit it.".to_owned())?;
+            .selected_editable_sequence()
+            .ok_or_else(|| "Select one sequence diagram to edit it.".to_owned())?;
         if e.locked {
             return Err("This sequence is locked; unlock it first.".to_owned());
         }
@@ -307,7 +441,7 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let id = match self.selected_uml_sequence_id() {
+        let id = match self.selected_editable_sequence_id() {
             Ok(id) => id,
             Err(error) => {
                 self.error = Some(error);
@@ -317,13 +451,15 @@ impl AppState {
         let Some(e) = self.store.document.elements.iter().find(|e| e.id == id) else {
             return;
         };
-        let text = crate::uml::sequence::source_text(e).to_owned();
+        let Some(text) = sequence_source_of(e).map(str::to_owned) else {
+            return;
+        };
         let next_id = crate::uml::sequence::next_participant_id(&text);
         let number = next_id.trim_start_matches('P');
         let label = format!("Participant {number}");
         let next_text = crate::uml::sequence::append_participant(&text, &next_id, &label);
         let mut next = self.store.document.clone();
-        if let Err(error) = crate::uml::sequence::apply_text(&mut next, &id, next_text) {
+        if let Err(error) = apply_sequence_text(&mut next, &id, next_text) {
             self.error = Some(format!("Sequence could not be saved: {error}"));
             return;
         }
@@ -340,7 +476,7 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let id = match self.selected_uml_sequence_id() {
+        let id = match self.selected_editable_sequence_id() {
             Ok(id) => id,
             Err(error) => {
                 self.error = Some(error);
@@ -389,7 +525,7 @@ impl AppState {
             .document
             .elements
             .iter()
-            .find(|e| e.id == sequence_id && e.kind == "uml_sequence")
+            .find(|e| e.id == sequence_id && is_editable_sequence(e))
         else {
             self.uml.sequence_add = None;
             return;
@@ -427,7 +563,7 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let id = match self.selected_uml_sequence_id() {
+        let id = match self.selected_editable_sequence_id() {
             Ok(id) => id,
             Err(error) => {
                 self.error = Some(error);
@@ -437,14 +573,16 @@ impl AppState {
         let Some(e) = self.store.document.elements.iter().find(|e| e.id == id) else {
             return;
         };
-        let text = crate::uml::sequence::source_text(e).to_owned();
+        let Some(text) = sequence_source_of(e).map(str::to_owned) else {
+            return;
+        };
         let was_on = crate::uml::sequence::autonumber_enabled(&text);
         let next_text = crate::uml::sequence::toggle_autonumber(&text);
         if next_text == text {
             return;
         }
         let mut next = self.store.document.clone();
-        if let Err(error) = crate::uml::sequence::apply_text(&mut next, &id, next_text) {
+        if let Err(error) = apply_sequence_text(&mut next, &id, next_text) {
             self.error = Some(format!("Sequence could not be saved: {error}"));
             return;
         }
@@ -469,14 +607,16 @@ impl AppState {
             .document
             .elements
             .iter()
-            .find(|e| e.id == id && e.kind == "uml_sequence")
+            .find(|e| e.id == id && is_editable_sequence(e))
         else {
             return;
         };
         if e.locked || e.hidden {
             return;
         }
-        let text = crate::uml::sequence::source_text(e);
+        let Some(text) = sequence_source_of(e) else {
+            return;
+        };
         let Ok((_, warnings)) = crate::uml::sequence::parse_text(text) else {
             return;
         };
@@ -484,7 +624,8 @@ impl AppState {
         let Some(label) = crate::uml::sequence::message_source_label(text, index) else {
             return;
         };
-        let at = crate::uml::sequence::message_label_rect(e, index)
+        let at = sequence_proxy(e)
+            .and_then(|proxy| crate::uml::sequence::message_label_rect(&proxy, index))
             .map(|rect| [rect[0], rect[1]])
             .unwrap_or([e.x + 12.0, e.y + 12.0]);
         self.selected = vec![id.to_owned()];
@@ -516,13 +657,17 @@ impl AppState {
             let Some(e) = next
                 .elements
                 .iter()
-                .find(|e| e.id == inline.sequence_id && e.kind == "uml_sequence")
+                .find(|e| e.id == inline.sequence_id && is_editable_sequence(e))
             else {
                 self.error = Some("The sequence no longer exists.".into());
                 self.uml.inline_message = Some(inline);
                 return;
             };
-            let text = crate::uml::sequence::source_text(e).to_owned();
+            let Some(text) = sequence_source_of(e).map(str::to_owned) else {
+                self.error = Some("The sequence has no editable Mermaid source.".into());
+                self.uml.inline_message = Some(inline);
+                return;
+            };
             let label = inline.text.text.replace(['\r', '\n'], " ");
             let edited = match &inline.target {
                 SequenceLabelTarget::Existing(index) => {
@@ -540,9 +685,7 @@ impl AppState {
                     return;
                 }
             };
-            if let Err(error) =
-                crate::uml::sequence::apply_text(&mut next, &inline.sequence_id, edited)
-            {
+            if let Err(error) = apply_sequence_text(&mut next, &inline.sequence_id, edited) {
                 self.error = Some(error);
                 self.uml.inline_message = Some(inline);
                 return;

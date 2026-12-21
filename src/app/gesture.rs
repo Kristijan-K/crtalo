@@ -1267,12 +1267,14 @@ impl AppState {
                 .document
                 .elements
                 .iter()
-                .find(|e| e.id == sequence_id && e.kind == "uml_sequence")
+                .find(|e| e.id == sequence_id && crate::app::uml::is_editable_sequence(e))
                 .and_then(|e| {
                     if e.locked {
                         None
                     } else {
-                        crate::uml::sequence::participant_at(e, point).map(|pid| (pid, e.locked))
+                        let proxy = crate::app::uml::sequence_proxy(e)?;
+                        crate::uml::sequence::participant_at(&proxy, point)
+                            .map(|pid| (pid, e.locked))
                     }
                 });
             match picked {
@@ -1503,7 +1505,9 @@ impl AppState {
                 .document
                 .elements
                 .iter()
-                .any(|e| e.id == seq_id && e.kind == "uml_sequence" && !e.locked)
+                .any(|e| {
+                    e.id == seq_id && crate::app::uml::is_editable_sequence(e) && !e.locked
+                })
             && self.unlocked_hit(point[0], point[1]).as_deref() == Some(seq_id.as_str())
         {
             let zoom = self.store.document.viewport.zoom.max(0.01);
@@ -1512,10 +1516,12 @@ impl AppState {
                 .document
                 .elements
                 .iter()
-                .find(|e| e.id == seq_id && e.kind == "uml_sequence")
-                .and_then(|e| {
-                    crate::uml::sequence::message_hit(e, point, 8.0 / zoom)
-                        .or_else(|| crate::uml::sequence::message_label_hit(e, point, 2.0 / zoom))
+                .find(|e| e.id == seq_id && crate::app::uml::is_editable_sequence(e))
+                .and_then(crate::app::uml::sequence_proxy)
+                .and_then(|proxy| {
+                    crate::uml::sequence::message_hit(&proxy, point, 8.0 / zoom).or_else(|| {
+                        crate::uml::sequence::message_label_hit(&proxy, point, 2.0 / zoom)
+                    })
                 });
             if let Some(message) = hit {
                 let before = self.store.document.clone();
@@ -1597,8 +1603,11 @@ impl AppState {
                     .document
                     .elements
                     .iter()
-                    .find(|e| e.id == id && e.kind == "uml_sequence")
-                    .and_then(|e| crate::uml::sequence::message_label_hit(e, point, 3.0 / zoom));
+                    .find(|e| e.id == id && crate::app::uml::is_editable_sequence(e))
+                    .and_then(crate::app::uml::sequence_proxy)
+                    .and_then(|proxy| {
+                        crate::uml::sequence::message_label_hit(&proxy, point, 3.0 / zoom)
+                    });
                 if let Some(index) = message_label {
                     self.begin_uml_message_edit(&id, index);
                     return;
@@ -2069,7 +2078,7 @@ impl AppState {
                 if travel(point, *start) * zoom > 3.0 {
                     *moved = true;
                     self.store.document =
-                        crate::uml::sequence::reorder_for_point(before, id, *message, point)
+                        crate::app::uml::sequence_reorder_for_point(before, id, *message, point)
                             .unwrap_or_else(|| before.clone());
                 }
             }
@@ -2266,8 +2275,9 @@ impl AppState {
                 let _live = std::mem::replace(&mut self.store.document, before);
                 if !drag.cancelled() && moved {
                     let base = self.store.document.clone();
-                    let after = crate::uml::sequence::reorder_for_point(&base, &id, message, point)
-                        .unwrap_or_else(|| base.clone());
+                    let after =
+                        crate::app::uml::sequence_reorder_for_point(&base, &id, message, point)
+                            .unwrap_or_else(|| base.clone());
                     if after != base {
                         self.commit(after);
                     }

@@ -186,11 +186,12 @@ pub(super) fn inline_sequence_label(root: El, s: &AppState, w: f32, h: f32, p: &
         .document
         .elements
         .iter()
-        .find(|e| e.id == inline.sequence_id && e.kind == "uml_sequence");
+        .find(|e| e.id == inline.sequence_id && crate::app::uml::is_editable_sequence(e));
     let (x, y, width, height, size) = match &inline.target {
         crate::app::uml::SequenceLabelTarget::Existing(index) => {
-            let Some(rect) =
-                target.and_then(|e| crate::uml::sequence::message_label_rect(e, *index))
+            let Some(rect) = target
+                .and_then(crate::app::uml::sequence_proxy)
+                .and_then(|proxy| crate::uml::sequence::message_label_rect(&proxy, *index))
             else {
                 return root;
             };

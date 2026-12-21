@@ -154,12 +154,11 @@ impl PasteChoice {
     }
 }
 
-/// The explicit native UML reading for a Mermaid class or sequence paste, beside the editable
-/// diagram block (default) and the loose Shapes reading.
+/// The explicit native UML reading for a Mermaid class paste, beside the editable diagram block
+/// (default) and the loose Shapes reading.
 fn native_uml_reading(text: &str) -> Option<(&'static str, Format)> {
     match import::mermaid_kind(text) {
         Some("class diagram") => Some(("UML classes", Format::UmlClasses)),
-        Some("sequence diagram") => Some(("UML sequence", Format::UmlSequence)),
         _ => None,
     }
 }

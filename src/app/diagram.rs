@@ -83,6 +83,17 @@ impl AppState {
             .map(|err| err.full())
     }
 
+    /// Whether the diagram block currently parses as a sequence diagram.
+    pub fn diagram_is_sequence(&self, e: &Element) -> bool {
+        let Some(data) = e.diagram.as_ref() else {
+            return false;
+        };
+        matches!(
+            crate::diagram::parse(data.lang, &data.text),
+            Ok((crate::diagram::Model::Sequence(_), _))
+        )
+    }
+
     /// The layout direction in force: the block override, else the source's own for graphs.
     pub fn diagram_effective_direction(&self, e: &Element) -> Option<Direction> {
         let data = e.diagram.as_ref()?;
@@ -262,6 +273,22 @@ impl AppState {
                 return false;
             }
         };
+        let fragment_warning = lang == DiagramLang::Mermaid
+            && target == DiagramLang::D2
+            && matches!(
+                &model,
+                crate::diagram::Model::Sequence(seq)
+                    if seq.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            crate::import::mermaid::sequence::Event::Open { kind, .. }
+                                if matches!(
+                                    kind.to_ascii_lowercase().as_str(),
+                                    "alt" | "opt" | "loop" | "par" | "critical" | "break"
+                                )
+                        )
+                    })
+            );
         let printed = match crate::diagram::print::print(&model, target) {
             Ok(printed) => printed,
             Err(error) => {
@@ -311,10 +338,14 @@ impl AppState {
             return false;
         }
         self.error = None;
-        self.status = format!(
-            "Converted diagram to {}",
-            Self::diagram_language_name(target)
-        );
+        self.status = if fragment_warning {
+            "Converted diagram to D2 (fragment frames like alt/opt/loop/par/critical/break are not preserved in D2)".into()
+        } else {
+            format!(
+                "Converted diagram to {}",
+                Self::diagram_language_name(target)
+            )
+        };
         true
     }
 
@@ -1580,19 +1611,7 @@ mod tests {
         assert_eq!(rt.state.store.document.elements[0].kind, "diagram");
         let choice = rt.state.live_paste_choice().expect("chooser opens");
         let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
-        assert_eq!(
-            rows,
-            ["Diagram block", "UML sequence", "Shapes", "Code", "Text"]
-        );
-        rt.state.choose_paste(Format::UmlSequence);
-        rt.frame(0.04);
-        let elements = &rt.state.store.document.elements;
-        assert_eq!(elements.len(), 1);
-        assert_eq!(elements[0].kind, "uml_sequence");
-        assert_eq!(
-            elements[0].uml_sequence.as_ref().unwrap().text,
-            sequence_text.trim()
-        );
+        assert_eq!(rows, ["Diagram block", "Shapes", "Code", "Text"]);
         assert!(rt.state.store.undo());
         assert!(rt.state.store.document.elements.is_empty());
 
@@ -1606,5 +1625,53 @@ mod tests {
         let elements = &rt.state.store.document.elements;
         assert!(elements.iter().all(|e| e.kind != "uml_sequence"));
         assert!(elements.iter().any(|e| e.kind == "arrow"));
+    }
+
+    #[test]
+    fn sequence_diagram_block_edits_inline_and_warns_when_converting_fragments_to_d2() {
+        let mut s = state();
+        let mut e = Element::new("diagram", 200.0, 220.0);
+        e.id = "seq_block".into();
+        e.w = 420.0;
+        e.h = 300.0;
+        e.diagram = Some(crate::scene::DiagramData {
+            lang: DiagramLang::Mermaid,
+            text: "sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nalt ok\nA->>B: Hello\nend\n".into(),
+            direction: None,
+            placed: Default::default(),
+            reveal: None,
+        });
+        s.store.document.elements.push(e);
+        s.selected = vec!["seq_block".into()];
+        assert!(s.diagram_is_sequence(s.selected_diagram().unwrap()));
+
+        let mut rt = rt_for(s);
+        rt.frame(0.0);
+        let has = |rt: &rune::Runtime<AppState>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key))
+        };
+        assert!(has(&rt, "diagram-bar"));
+        assert!(has(&rt, "uml-add-participant"));
+        assert!(has(&rt, "uml-add-message"));
+        assert!(has(&rt, "uml-autonumber"));
+        assert!(!has(&rt, "diagram-directions"));
+        assert!(!has(&rt, "diagram-relayout"));
+
+        rt.state.uml_sequence_add_participant();
+        let text = rt.state.selected_diagram().unwrap().diagram.as_ref().unwrap().text.clone();
+        assert!(text.contains("participant P1 as Participant 1"));
+
+        rt.state.uml_sequence_toggle_autonumber();
+        let text = rt.state.selected_diagram().unwrap().diagram.as_ref().unwrap().text.clone();
+        assert!(crate::uml::sequence::autonumber_enabled(&text));
+
+        assert!(rt.state.diagram_convert_language());
+        assert_eq!(
+            rt.state.selected_diagram().unwrap().diagram.as_ref().unwrap().lang,
+            DiagramLang::D2
+        );
+        assert!(rt.state.status.contains("fragment"));
     }
 }
