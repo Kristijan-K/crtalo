@@ -46,6 +46,7 @@ const AREA_KINDS: &[&str] = &[
     "table",
     "code",
     "markdown",
+    "shape",
     "ui_button",
     "ui_input",
     "ui_card",
@@ -2151,6 +2152,18 @@ pub(super) fn palette_set_popover(s: &AppState, w: f32, p: &Palette) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wanted_for_shape_enables_fill_fill_style_and_label() {
+        let s = AppState::new();
+        let w = wanted(&s, &["shape".to_owned()]).expect("shape shows style panel");
+        assert!(w.fill, "shape shows fill controls");
+        assert!(w.fill_style, "shape shows fill style controls");
+        assert!(w.label, "shape shows label colour controls");
+        assert!(w.hand, "shape shows hand controls");
+        assert!(w.dash, "shape shows dash controls");
+        assert!(!w.radius, "shape has no corner radius");
+    }
 
     #[test]
     fn the_pen_has_a_brush_and_smoothing_row_and_the_highlighter_does_not() {

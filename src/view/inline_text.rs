@@ -168,7 +168,7 @@ fn label_place(
 /// Whether an element's editor is source text: multi-line by nature, so Enter starts a line in it
 /// and it keeps the source layout. Charts are source text too: their editor is their data.
 fn is_source(e: &Element) -> bool {
-    crate::source_element::is_source(&e.kind)
+    crate::source_element::of(e).is_some_and(|k| k.source(e).is_some())
         || crate::architecture::editor_text(e).is_some()
         || e.code.is_some()
         || e.table.as_ref().is_some_and(|t| t.row_ids.is_empty())
@@ -242,7 +242,7 @@ pub(super) fn inline_text(
     let timeline = target.kind == "timeline";
     let code = target.code.is_some();
     let table = target.table.as_ref().is_some_and(|t| t.row_ids.is_empty());
-    let source_kind = crate::source_element::is_source(&target.kind);
+    let source_kind = crate::source_element::of(target).is_some_and(|k| k.source(target).is_some());
     let chart = target.kind == "chart";
     let diagram = target.kind == "diagram";
     let sequence = target.kind == "uml_sequence";
@@ -646,5 +646,31 @@ mod tests {
         press(&mut rt, Key::Enter, Mods::default());
         assert_eq!(rt.state.modal, Modal::Text, "the source editor stays open");
         assert_eq!(rt.state.edit.text, "fn a() {}\n");
+    }
+
+    #[test]
+    fn shape_uses_label_editor_while_source_kinds_use_source_editor() {
+        let mut shape = element("shape", "Decision");
+        shape.shape = Some(crate::scene::ShapeData {
+            parts: crate::shape::rect_parts(),
+            ..crate::scene::ShapeData::default()
+        });
+        assert!(!is_source(&shape));
+
+        let mut diagram = element("diagram", "");
+        diagram.diagram = Some(crate::scene::DiagramData::default());
+        assert!(is_source(&diagram));
+
+        let mut timeline = element("timeline", "");
+        timeline.timeline = Some(crate::scene::TimelineData::default());
+        assert!(is_source(&timeline));
+
+        let mut chart = element("chart", "");
+        chart.chart = Some(crate::scene::ChartData::default());
+        assert!(is_source(&chart));
+
+        let mut sequence = element("uml_sequence", "");
+        sequence.uml_sequence = Some(crate::scene::SequenceData::default());
+        assert!(is_source(&sequence));
     }
 }
