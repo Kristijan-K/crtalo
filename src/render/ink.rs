@@ -162,6 +162,8 @@ fn seam_hits_clip(a: Point, b: Point, clip: [f32; 4]) -> bool {
         && a[1].min(b[1]) - pad <= clip[3]
 }
 
+/// The painted ink of one cached drawing, with the element's own `fade` applied at paint time. The
+/// cached pieces never hold it, so one translucent drawing serves every opacity it is shown at.
 fn materialize(local: &Local, parts: &[InkPart]) -> Vec<El> {
     let clip = local.tile_clip;
     let mut out = Vec::with_capacity(parts.len());
@@ -171,18 +173,23 @@ fn materialize(local: &Local, parts: &[InkPart]) -> Vec<El> {
                 let mut shape = Shape::new();
                 for piece in areas {
                     if clip.is_none_or(|c| hits_clip(piece.bounds, c)) {
-                        shape = shape.fill_area(&piece.area, piece.color);
+                        let colour = fade_colour(piece.color, local.fade);
+                        note_paint(colour);
+                        shape = shape.fill_area(&piece.area, colour);
                     }
                 }
                 for soup in tris {
                     if clip.is_none_or(|c| hits_clip(soup.bounds, c)) {
-                        shape =
-                            shape.triangles(soup.points.clone(), std::slice::from_ref(&soup.color));
+                        let colour = fade_colour(soup.color, local.fade);
+                        note_paint(colour);
+                        shape = shape.triangles(soup.points.clone(), std::slice::from_ref(&colour));
                     }
                 }
                 for seam in seams {
                     if clip.is_none_or(|c| seam_hits_clip(seam.a, seam.b, c)) {
-                        shape = shape.line(seam.a, seam.b, 1.6, LineCap::Butt, seam.color);
+                        let colour = fade_colour(seam.color, local.fade);
+                        note_paint(colour);
+                        shape = shape.line(seam.a, seam.b, 1.6, LineCap::Butt, colour);
                     }
                 }
                 out.extend(direct(local, shape));
@@ -191,6 +198,44 @@ fn materialize(local: &Local, parts: &[InkPart]) -> Vec<El> {
         }
     }
     out
+}
+
+/// `colour` with its alpha scaled by the ink's `fade`, the opacity a baked stroke paints itself
+/// (see [`opacity_split`]). A fade of one leaves the colour as it is.
+fn fade_colour(colour: Color, fade: f32) -> Color {
+    if is_faded(fade) {
+        colour.alpha(colour.a * fade)
+    } else {
+        colour
+    }
+}
+
+/// Whether an ink drawing at this `fade` is translucent, so it is built as triangle soup. The
+/// exact fade is not part of the cache key: only this bool is.
+fn is_faded(fade: f32) -> bool {
+    fade < 0.999
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The alpha of every ink colour `materialize` painted on this thread, since the last take.
+    static PAINTED_ALPHAS: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The alphas the ink painted since the last call, in paint order. Tests only: they read what a
+/// draw actually paints, after the element's fade has been applied.
+#[cfg(test)]
+pub(crate) fn take_painted_alphas() -> Vec<f32> {
+    PAINTED_ALPHAS.with_borrow_mut(std::mem::take)
+}
+
+/// Records one painted colour for [`take_painted_alphas`]. Does nothing outside tests.
+#[inline]
+fn note_paint(colour: Color) {
+    #[cfg(test)]
+    PAINTED_ALPHAS.with_borrow_mut(|alphas| alphas.push(colour.a));
+    #[cfg(not(test))]
+    let _ = colour;
 }
 
 /// One cached ink drawing and the bookkeeping its eviction needs.
@@ -359,9 +404,11 @@ pub(crate) fn ink_prewarm_scanned() -> usize {
 }
 
 /// The key an ink drawing is cached under: the element's own fields, the theme, the zoom and LOD
-/// tier it is drawn at, the wrapper box and its origin (for zoom-dependent drawings), and the
-/// taught hand when the element asks for it. Where the element sits on the canvas is not part of
-/// it: paths are drawn in the wrapper, whose own position moves with the element.
+/// tier it is drawn at, the wrapper box and its origin (for zoom-dependent drawings), whether it
+/// is faded (a bool, see [`is_faded`]) and the taught hand when the element asks for it. Where the
+/// element sits on the canvas is not part of it: paths are drawn in the wrapper, whose own
+/// position moves with the element. Neither is the fade's value: the ink paints it at materialize
+/// time, so every translucent opacity shares one drawing.
 fn ink_key(e: &Element, local: &Local, theme: &Theme, mine: Option<&HandProfile>) -> u64 {
     ink_key_parts(
         e,
@@ -370,6 +417,7 @@ fn ink_key(e: &Element, local: &Local, theme: &Theme, mine: Option<&HandProfile>
         local.lod,
         local.size,
         local.origin,
+        is_faded(local.fade),
         theme,
         mine,
     )
@@ -383,6 +431,7 @@ fn ink_key_parts(
     lod: u8,
     size: [f32; 2],
     origin: Point,
+    faded: bool,
     theme: &Theme,
     mine: Option<&HandProfile>,
 ) -> u64 {
@@ -392,7 +441,7 @@ fn ink_key_parts(
     // coordinates even when it is a zoom-free kind: only a top-level unit wrapper cancels zoom.
     let unit = unit_flag && zoom_free(e);
     let draw_zoom = if unit { 1.0 } else { local_zoom };
-    (theme, draw_zoom.to_bits(), unit_flag, lod).hash(&mut key);
+    (theme, draw_zoom.to_bits(), unit_flag, lod, faded).hash(&mut key);
     if !unit {
         // A world-unit drawing maps its box onto the wrapper, so the fringe the box carries for
         // its zoom (and where the wrapper starts) cancels out. Only drawings measured in wrapper
@@ -576,8 +625,8 @@ fn push_painted_translucent(polygons: &[Vec<Point>], color: Color, tris: &mut Ve
 }
 
 /// Whether a freehand ink element has only a stroke (no fill or label) and a sub-1 element
-/// opacity, so its opacity can be baked directly into the stroke colour without an isolated
-/// `.layer_opacity` offscreen pass.
+/// opacity. Such a stroke paints that opacity itself, as the fade [`opacity_split`] gives, so its
+/// wrapper stays opaque and no isolated `.layer_opacity` offscreen pass is needed.
 pub(super) fn bakes_element_opacity(e: &Element, theme: &Theme) -> bool {
     if e.kind != "freehand"
         || !wants_ink(e)
@@ -592,6 +641,19 @@ pub(super) fn bakes_element_opacity(e: &Element, theme: &Theme) -> bool {
         && e.style.fill_style != FillStyle::None
         && theme.color(&e.style.fill).a > 0.0;
     !has_fill && e.style.stroke_width > 0.0 && theme.color(&e.style.stroke).a > 0.0
+}
+
+/// How a top-level element's own opacity is applied, as `(wrapper, fade)`: the wrapper's
+/// `.layer_opacity` and the opacity the ink paints itself. A stroke that bakes its opacity has an
+/// opaque wrapper and its opacity as the fade; every other element has a fade of one, and its
+/// wrapper carries the opacity once. Shared by the document and tile draws, and by the pre-warm
+/// keys that must match them.
+pub(super) fn opacity_split(e: &Element, theme: &Theme) -> (f32, f32) {
+    if bakes_element_opacity(e, theme) {
+        (1.0, e.style.opacity)
+    } else {
+        (e.style.opacity, 1.0)
+    }
 }
 
 /// A faint second pass of the same outline, offset by a stable amount, standing in for the paper
@@ -689,6 +751,7 @@ pub(super) fn marker_overflows(e: &Element, mine: Option<&HandProfile>) -> bool 
         lod: 0,
         tile_world: None,
         tile_clip: None,
+        fade: 1.0,
     };
     let (region, passes) = marker_passes(&unit, e, &hand, &loops);
     passes.iter().any(|polygons| {
@@ -953,10 +1016,10 @@ fn freehand_parts(
     let min_tol = if coarse { COARSE_LOD_TOL } else { 0.0 };
     let size = e.style.stroke_width;
     if size > 0.0 {
-        let mut color = theme.color(&e.style.stroke);
-        if bakes_element_opacity(e, theme) {
-            color = color.alpha(color.a * e.style.opacity);
-        }
+        // The stroke's own opacity is not in this colour: a faded drawing paints its fade at
+        // materialize, so the cached pieces are the same at every translucent opacity.
+        let color = theme.color(&e.style.stroke);
+        let faded = is_faded(local.fade);
         if color.a > 0.0 {
             let look = ink::look(brush);
             let pressure_opacity = if brush == Brush::Pencil {
@@ -969,14 +1032,16 @@ fn freehand_parts(
             // Split long opaque grainless open strokes into overlapping spatial chunks so tiles
             // only materialize chunks intersecting their clip rect. Never chunk translucent
             // strokes (overlaps would double-blend).
-            let chunk = (!e.closed && stroke_color.a >= 0.999 && look.grain <= 0.03)
+            let chunk = (!faded && !e.closed && stroke_color.a >= 0.999 && look.grain <= 0.03)
                 .then_some((CHUNK_THRESHOLD, CHUNK_LEN));
             let on_screen = stroke_polygons_lod(local, e, brush, &hand, size, min_tol, chunk);
             if !on_screen.is_empty() {
                 let mut areas = Vec::new();
                 let mut tris = Vec::new();
                 let mut seams = Vec::new();
-                if stroke_color.a >= 0.999 {
+                // A faded stroke takes the soup even when its colour is opaque: opaque chunks and
+                // seams would double-blend under the fade.
+                if !faded && stroke_color.a >= 0.999 {
                     let opaque = stroke_color.alpha(1.0);
                     for polygon in &on_screen {
                         push_painted_opaque(polygon, opaque, &mut areas, &mut seams);
@@ -1325,7 +1390,7 @@ impl InkPrewarmPlan {
             } else {
                 Vec::new()
             };
-            let local = super::ink_local(e, &strokes, self.zoom);
+            let local = super::ink_local(e, &strokes, self.zoom, theme);
             // Recompute the key at build time exactly as tile rendering does; it equals the
             // planned key for the snapshot this plan was made from, and stays correct even if
             // the document moved under the plan.
@@ -1359,14 +1424,25 @@ impl InkPrewarmPlan {
         mine: Option<&HandProfile>,
     ) -> u64 {
         if zoom_free(e) {
-            return ink_key_parts(e, true, 1.0, self.lod, [0.0, 0.0], [0.0, 0.0], theme, mine);
+            let faded = is_faded(opacity_split(e, theme).1);
+            return ink_key_parts(
+                e,
+                true,
+                1.0,
+                self.lod,
+                [0.0, 0.0],
+                [0.0, 0.0],
+                faded,
+                theme,
+                mine,
+            );
         }
         let strokes = if e.kind == "freehand" {
             geometry::paths(empty_index, e)
         } else {
             Vec::new()
         };
-        let local = super::ink_local(e, &strokes, self.zoom);
+        let local = super::ink_local(e, &strokes, self.zoom, theme);
         ink_key(e, &local, theme, mine)
     }
 }
@@ -1413,7 +1489,7 @@ pub(crate) fn inspect_freehand_lod(
     let empty_doc = crate::scene::Document::default();
     let empty_index = geometry::Index::new(&empty_doc);
     let strokes = geometry::paths(&empty_index, e);
-    let local = super::ink_local(e, &strokes, zoom);
+    let local = super::ink_local(e, &strokes, zoom, theme);
     let key = ink_key(e, &local, theme, mine);
     let cached = cached_ink(key, || freehand_parts(&local, e, theme, mine));
     let mut total_areas = 0usize;
@@ -1483,6 +1559,7 @@ mod translucent_tests {
                 lod: 0,
                 tile_world: None,
                 tile_clip: None,
+                fade: 1.0,
             },
             &e,
             Brush::Pencil,
@@ -1508,7 +1585,7 @@ mod translucent_tests {
         let empty_doc = crate::scene::Document::default();
         let empty_index = geometry::Index::new(&empty_doc);
         let strokes = geometry::paths(&empty_index, &e);
-        let local = super::super::ink_local(&e, &strokes, 1.0);
+        let local = super::super::ink_local(&e, &strokes, 1.0, &theme);
         let parts = freehand_parts(&local, &e, &theme, None);
         assert!(!parts.is_empty());
         for part in &parts {
@@ -1528,7 +1605,7 @@ mod translucent_tests {
         let empty_doc = crate::scene::Document::default();
         let empty_index = geometry::Index::new(&empty_doc);
         let strokes = geometry::paths(&empty_index, &e);
-        let local = super::super::ink_local(&e, &strokes, 1.0);
+        let local = super::super::ink_local(&e, &strokes, 1.0, &theme);
         let parts = freehand_parts(&local, &e, &theme, None);
         let mut saw_area = false;
         for part in &parts {
@@ -1575,7 +1652,7 @@ mod hand_tests {
         let empty_doc = crate::scene::Document::default();
         let empty_index = geometry::Index::new(&empty_doc);
         let strokes = geometry::paths(&empty_index, &light);
-        let local = super::super::ink_local(&light, &strokes, 1.0);
+        let local = super::super::ink_local(&light, &strokes, 1.0, &theme);
 
         let alpha_of = |el: &Element| -> f32 {
             let parts = freehand_parts(&local, el, &theme, None);
@@ -1642,7 +1719,7 @@ mod ink_cache_prewarm_tests {
         } else {
             Vec::new()
         };
-        let local = super::super::ink_local(e, &strokes, zoom);
+        let local = super::super::ink_local(e, &strokes, zoom, theme);
         ink_key(e, &local, theme, None)
     }
 
@@ -1855,7 +1932,7 @@ mod source_ink_key_tests {
         let theme = Theme::on_paper(None, false);
         let key = |zoom: f32, origin: [f32; 2], size: [f32; 2]| {
             // A source expansion passes a wrapper local (`unit_flag` false) even for this kind.
-            ink_key_parts(&e, false, zoom, 0, size, origin, &theme, None)
+            ink_key_parts(&e, false, zoom, 0, size, origin, false, &theme, None)
         };
         let a = key(1.0, [10.0, 20.0], [104.0, 54.0]);
         let b = key(2.0, [10.0, 20.0], [204.0, 104.0]);
@@ -1864,8 +1941,28 @@ mod source_ink_key_tests {
         assert_ne!(a, c, "the wrapper origin changes the drawn placement");
         // A top-level zoom-free wrapper draws in world units, so zoom/size/origin cancel out.
         assert_eq!(
-            ink_key_parts(&e, true, 1.0, 0, [0.0, 0.0], [0.0, 0.0], &theme, None),
-            ink_key_parts(&e, true, 2.0, 0, [9.0, 9.0], [4.0, 4.0], &theme, None)
+            ink_key_parts(
+                &e,
+                true,
+                1.0,
+                0,
+                [0.0, 0.0],
+                [0.0, 0.0],
+                false,
+                &theme,
+                None,
+            ),
+            ink_key_parts(
+                &e,
+                true,
+                2.0,
+                0,
+                [9.0, 9.0],
+                [4.0, 4.0],
+                false,
+                &theme,
+                None,
+            )
         );
     }
 }

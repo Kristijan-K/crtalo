@@ -374,6 +374,10 @@ struct Local {
     /// The same tile rectangle expressed in this `Local`'s coordinates, used to cull individual
     /// ink areas and polyline segments wholly outside this tile.
     tile_clip: Option<[f32; 4]>,
+    /// The opacity the ink paints itself, from [`ink::opacity_split`]: a freehand stroke that
+    /// bakes its own opacity has it here, and every other drawing has one, since its wrapper
+    /// applies the opacity once.
+    fade: f32,
 }
 
 impl Local {
@@ -861,6 +865,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         // Freehand ink is drawn in world units, so a zoom change rebuilds nothing for it.
         let unit = ink::zoom_free(e);
         let draw_zoom = if unit { 1.0 } else { zoom };
+        let (opacity, fade) = ink::opacity_split(e, &theme);
         let local = Local {
             origin: [b[0], b[1]],
             zoom: draw_zoom,
@@ -875,6 +880,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
             lod: ink::ink_lod(zoom),
             tile_world: None,
             tile_clip: None,
+            fade,
         };
         let picture = picture_of(context, e);
         let version = element_version(
@@ -909,11 +915,6 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                 end_boxes,
             ))
         });
-        let opacity = if ink::bakes_element_opacity(e, &theme) {
-            1.0
-        } else {
-            e.style.opacity
-        };
         root = root.child(
             el().key(format!("element-{}", e.id))
                 .absolute(x, y)
@@ -1149,13 +1150,14 @@ fn batch_local(origin: Point, zoom: f32, tile_clip: Option<[f32; 4]>) -> Local {
         lod: ink::ink_lod(zoom),
         tile_world: None,
         tile_clip,
+        fade: 1.0,
     }
 }
 
 /// The `Local` transform an ink element uses inside [`render_element_into_tile_clipped`], shared
 /// with [`ink::prewarm_ink_step_at_zoom`] so pre-warmed entries always build the exact `ink_key`
-/// that tile rendering looks up.
-fn ink_local(e: &Element, strokes: &[Vec<Point>], zoom: f32) -> Local {
+/// that tile rendering looks up, with the same fade.
+fn ink_local(e: &Element, strokes: &[Vec<Point>], zoom: f32, theme: &Theme) -> Local {
     let b = fringe(geometry::painted_bounds(e, strokes), zoom);
     let live_size = [
         ((b[2] - b[0]) * zoom).max(1.0),
@@ -1177,6 +1179,7 @@ fn ink_local(e: &Element, strokes: &[Vec<Point>], zoom: f32) -> Local {
         lod: ink::ink_lod(zoom),
         tile_world: None,
         tile_clip: None,
+        fade: ink::opacity_split(e, theme).1,
     }
 }
 
@@ -1396,6 +1399,7 @@ pub(crate) fn render_element_into_tile_clipped_pictures(
             (tw[3] - b[1]) * draw_zoom,
         ]
     });
+    let (opacity, fade) = ink::opacity_split(e, theme);
     let local = Local {
         origin: [b[0], b[1]],
         zoom: draw_zoom,
@@ -1410,11 +1414,7 @@ pub(crate) fn render_element_into_tile_clipped_pictures(
         lod: ink::ink_lod(zoom),
         tile_world,
         tile_clip,
-    };
-    let opacity = if ink::bakes_element_opacity(e, theme) {
-        1.0
-    } else {
-        e.style.opacity
+        fade,
     };
     let wrapper = el()
         .key(format!("element-{}", e.id))
@@ -1942,6 +1942,12 @@ fn element_version(
     if e.kind == "freehand" || crate::source_element::is_source(&e.kind) {
         doc_version.hash(&mut version);
     }
+    // The ink key holds only whether a stroke is faded, not how much, so a stroke that bakes its
+    // opacity puts the fade itself in the drawing's version.
+    let (_, fade) = ink::opacity_split(e, theme);
+    if fade != 1.0 {
+        fade.to_bits().hash(&mut version);
+    }
     if e.hand == Some(Hand::Mine) {
         hand_bits(mine, &mut version);
     }
@@ -2025,7 +2031,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         stroke_width,
         corner_radius,
         roughness,
-        // Applied outside the cached drawing.
+        // Applied by the wrapper; a stroke that bakes it has it in its drawing's version instead.
         opacity: _,
         fill_style,
         fill_angle,
