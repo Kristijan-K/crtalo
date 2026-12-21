@@ -256,11 +256,22 @@ fn path_shape_element(
         version: pack.meta.version.clone(),
     });
     e.ports = crate::icons::ports_from_shape(shape);
-    e.style.fill = fill;
+    let has_fill = !fill.is_empty()
+        && !fill.eq_ignore_ascii_case("transparent")
+        && !fill.eq_ignore_ascii_case("none");
+    e.style.fill = if has_fill {
+        fill
+    } else {
+        "transparent".into()
+    };
     e.style.stroke = stroke;
     e.style.stroke_width = width;
     e.style.corner_radius = 0.0;
-    e.style.fill_style = FillStyle::Solid;
+    e.style.fill_style = if has_fill {
+        FillStyle::Solid
+    } else {
+        FillStyle::None
+    };
     e.author = Some(Author::Ai);
     e.label = label
         .filter(|text| !text.trim().is_empty())
@@ -1267,7 +1278,7 @@ mod tests {
         assert_eq!(stroke, "#438dd5");
         let (flow, process) = find_stencil(&registry, "flowchart/process").unwrap();
         let (fill, stroke, _) = pack_style(&doc, flow, process).unwrap();
-        assert_eq!(fill, "auto");
+        assert_eq!(fill, "transparent");
         assert_eq!(stroke, "auto");
         let _ = fs::remove_dir_all(&root);
     }

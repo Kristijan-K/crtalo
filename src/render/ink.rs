@@ -639,7 +639,7 @@ pub(super) fn bakes_element_opacity(e: &Element, theme: &Theme) -> bool {
     let has_fill = e.closed
         && geometry::has_fill(e, 2)
         && e.style.fill_style != FillStyle::None
-        && theme.color(&e.style.fill).a > 0.0;
+        && theme.fill(e).a > 0.0;
     !has_fill && e.style.stroke_width > 0.0 && theme.color(&e.style.stroke).a > 0.0
 }
 
@@ -785,7 +785,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<In
     if style == FillStyle::None {
         return Vec::new();
     }
-    let color = theme.color(&e.style.fill);
+    let color = theme.fill(e);
     if color.a <= 0.0 {
         return Vec::new();
     }
@@ -1083,7 +1083,7 @@ pub(super) fn append_freehand(
     let hand = hand_profile(e.hand.unwrap_or(Hand::Clean), mine);
     let mut shape = shape;
     if geometry::has_fill(e, 2) && e.closed && e.style.fill_style == FillStyle::Solid {
-        let color = theme.color(&e.style.fill);
+        let color = theme.fill(e);
         let loops = ink::fill::region(&e.points, e.d.as_deref());
         if color.a * opacity >= 0.999 && !loops.is_empty() {
             let polygons = solid_polygons(local, e, &loops);

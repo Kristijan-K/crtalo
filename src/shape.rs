@@ -767,20 +767,32 @@ mod tests {
     }
 
     #[test]
-    fn stroke_only_shape_hits_near_its_line_not_its_interior() {
-        let mut e = shape_elem("stroke", 100.0, 100.0, 200.0, 200.0);
-        e.style.fill = "transparent".into();
-        e.style.fill_style = FillStyle::None;
+    fn unfilled_shape_hits_interior_while_unfilled_frame_hits_only_near_its_line() {
+        let mut s = shape_elem("stroke", 100.0, 100.0, 200.0, 200.0);
+        s.style.fill = "transparent".into();
+        s.style.fill_style = FillStyle::None;
         let doc = Document {
-            elements: vec![e],
+            elements: vec![s.clone()],
             ..Document::default()
         };
         assert!(crate::geometry::hit(&doc, 200.0, 100.0).is_some());
         assert!(
-            crate::geometry::hit(&doc, 200.0, 105.0).is_some(),
+            crate::geometry::hit(&doc, 200.0, 200.0).is_some(),
+            "unfilled shape interior is clickable so users can select, drag, or double-click to label"
+        );
+
+        let mut f = s;
+        f.kind = "frame".into();
+        let fdoc = Document {
+            elements: vec![f],
+            ..Document::default()
+        };
+        assert!(crate::geometry::hit(&fdoc, 200.0, 100.0).is_some());
+        assert!(
+            crate::geometry::hit(&fdoc, 200.0, 105.0).is_some(),
             "within 6 px of the line"
         );
-        assert_eq!(crate::geometry::hit(&doc, 200.0, 120.0), None);
+        assert_eq!(crate::geometry::hit(&fdoc, 200.0, 120.0), None);
     }
 
     #[test]

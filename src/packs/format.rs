@@ -271,7 +271,7 @@ pub struct PackStyle {
 }
 
 fn default_fill() -> String {
-    "paper".into()
+    "transparent".into()
 }
 fn default_stroke() -> String {
     "ink".into()
@@ -746,7 +746,7 @@ fn pack_color_token(value: &str) -> Option<&str> {
 }
 
 fn valid_color_literal(value: &str) -> bool {
-    if matches!(value, "paper" | "ink" | "auto") {
+    if matches!(value, "paper" | "ink" | "auto" | "transparent") {
         return true;
     }
     value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())

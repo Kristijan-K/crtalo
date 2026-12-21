@@ -306,6 +306,13 @@ fn is_adoptive_container(kind: &str) -> bool {
     matches!(kind, "lane" | "frame")
 }
 
+fn is_container_for(cand: &Element, child: &Element) -> bool {
+    if is_adoptive_container(&cand.kind) {
+        return true;
+    }
+    cand.kind == "shape" && child.kind == "text"
+}
+
 fn element_visual_bounds(e: &Element) -> [f32; 4] {
     if e.kind == "text" {
         crate::render::text::visual_bounds(e)
@@ -350,7 +357,7 @@ pub fn adopt(document: &mut Document, ids: &[String]) {
             document
                 .elements
                 .iter()
-                .any(|c| c.id == *p && is_adoptive_container(&c.kind))
+                .any(|c| c.id == *p && is_container_for(c, e))
         });
         if e.parent.is_some() && !old_container {
             continue;
@@ -362,7 +369,7 @@ pub fn adopt(document: &mut Document, ids: &[String]) {
             .iter()
             .rev()
             .filter(|cand| {
-                is_adoptive_container(&cand.kind)
+                is_container_for(cand, e)
                     && cand.id != e.id
                     && !cand.hidden
                     && !cand.locked
@@ -1339,5 +1346,47 @@ mod lane_stack_tests {
         assert_eq!(at(&d, "b"), (0.0, 0.0));
         assert_eq!(at(&d, "a"), (210.0, 0.0));
         assert_eq!(at(&d, "b_kid"), (20.0, 20.0));
+    }
+
+    #[test]
+    fn shape_adopts_text_and_releases_it_when_moved_out() {
+        let mut d = Document::default();
+        let mut shape = Element::new("shape", 100.0, 100.0);
+        shape.id = "task".into();
+        shape.x = 100.0;
+        shape.y = 100.0;
+        shape.w = 160.0;
+        shape.h = 80.0;
+
+        let mut other_shape = Element::new("shape", 120.0, 120.0);
+        other_shape.id = "other".into();
+        other_shape.x = 120.0;
+        other_shape.y = 120.0;
+        other_shape.w = 40.0;
+        other_shape.h = 40.0;
+
+        let mut note = Element::new("text", 180.0, 130.0);
+        note.id = "note".into();
+        note.x = 180.0;
+        note.y = 130.0;
+        note.w = 60.0;
+        note.h = 20.0;
+        note.label = Some("Inside".into());
+
+        d.elements = vec![shape, other_shape, note];
+        adopt(&mut d, &["note".into(), "other".into()]);
+        assert_eq!(parent_of(&d, "note").as_deref(), Some("task"));
+        assert_eq!(
+            parent_of(&d, "other"),
+            None,
+            "a shape does not adopt another shape"
+        );
+
+        // Moving the text outside releases it.
+        let note = d.elements.iter_mut().find(|e| e.id == "note").unwrap();
+        note.x = 500.0;
+        note.y = 500.0;
+        adopt(&mut d, &["note".into()]);
+        assert_eq!(parent_of(&d, "note"), None);
     }
 }

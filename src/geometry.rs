@@ -2710,8 +2710,8 @@ fn contains(e: &Element, p: Point, margin: f32) -> bool {
             .iter()
             .map(|ring| ring_distance(q, ring))
             .fold(f32::INFINITY, f32::min);
-        let filled =
-            e.style.fill != "transparent" && e.style.fill_style != crate::scene::FillStyle::None;
+        let filled = e.kind == "shape"
+            || (e.style.fill != "transparent" && e.style.fill_style != crate::scene::FillStyle::None);
         if filled {
             return inside || edge_dist <= margin.max(0.5);
         }
