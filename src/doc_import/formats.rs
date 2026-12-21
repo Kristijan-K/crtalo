@@ -252,12 +252,16 @@ pub fn format_available(format: InputFormat) -> bool {
 pub fn capabilities(format: InputFormat) -> serde_json::Value {
     let mut formats: Vec<&str> = available_formats().iter().map(|f| f.extension()).collect();
     formats.sort_unstable();
+    let conversion = match format {
+        InputFormat::Core(Format::Pdf) => serde_json::json!(["editable", "image"]),
+        _ => serde_json::json!(["editable"]),
+    };
     serde_json::json!({
         "reader": "native",
         "format": format.extension(),
         "formats": formats,
-        "conversion": ["editable"],
-        "helpers": "optional local pdftoppm for PDF preserved regions; no Office runtime or network",
+        "conversion": conversion,
+        "helpers": "optional local pdftoppm for PDF preserved regions and page images; no Office runtime or network",
     })
 }
 
@@ -666,7 +670,7 @@ pub fn convert_unit_with_pdf_mode(
         InputFormat::Core(Format::Pptx) => convert_pptx(bytes, ordinal, options, assets, cancel)?,
         InputFormat::Core(Format::Xlsx) => convert_xlsx(bytes, ordinal, options, assets, cancel)?,
         InputFormat::Core(Format::Pdf) => {
-            convert_pdf(bytes, ordinal, pdf_mode, assets, work_dir, cancel)?
+            convert_pdf(bytes, ordinal, options.scene_order, pdf_mode, assets, work_dir, cancel)?
         }
         InputFormat::Extension(format) => {
             convert_extension(bytes, format, ordinal, options, assets, cancel)?
@@ -857,6 +861,7 @@ fn unit_scene(
 fn convert_pdf(
     bytes: &[u8],
     ordinal: u32,
+    scene_order: u32,
     pdf_mode: PdfMode,
     assets: &Assets,
     work_dir: &Path,
@@ -867,7 +872,15 @@ fn convert_pdf(
         .map_err(|e| FormatError::Failed(format!("cannot create the PDF work folder: {e}")))?;
     let tools = PdfTools::probe(None, None);
     if pdf_mode == PdfMode::PageImages {
-        return convert_pdf_page_image(bytes, ordinal, &tools, assets, work_dir, cancel);
+        return convert_pdf_page_image(
+            bytes,
+            ordinal,
+            scene_order,
+            &tools,
+            assets,
+            work_dir,
+            cancel,
+        );
     }
     let page =
         pdf::convert_page_default(bytes, ordinal, &tools, work_dir).map_err(map_pdf_fault)?;
@@ -925,7 +938,7 @@ fn convert_pdf(
         format!("pdf{ordinal}-scene"),
         [w, h],
         page.label.clone(),
-        ordinal,
+        scene_order.max(1),
         None,
     );
     Ok(ConvertedUnit {
@@ -942,6 +955,7 @@ fn convert_pdf(
 fn convert_pdf_page_image(
     bytes: &[u8],
     ordinal: u32,
+    scene_order: u32,
     tools: &PdfTools,
     assets: &Assets,
     work_dir: &Path,
@@ -996,7 +1010,7 @@ fn convert_pdf_page_image(
         format!("pdf{ordinal}-scene"),
         [w, h],
         ir.label.clone(),
-        ordinal,
+        scene_order.max(1),
         None,
     );
     Ok(ConvertedUnit {
@@ -1072,11 +1086,38 @@ fn probe_extension(
     cancel: &dyn Fn() -> bool,
 ) -> Result<DocumentProbe, FormatError> {
     check_cancel(cancel)?;
-    let units = extension_units(bytes, format, false)?;
+    let visible = extension_units(bytes, format, false)?;
+    let visible_keys: std::collections::BTreeSet<String> =
+        visible.iter().map(|u| u.key.clone()).collect();
+    let check_hidden_units = matches!(
+        format,
+        extensions::Format::Odp | extensions::Format::Ods
+    ) || visible.is_empty();
+    let (units, visible_warnings) = if check_hidden_units {
+        let all = extension_units(bytes, format, true)?;
+        let warnings: Vec<ReportIssue> = visible
+            .iter()
+            .flat_map(|unit| {
+                unit.warnings.iter().map(move |warning| ReportIssue {
+                    code: warning.code.to_owned(),
+                    severity: Severity::Warn,
+                    unit_key: Some(unit.key.clone()),
+                    ordinal: Some(unit.ordinal),
+                    count: warning.count,
+                    detail: warning.detail.clone(),
+                })
+            })
+            .collect();
+        (all, Some(warnings))
+    } else {
+        (visible, None)
+    };
     let mut out_units = Vec::with_capacity(units.len());
-    let mut issues = Vec::new();
+    let mut issues = visible_warnings.unwrap_or_default();
+    let collect_unit_warnings = !check_hidden_units;
     for unit in units {
         check_cancel(cancel)?;
+        let hidden = check_hidden_units && !visible_keys.contains(&unit.key);
         let kind = match unit.kind {
             extensions::UnitKind::Scene => UnitKind::Slide,
             extensions::UnitKind::Section => UnitKind::Sheet,
@@ -1084,14 +1125,31 @@ fn probe_extension(
         let size_pt = unit
             .size
             .map(|[w, h]| [f64::from(w) * 0.75, f64::from(h) * 0.75]);
-        for warning in &unit.warnings {
+        if collect_unit_warnings {
+            for warning in &unit.warnings {
+                issues.push(ReportIssue {
+                    code: warning.code.to_owned(),
+                    severity: Severity::Warn,
+                    unit_key: Some(unit.key.clone()),
+                    ordinal: Some(unit.ordinal),
+                    count: warning.count,
+                    detail: warning.detail.clone(),
+                });
+            }
+        }
+        if hidden {
+            let kind_noun = match kind {
+                UnitKind::Slide => "slide",
+                UnitKind::Page => "page",
+                UnitKind::Sheet => "sheet",
+            };
             issues.push(ReportIssue {
-                code: warning.code.to_owned(),
-                severity: Severity::Warn,
+                code: IssueCode::HiddenExcluded.as_str().to_owned(),
+                severity: Severity::Info,
                 unit_key: Some(unit.key.clone()),
                 ordinal: Some(unit.ordinal),
-                count: warning.count,
-                detail: warning.detail.clone(),
+                count: 1,
+                detail: format!("hidden {kind_noun} kept at ordinal {}", unit.ordinal),
             });
         }
         out_units.push(ProbeUnit {
@@ -1099,10 +1157,27 @@ fn probe_extension(
             ordinal: unit.ordinal,
             kind,
             label: unit.name,
-            hidden: false,
+            hidden,
             size_pt,
             objects: unit.elements.len().min(u32::MAX as usize) as u32,
         });
+    }
+    if matches!(format, extensions::Format::Docx)
+        && let Ok(all) = extension_units(bytes, format, true)
+    {
+        let visible_objects: usize = out_units.iter().map(|u| u.objects as usize).sum();
+        let all_objects: usize = all.iter().map(|u| u.elements.len()).sum();
+        if all_objects > visible_objects {
+            let count = (all_objects - visible_objects).min(u32::MAX as usize) as u32;
+            issues.push(ReportIssue {
+                code: "hidden_content_excluded".into(),
+                severity: Severity::Info,
+                unit_key: None,
+                ordinal: None,
+                count,
+                detail: format!("{count} hidden object(s) excluded unless include_hidden is set"),
+            });
+        }
     }
     Ok(DocumentProbe {
         format: InputFormat::Extension(format),
@@ -1194,7 +1269,7 @@ fn convert_extension(
         format!("ext-{ordinal}-scene"),
         extent,
         unit.name.clone(),
-        ordinal,
+        options.scene_order.max(1),
         if options.notes {
             unit.notes.clone()
         } else {
@@ -1494,5 +1569,176 @@ mod tests {
             Err(other) => panic!("unexpected error in PageImages mode: {other:?}"),
         }
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn pdf_capabilities_advertise_image_and_pdf_convert_honors_scene_order() {
+        let caps = capabilities(InputFormat::Core(Format::Pdf));
+        assert_eq!(caps["conversion"], serde_json::json!(["editable", "image"]));
+        let pptx_caps = capabilities(InputFormat::Core(Format::Pptx));
+        assert_eq!(pptx_caps["conversion"], serde_json::json!(["editable"]));
+
+        let pdf_bytes = minimal_pdf("10 10 m 50 10 l 30 40 l h S\n");
+        let folder = std::env::temp_dir().join(format!(
+            "crtalo-pdf-scene-order-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let assets = Assets::at(folder.clone());
+        let converted = convert_unit(
+            &pdf_bytes,
+            InputFormat::Core(Format::Pdf),
+            1,
+            &UnitConvertOptions {
+                notes: false,
+                include_hidden: false,
+                scene_order: 7,
+            },
+            &assets,
+            &folder,
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(
+            converted
+                .scene
+                .as_ref()
+                .and_then(|s| s.scene.as_ref())
+                .map(|s| s.order),
+            Some(7)
+        );
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn extension_convert_honors_scene_order_and_probe_reports_hidden_odp_slide() {
+        let drawio = br#"<mxfile><diagram id="p1" name="One"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Box" style="rounded=0;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="100" height="50" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let folder = std::env::temp_dir().join(format!(
+            "crtalo-ext-scene-order-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let assets = Assets::at(folder.clone());
+        let converted = convert_unit(
+            drawio,
+            InputFormat::Extension(extensions::Format::Drawio),
+            1,
+            &UnitConvertOptions {
+                notes: false,
+                include_hidden: false,
+                scene_order: 5,
+            },
+            &assets,
+            &folder,
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(
+            converted
+                .scene
+                .as_ref()
+                .and_then(|s| s.scene.as_ref())
+                .map(|s| s.order),
+            Some(5)
+        );
+        let _ = std::fs::remove_dir_all(&folder);
+
+        // Minimal ODP with slide 2 hidden (display="none").
+        let content_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content
+ xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+ office:version="1.2">
+ <office:body><office:presentation>
+  <draw:page draw:name="Visible 1"/>
+  <draw:page draw:name="Hidden 2" draw:display="none"/>
+  <draw:page draw:name="Visible 3"/>
+ </office:presentation></office:body>
+</office:document-content>"#;
+        let odp = minimal_zip(&[
+            ("mimetype", b"application/vnd.oasis.opendocument.presentation"),
+            ("content.xml", content_xml.as_bytes()),
+        ]);
+        let probed = probe(&odp, InputFormat::Extension(extensions::Format::Odp), &|| false).unwrap();
+        assert_eq!(probed.units.len(), 3);
+        assert_eq!(
+            probed.units.iter().map(|u| (u.ordinal, u.hidden)).collect::<Vec<_>>(),
+            vec![(1, false), (2, true), (3, false)]
+        );
+        assert!(
+            probed
+                .issues
+                .iter()
+                .any(|i| i.code == IssueCode::HiddenExcluded.as_str() && i.ordinal == Some(2)),
+            "expected hidden_excluded issue for slide 2: {:?}",
+            probed.issues
+        );
+    }
+
+    fn minimal_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = !0u32;
+            for &b in bytes {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
+                }
+            }
+            !crc
+        }
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for (name, data) in entries {
+            let offset = out.len() as u32;
+            let name_b = name.as_bytes();
+            let crc = crc32(data);
+            let len = data.len() as u32;
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name_b);
+            out.extend_from_slice(data);
+
+            cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&crc.to_le_bytes());
+            cd.extend_from_slice(&len.to_le_bytes());
+            cd.extend_from_slice(&len.to_le_bytes());
+            cd.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&offset.to_le_bytes());
+            cd.extend_from_slice(name_b);
+        }
+        let cd_offset = out.len() as u32;
+        let cd_len = cd.len() as u32;
+        out.extend_from_slice(&cd);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&cd_len.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
     }
 }

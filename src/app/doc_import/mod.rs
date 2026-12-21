@@ -1,9 +1,10 @@
-//! Smart Import in the window: File → Import document…, the command palette and (later) paste and drop
+//! Smart Import in the window: File → Import document…, the command palette and paste and drop
 //! all begin here. The window is a modal (`Modal::DocImport`). Its state is `DocImport` in controller.rs;
 //! its only contact with a document is `publish.rs`, which makes the one commit.
 //!
-//! The backend is reached only through `bridge::ImportBackend`. This build ships the refusing backend,
-//! so the window says what is missing instead of pretending to import.
+//! The backend is reached only through `bridge::ImportBackend`. The desktop app installs
+//! `backend::RealBackend` at startup; bare `DocImport::new` and unit tests default to the refusing
+//! `bridge::NoBackend` until a backend is installed.
 pub mod backend;
 pub mod bridge;
 pub mod controller;
@@ -171,11 +172,10 @@ impl AppState {
         let [path] = files else {
             return false;
         };
-        let supported = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| PICKER_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)));
-        if !supported || self.modal != Modal::None || !self.doc_import.backend.available() {
+        if !super::paste_route::is_document(path)
+            || self.modal != Modal::None
+            || !self.doc_import.backend.available()
+        {
             return false;
         }
         self.doc_import_begin(path.clone());

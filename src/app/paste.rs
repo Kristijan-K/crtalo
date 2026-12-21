@@ -502,7 +502,9 @@ impl AppState {
             return Vec::new();
         }
         let shift = Self::centroid_shift(&unit.elements, at);
-        let elements = Self::remap_elements(&unit.elements, shift);
+        let mut elements = Self::remap_elements(&unit.elements, shift);
+        let theme = self.doc_import_theme();
+        crate::contrast::adapt_imported_elements(&mut elements, &theme);
         let warnings = unit
             .warnings
             .into_iter()
@@ -670,7 +672,9 @@ impl AppState {
                     return;
                 }
                 let shift = Self::centroid_shift(&unit.elements, at);
-                let elements = Self::remap_elements(&unit.elements, shift);
+                let mut elements = Self::remap_elements(&unit.elements, shift);
+                let theme = self.doc_import_theme();
+                crate::contrast::adapt_imported_elements(&mut elements, &theme);
                 let warnings = unit
                     .warnings
                     .into_iter()
@@ -1533,5 +1537,55 @@ mod paste_routing_tests {
         rt2.frame(0.02);
         assert_eq!(rt2.state.store.document.elements.len(), 1);
         assert_eq!(rt2.state.store.document.elements[0].kind, "table");
+    }
+
+    #[test]
+    fn pasting_drawio_or_excalidraw_on_dark_paper_adapts_dark_ink() {
+        // draw.io (goes through stage_ext_unit)
+        let mut s = state();
+        s.dark.set(true);
+        s.store.document.meta.paper = Some("#111111".into());
+        let mut rt = rt_for(s);
+        rt.pointer_move(400.0, 300.0);
+        rt.frame(0.0);
+        let drawio = r#"<mxfile><diagram id="d1" name="Page 1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Hello" style="rounded=0;strokeColor=#111111;fontColor=#111111;fillColor=none;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        rt.paste_content(ClipboardContent::new(drawio));
+        rt.frame(0.02);
+        assert!(!rt.state.store.document.elements.is_empty());
+        let rect = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "rect")
+            .expect("draw.io rect");
+        assert_ne!(
+            rect.style.stroke, "#111111",
+            "draw.io dark stroke should adapt on dark paper: {rect:?}"
+        );
+
+        // Excalidraw (goes through paste_text Excalidraw branch)
+        let mut s2 = state();
+        s2.dark.set(true);
+        s2.store.document.meta.paper = Some("#111111".into());
+        let mut rt2 = rt_for(s2);
+        rt2.pointer_move(400.0, 300.0);
+        rt2.frame(0.0);
+        let excalidraw = r##"{"type":"excalidraw","version":2,"elements":[{"id":"r1","type":"rectangle","x":0,"y":0,"width":100,"height":60,"strokeColor":"#111111","backgroundColor":"transparent","fillStyle":"hachure","strokeWidth":1,"roughness":1,"opacity":100}]}"##;
+        rt2.paste_content(ClipboardContent::new(excalidraw));
+        rt2.frame(0.02);
+        let rect2 = rt2
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "rect")
+            .expect("excalidraw rect");
+        assert_ne!(
+            rect2.style.stroke, "#111111",
+            "excalidraw dark stroke should adapt on dark paper: {rect2:?}"
+        );
     }
 }

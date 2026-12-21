@@ -1,14 +1,12 @@
 //! The host bridge to the document-import backend (docs/next/smart-import.md sections 3, 10).
 //!
-//! The readers, lowering and planner that turn a PowerPoint, PDF or workbook into native elements
-//! are not in this baseline (they are the F05/F07/F12 packages). The service and the drawing run
-//! reach them only through [`DocumentBackend`], so the MCP surface (`crtalo.documents.*` and
-//! `canvas.documents`) is real and testable now, and the readers plug in later without changing a
-//! caller.
-//!
-//! The default backend is [`Unavailable`]: it refuses every request with a named reason, so a build
-//! without a reader never reports a fake import. Tests use [`fixture::FixtureBackend`], which
-//! answers from fixed data and is never a production path.
+//! The service and the drawing run reach document readers only through [`DocumentBackend`].
+//! Production uses [`NativeBackend`], which delegates to the shared pure format service
+//! (`crate::doc_import::formats`) for PPTX, PDF, XLSX and secondary extension formats, and uses
+//! [`crate::app::doc_import::backend::LiveReference`] for sandboxed Poppler PDF reference renders.
+//! [`Unavailable`] remains available for builds or tests that explicitly disable readers.
+//! Tests use [`fixture::FixtureBackend`], which answers from fixed data and is never a production
+//! path.
 //!
 //! Coordinates in [`PreparedImport`] are unit-local: each unit's elements start at (0, 0) with its
 //! own extent. The drawing run places each unit (`canvas_api::documents`). Element ids are local
@@ -56,6 +54,8 @@ pub struct UnitInfo {
     pub hidden: bool,
     /// The unit's size in points, when the format has one.
     pub size_pt: Option<[f64; 2]>,
+    /// Source objects the unit holds, for review.
+    pub objects: u32,
 }
 
 /// The options a prepare freezes. Defaults: `editable`, scenes on, notes off.
@@ -93,6 +93,8 @@ pub struct PreparedUnit {
     pub reference: Option<PreparedPicture>,
     /// Bounded facts about the unit's objects, for review (at most 100 entries).
     pub objects: Vec<Value>,
+    /// Speaker notes for this unit's scene, when requested and present.
+    pub notes: Option<String>,
 }
 
 /// An asset a prepared import needs. `key` is the local name an image element refers to.
@@ -231,6 +233,7 @@ impl DocumentBackend for NativeBackend {
                     },
                     hidden: unit.hidden,
                     size_pt: unit.size_pt,
+                    objects: unit.objects,
                 })
                 .collect(),
             issues: probed
@@ -249,21 +252,43 @@ impl DocumentBackend for NativeBackend {
         selection: &[u32],
         options: &PrepareOptions,
     ) -> Result<PreparedImport, String> {
-        if options.conversion != "editable" {
-            return Err(format!(
-                "unsupported: '{}' conversion is not available for this source yet; use conversion: 'editable'",
-                options.conversion
-            ));
-        }
         let bytes = read_bounded(source)?;
         let format =
             crate::doc_import::formats::detect_format(source, &bytes).map_err(|e| e.to_string())?;
+        let is_pdf = matches!(
+            format,
+            crate::doc_import::formats::InputFormat::Core(crate::doc_import::types::Format::Pdf)
+        );
+        let pdf_mode = match options.conversion.as_str() {
+            "editable" => crate::doc_import::formats::PdfMode::Editable,
+            "image" if is_pdf => crate::doc_import::formats::PdfMode::PageImages,
+            other => {
+                return Err(format!(
+                    "unsupported: '{other}' conversion is not available for {} sources; use conversion: 'editable'",
+                    format.label()
+                ));
+            }
+        };
         let private = crate::doc_import::intake::private::PrivateDir::create_under(
             &std::env::temp_dir(),
             "crtalo-docimport",
         )
         .map_err(|e| e.to_string())?;
         let assets = crate::assets::Assets::at(private.path().to_path_buf());
+        let pdf_reference = if is_pdf {
+            let input = private.path().join("reference-source.pdf");
+            crate::canvas_api::render::replace_private(&input, &bytes)
+                .map_err(|e| format!("cannot stage the PDF for reference rendering: {e}"))?;
+            Some((
+                input,
+                private.path().join("reference-render"),
+                crate::app::doc_import::backend::LiveReference::default(),
+                crate::app::doc_import::bridge::Cancel::new(),
+            ))
+        } else {
+            None
+        };
+        let mut reference_unavailable: Option<String> = None;
         let mut out = PreparedImport {
             units: Vec::new(),
             elements: Vec::new(),
@@ -278,7 +303,7 @@ impl DocumentBackend for NativeBackend {
                 .iter()
                 .find(|u| u.ordinal == ordinal)
                 .ok_or_else(|| format!("unit {ordinal} is not in the probed source"))?;
-            let converted = crate::doc_import::formats::convert_unit(
+            let converted = crate::doc_import::formats::convert_unit_with_pdf_mode(
                 &bytes,
                 format,
                 ordinal,
@@ -287,11 +312,66 @@ impl DocumentBackend for NativeBackend {
                     include_hidden: unit.hidden,
                     scene_order: ordinal,
                 },
+                pdf_mode,
                 &assets,
                 private.path(),
                 &|| false,
             )
             .map_err(|e| e.to_string())?;
+            let reference = if let Some((input, work_root, driver, cancel)) = &pdf_reference {
+                if let Some(reason) = &reference_unavailable {
+                    out.issues.push(serde_json::json!({
+                        "code": "reference_unavailable",
+                        "severity": "info",
+                        "unit": unit.key,
+                        "count": 1,
+                        "detail": reason,
+                    }));
+                    None
+                } else {
+                    use crate::app::doc_import::backend::ReferenceDriver as _;
+                    use crate::app::doc_import::bridge::Fault as BridgeFault;
+                    match driver.render_pdf(input, ordinal, &unit.key, work_root, cancel) {
+                        Ok(raster) => Some(PreparedPicture {
+                            extension: "png".into(),
+                            bytes: raster.png,
+                        }),
+                        Err(BridgeFault::Unavailable(reason)) => {
+                            out.issues.push(serde_json::json!({
+                                "code": "reference_unavailable",
+                                "severity": "info",
+                                "unit": unit.key,
+                                "count": 1,
+                                "detail": reason,
+                            }));
+                            reference_unavailable = Some(reason);
+                            None
+                        }
+                        Err(BridgeFault::Failed(reason)) => {
+                            out.issues.push(serde_json::json!({
+                                "code": "reference_failed",
+                                "severity": "warning",
+                                "unit": unit.key,
+                                "count": 1,
+                                "detail": reason,
+                            }));
+                            None
+                        }
+                        Err(BridgeFault::Cancelled) => None,
+                    }
+                }
+            } else {
+                None
+            };
+            let notes = if options.notes {
+                converted
+                    .scene
+                    .as_ref()
+                    .and_then(|s| s.scene.as_ref())
+                    .and_then(|s| s.notes.clone())
+            } else {
+                None
+            };
             let first = out.elements.len();
             let count = converted.elements.len();
             let objects = converted
@@ -313,8 +393,9 @@ impl DocumentBackend for NativeBackend {
                 extent: converted.extent,
                 first,
                 count,
-                reference: None,
+                reference,
                 objects,
+                notes,
             });
             for asset in converted.assets {
                 if !asset_keys.insert(asset.name.clone()) {
@@ -364,7 +445,8 @@ pub mod fixture {
                     label: format!("Slide {n}"),
                     kind: "slide".into(),
                     hidden: n == 2,
-                    size_pt: Some([960.0, 540.0]),
+                    size_pt: Some([720.0, 405.0]),
+                    objects: 1,
                 })
                 .collect()
         }
@@ -427,6 +509,7 @@ pub mod fixture {
                     objects: vec![
                         serde_json::json!({"key": format!("{}-box", info.key), "kind": "rect"}),
                     ],
+                    notes: options.notes.then(|| format!("Notes for {}", info.label)),
                 });
             }
             Ok(out)

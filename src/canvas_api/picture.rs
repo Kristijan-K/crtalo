@@ -25,10 +25,11 @@ const FIELDS: &[Field] = &[
     ("rect", &["region", "box", "area"]),
     ("on", &[]),
     ("strength", &[]),
+    ("index", &[]),
 ];
 /// The smallest side a crop, redaction, blur, pixelate or spotlight may have, in world units.
 const MIN_SIDE: f32 = 1.0;
-const ACTIONS: [&str; 7] = [
+const ACTIONS: [&str; 9] = [
     "crop",
     "redact",
     "blur",
@@ -36,6 +37,8 @@ const ACTIONS: [&str; 7] = [
     "spotlight",
     "trace",
     "reset",
+    "remove_redact",
+    "remove_obscure",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +50,8 @@ enum Action {
     Spotlight,
     Trace,
     Reset,
+    RemoveRedact,
+    RemoveObscure,
 }
 
 impl Action {
@@ -59,6 +64,8 @@ impl Action {
             "spotlight" => Action::Spotlight,
             "trace" => Action::Trace,
             "reset" => Action::Reset,
+            "remove_redact" => Action::RemoveRedact,
+            "remove_obscure" => Action::RemoveObscure,
             _ => return None,
         })
     }
@@ -75,6 +82,11 @@ impl Action {
         )
     }
 
+    /// Whether the action removes one region by 0-based index.
+    fn takes_index(self) -> bool {
+        matches!(self, Action::RemoveRedact | Action::RemoveObscure)
+    }
+
     /// Whether the action adds an obscured (blurred or pixelated) region.
     fn obscures(self) -> bool {
         matches!(self, Action::Blur | Action::Pixelate)
@@ -84,6 +96,21 @@ impl Action {
     fn adds_region(self) -> bool {
         matches!(self, Action::Redact) || self.obscures()
     }
+}
+
+/// Reads `index` as a non-negative integer for per-region removal.
+fn parse_index(call: &Object, problems: &mut Problems) -> Option<usize> {
+    let value = call.get("index")?;
+    if let Some(n) = value.as_u64()
+        && let Ok(idx) = usize::try_from(n)
+    {
+        return Some(idx);
+    }
+    problems.add(
+        call.path("index"),
+        format!("expected a non-negative whole number, got {value}"),
+    );
+    None
 }
 
 /// Reads `strength` as a preset name or a number in the drawing's allowed range.
@@ -133,7 +160,7 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
     let action = call.one_of("action", &ACTIONS, Action::parse, &[], &mut problems);
     call.require(
         "action",
-        "one of crop, redact, blur, pixelate, spotlight, trace, reset",
+        "one of crop, redact, blur, pixelate, spotlight, trace, reset, remove_redact, remove_obscure",
         &mut problems,
     );
     let rect = call.rect("rect", &mut problems);
@@ -142,6 +169,11 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
     // action gets the "only for blur and pixelate" refusal below rather than a range error.
     let strength = if action.is_some_and(Action::obscures) && call.has("strength") {
         parse_strength(&call, &mut problems)
+    } else {
+        None
+    };
+    let index = if action.is_some_and(Action::takes_index) && call.has("index") {
+        parse_index(&call, &mut problems)
     } else {
         None
     };
@@ -172,6 +204,21 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
         return Err(Problems::one(
             "strength",
             "strength is only for blur and pixelate",
+        ));
+    }
+    if action.takes_index() && index.is_none() {
+        return Err(Problems::one(
+            "index",
+            format!(
+                "{} needs a 0-based index of the region to remove",
+                action.name()
+            ),
+        ));
+    }
+    if !action.takes_index() && call.has("index") {
+        return Err(Problems::one(
+            "index",
+            "index is only for remove_redact and remove_obscure",
         ));
     }
     if draft.mode != Mode::Draw {
@@ -244,6 +291,32 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
             ),
         ));
     }
+    if action == Action::RemoveRedact
+        && let Some(idx) = index
+        && idx >= redactions
+    {
+        let detail = if redactions == 0 {
+            format!("{id} has no redactions to remove")
+        } else {
+            format!(
+                "index {idx} is out of range: {id} has {redactions} redaction(s) (0..{redactions})"
+            )
+        };
+        return Err(Problems::one("index", detail));
+    }
+    if action == Action::RemoveObscure
+        && let Some(idx) = index
+        && idx >= obscured
+    {
+        let detail = if obscured == 0 {
+            format!("{id} has no blurred or pixelated regions to remove")
+        } else {
+            format!(
+                "index {idx} is out of range: {id} has {obscured} obscured region(s) (0..{obscured})"
+            )
+        };
+        return Err(Problems::one("index", detail));
+    }
     let strength = strength.unwrap_or(DEFAULT_OBSCURE_STRENGTH);
 
     let mut next = draft.stage();
@@ -261,6 +334,16 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
         (Action::Spotlight, Some(c)) => spotlight_picture(e, c),
         (Action::Trace, _) if want_trace != traced => toggle_trace(e),
         (Action::Reset, _) => reset_picture(e),
+        (Action::RemoveRedact, _) => {
+            if let (Some(idx), Some(data)) = (index, e.image.as_mut()) {
+                data.redact.remove(idx);
+            }
+        }
+        (Action::RemoveObscure, _) => {
+            if let (Some(idx), Some(data)) = (index, e.image.as_mut()) {
+                data.obscure.remove(idx);
+            }
+        }
         _ => {}
     }
     let changed = next != *draft.document;
@@ -1395,5 +1478,107 @@ mod tests {
         for mode in [Mode::Annotate, Mode::Diagram, Mode::Tidy] {
             assert!(!mode.allowed().contains(&"picture"), "{}", mode.name());
         }
+    }
+
+    #[test]
+    fn remove_redact_and_remove_obscure_preserve_other_edits_and_validate_index() {
+        let mut d = draft(document(), Profile::Headless, Mode::Draw);
+
+        run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"spotlight","rect":[50,40,80,50]}),
+        );
+        run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"redact","rect":[50,40,20,20]}),
+        );
+        run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"redact","rect":[100,40,30,20]}),
+        );
+        run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"blur","rect":[60,50,20,20]}),
+        );
+        run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"pixelate","rect":[120,50,30,20]}),
+        );
+        run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"crop","rect":[40,30,180,90]}),
+        );
+
+        let before = picture_of(&d).image.unwrap();
+        let kept_redact = before.redact[1];
+        let kept_obscure = before.obscure[1].clone();
+        let kept_crop = before.crop;
+        let kept_spotlight = before.spotlight;
+
+        let reply = run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"remove_redact","index":0}),
+        );
+        assert_eq!(reply["picture"]["changed"], true);
+        assert_eq!(reply["picture"]["redactions"], 1);
+        assert_eq!(reply["picture"]["obscured"], 2);
+
+        let reply = run(
+            &mut d,
+            "picture",
+            json!({"picture":"shot","action":"remove_obscure","index":0}),
+        );
+        assert_eq!(reply["picture"]["changed"], true);
+        assert_eq!(reply["picture"]["redactions"], 1);
+        assert_eq!(reply["picture"]["obscured"], 1);
+
+        let after = picture_of(&d).image.unwrap();
+        assert_eq!(after.redact, vec![kept_redact]);
+        assert_eq!(after.obscure, vec![kept_obscure]);
+        assert_eq!(after.crop, kept_crop);
+        assert_eq!(after.spotlight, kept_spotlight);
+
+        // Validation errors leave the picture unchanged.
+        let snapshot = d.document.clone();
+        assert!(
+            fails(
+                &mut d,
+                "picture",
+                json!({"picture":"shot","action":"remove_redact","index":1}),
+            )
+            .contains("out of range")
+        );
+        assert!(
+            fails(
+                &mut d,
+                "picture",
+                json!({"picture":"shot","action":"remove_obscure"}),
+            )
+            .contains("0-based index")
+        );
+        assert!(
+            fails(
+                &mut d,
+                "picture",
+                json!({"picture":"shot","action":"remove_redact","index":1.5}),
+            )
+            .contains("whole number")
+        );
+        assert!(
+            fails(
+                &mut d,
+                "picture",
+                json!({"picture":"shot","action":"redact","rect":[50,40,20,20],"index":0}),
+            )
+            .contains("only for remove_redact")
+        );
+        assert_eq!(d.document, snapshot);
     }
 }

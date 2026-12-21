@@ -121,7 +121,21 @@ fn reference(
         .ok_or("unit is the 1-based ordinal of a selected unit: canvas.documents({op: 'reference', plan, unit: 1})")?;
     let unit = unit_of(&data, ordinal)?;
     let picture = unit.reference.as_ref().ok_or_else(|| {
-        format!("unit {ordinal} has no reference picture: its conversion did not render one. Prepare it again with a backend that renders references.")
+        let reason = data
+            .issues
+            .iter()
+            .find(|issue| {
+                issue.get("unit").and_then(Value::as_str) == Some(unit.key.as_str())
+                    && matches!(
+                        issue.get("code").and_then(Value::as_str),
+                        Some("reference_unavailable" | "reference_failed")
+                    )
+            })
+            .and_then(|issue| issue.get("detail").and_then(Value::as_str));
+        match reason {
+            Some(detail) => format!("unit {ordinal} has no reference picture: {detail}"),
+            None => format!("unit {ordinal} has no reference picture: its conversion did not render one. Prepare it again with a backend that renders references."),
+        }
     })?;
     let mime = match picture.extension.as_str() {
         "png" => "image/png",
@@ -146,7 +160,7 @@ fn reference(
     Ok(json!({
         "unit": ordinal,
         "label": unit.label,
-        "extent_pt": unit.extent,
+        "extent_pt": [unit.extent[0] * 0.75, unit.extent[1] * 0.75],
         "objects": objects,
         "objects_omitted": unit.objects.len().saturating_sub(MAX_OBJECTS),
         "picture": "attached",
@@ -310,6 +324,15 @@ fn import(
         }
     }
 
+    let theme = crate::render::Theme::on_paper(
+        draft
+            .document
+            .meta
+            .paper
+            .as_deref()
+            .or(draft.paper.as_deref()),
+        draft.dark,
+    );
     let mut new_elements: Vec<Element> = vec![];
     let mut per_unit: Vec<(u32, String, String, Vec<String>)> = vec![];
     for (index, unit) in data.units.iter().enumerate() {
@@ -331,6 +354,7 @@ fn import(
         }
         let mut new_groups: HashMap<String, String> = HashMap::new();
         let mut ids = Vec::with_capacity(slice.len());
+        let mut imported = Vec::with_capacity(slice.len());
         for source in slice {
             let mut e = source.clone();
             e.id = local_map
@@ -339,10 +363,6 @@ fn import(
                 .unwrap_or_else(|| draft.new_id());
             e.x += dx;
             e.y += dy;
-            for p in e.points.iter_mut() {
-                p[0] += dx;
-                p[1] += dy;
-            }
             if let Some(group) = source.group.clone() {
                 let stored = match new_groups.get(&group) {
                     Some(stored) => stored.clone(),
@@ -404,8 +424,10 @@ fn import(
                 image.asset = asset_names.get(&image.asset).cloned().unwrap_or_default();
             }
             ids.push(e.id.clone());
-            new_elements.push(e);
+            imported.push(e);
         }
+        crate::contrast::adapt_imported_elements(&mut imported, &theme);
+        new_elements.extend(imported);
         per_unit.push((unit.ordinal, unit.key.clone(), unit.label.clone(), ids));
     }
 
@@ -423,6 +445,7 @@ fn import(
             next_order += 1;
             scene.scene = Some(SceneSettings {
                 order: next_order,
+                notes: unit.notes.clone(),
                 ..SceneSettings::default()
             });
             scene_ids.push(scene.id.clone());

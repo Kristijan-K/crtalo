@@ -8,9 +8,9 @@ use crate::import::{self, Format};
 use rune::ClipboardContent;
 use std::path::{Path, PathBuf};
 
-/// Document formats recognised for routing. Recognition only: no reader is enabled for them, and
-/// a preview picture that comes with one never stands in for it.
-pub const DOCUMENT_EXTENSIONS: [&str; 10] = [
+/// Document formats recognised for routing (including the `.dio` alias for draw.io).
+/// A preview picture that comes with one never stands in for it.
+pub const DOCUMENT_EXTENSIONS: [&str; 11] = [
     "pptx",
     "pdf",
     "docx",
@@ -20,6 +20,7 @@ pub const DOCUMENT_EXTENSIONS: [&str; 10] = [
     "vsdx",
     "ipynb",
     "drawio",
+    "dio",
     "excalidraw",
 ];
 

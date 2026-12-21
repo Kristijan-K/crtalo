@@ -7,9 +7,10 @@
 //! the Store, a transaction or a service handle, and it never writes the drawing: only the publish step
 //! in `publish.rs` changes the document, with one commit.
 //!
-//! This build ships [`NoBackend`], which refuses every request with a stated reason, so the menu and
-//! palette say that import is not available yet instead of pretending. Tests inject a fake backend.
-#![allow(dead_code)] // The contract the integration implements: this build's refusing and fake backends construct only part of it.
+//! The desktop app installs [`super::backend::RealBackend`] on `AppState::new`. Bare
+//! `DocImport::new` defaults to [`NoBackend`], which refuses every request with a stated reason so
+//! tests or builds without a backend never pretend to import. Tests inject a fake backend.
+#![allow(dead_code)] // Tests and alternative hosts implement or exercise only part of the contract.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -331,7 +332,8 @@ pub trait ImportBackend: Send + Sync {
     fn refresh_ai(&self, _settings: crate::ai::Settings, _client: Option<crate::ai::Client>) {}
 }
 
-/// The backend this build ships: every request is refused with the reason below.
+/// A refusing backend for tests or builds without a reader: every request is refused with the
+/// reason below.
 #[derive(Debug, Default)]
 pub struct NoBackend;
 
