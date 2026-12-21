@@ -66,6 +66,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Narrated video export answers and camera checks.** Headless `crtalo.export` refuses scene narration with a fixed camera before checking the voice engine, synthesizing a clip or contacting a speech server, and a narrated video that had to run longer than the requested `seconds` reports it in the finished job's `notes` (`Narration needs X s; the video is X s, not Y s.`), while the voice engine remains off by default.
 - **Diagram source preview overlap.** Editing a block's source in the live preview drew it under a fresh preview id with references remapped, so the provisional layout no longer leaves the old node drawing behind while the source editor is open.
 - **Dashed connectors in SVG.** Connector bodies honour their dash style instead of exporting solid.
+- **Stroke opacity edits apply at once.** Changing the opacity of a selected pen, pencil or highlighter stroke repaints it straight away, instead of only after switching Hand or Smoothing, and a freehand child of a hand-drawn chart is faded once by its chart rather than twice.
 - **Vector shape zoom caching.** Shape outlines expanded into freehand children keep their wrapper zoom and origin in the ink cache key, so a shape does not stay at the first frame's scale after zoom or layout changes.
 
 ## [0.16.2] - 2026-12-18
