@@ -2,7 +2,7 @@
 use super::{Palette, panel, small};
 use crate::app::files::Preview;
 use crate::app::style::Mixed;
-use crate::app::{AppState, Command, ExportFormat, Modal, Popover, Tool};
+use crate::app::{AppState, Command, ExportFormat, Popover, Tool};
 use crate::assets::Assets;
 use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
@@ -870,7 +870,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
             .role("button")
             .label("Insert")
             .focusable(true)
-            .help("Insert diagrams, tables, notes and UI components (/)")
+            .help("Insert elements, diagrams, tables, notes and UI wireframes (/)")
             .child(text("Insert ▾").font(type_::LABEL).color(p.ink))
             .on_press(|s: &mut AppState| {
                 s.uml.submenu_open = false;
@@ -1111,14 +1111,36 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
     let item = |key: &'static str, label: &'static str, shortcut: &'static str| {
         menu_item(p, key, label, shortcut)
     };
+    let section = |label: &'static str| {
+        row()
+            .px(p.sp(10.0).max(7.0))
+            .pt(p.sp(6.0).max(4.0))
+            .pb(p.sp(2.0).max(1.0))
+            .child(text(label).font(p.font_label()).color(p.muted))
+    };
     let body = col()
         .key("diagram-menu-list")
         .padding(6.0)
         .gap(1.0)
         .child(
-            item("insert-shapes", "Shapes", "Shift+S").on_press(|s: &mut AppState| {
+            item("insert-shapes", "Browse Elements & Shapes…", "Shift+S").on_press(
+                |s: &mut AppState| {
+                    s.popover = None;
+                    s.open_shapes_panel();
+                },
+            ),
+        )
+        .child(section("DIAGRAMS FROM CODE"))
+        .child(
+            item("insert-diagram", "Diagram (Mermaid/D2)", "Shift+G").on_press(|s: &mut AppState| {
                 s.popover = None;
-                s.open_shapes_panel();
+                s.insert("diagram");
+            }),
+        )
+        .child(section("STRUCTURED BLOCKS"))
+        .child(
+            item("insert-uml", "UML \u{25b8}", "Shift+U").on_press(|s: &mut AppState| {
+                s.uml.submenu_open = true;
             }),
         )
         .child(
@@ -1157,16 +1179,11 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
                 s.insert_chart();
             }),
         )
+        .child(section("NOTES, MEDIA & UI"))
         .child(
             item("insert-markdown", "Markdown note", "Shift+M").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert_markdown();
-            }),
-        )
-        .child(
-            item("insert-diagram", "Diagram (Mermaid/D2)", "Shift+G").on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.insert("diagram");
             }),
         )
         .child(
@@ -1176,11 +1193,9 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
             }),
         )
         .child(
-            item("insert-ui", "UI components", "U").on_press(|s: &mut AppState| {
+            item("insert-ui", "UI wireframes", "U").on_press(|s: &mut AppState| {
                 s.popover = None;
-                if s.modal == Modal::None {
-                    s.modal = Modal::Picker;
-                }
+                s.open_shapes_panel_pack("ui");
             }),
         )
         .child(item("insert-image", "Image", "I").on_press(
@@ -1190,28 +1205,12 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
             },
         ))
         .child(
-            item("diagram-auto-layout", "Auto-layout", "Alt+Shift+L").on_press(
+            item("insert-components", "My components", "Ctrl+Alt+Shift+L").on_press(
                 |s: &mut AppState| {
                     s.popover = None;
-                    s.open_auto_layout();
+                    s.open_components_library();
                 },
             ),
-        )
-        .child(
-            item(
-                "insert-components",
-                "Components",
-                "Ctrl+Alt+Shift+L",
-            )
-            .on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.open_components_library();
-            }),
-        )
-        .child(
-            item("insert-uml", "UML \u{25b8}", "Shift+U").on_press(|s: &mut AppState| {
-                s.uml.submenu_open = true;
-            }),
         );
     let body = if uml_open {
         col()
@@ -1233,7 +1232,14 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32, uml_open: bool) -> El {
                 item("insert-uml-sequence", "Sequence", "S").on_press(|s: &mut AppState| {
                     s.popover = None;
                     s.uml.submenu_open = false;
-                    s.insert("uml_sequence");
+                    s.insert_sequence_diagram();
+                }),
+            )
+            .child(
+                item("insert-uml-all", "All UML shapes…", "A").on_press(|s: &mut AppState| {
+                    s.popover = None;
+                    s.uml.submenu_open = false;
+                    s.open_shapes_panel_pack("uml");
                 }),
             )
     } else {

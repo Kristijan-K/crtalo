@@ -73,7 +73,12 @@ fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "s" => {
                 s.popover = None;
                 s.uml.submenu_open = false;
-                s.insert("uml_sequence");
+                s.insert_sequence_diagram();
+            }
+            "a" => {
+                s.popover = None;
+                s.uml.submenu_open = false;
+                s.open_shapes_panel_pack("uml");
             }
             "y" | "b" => s.uml.submenu_open = false,
             _ => return false,
@@ -117,7 +122,7 @@ fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         "y" => s.uml.submenu_open = true,
         "u" => {
             s.popover = None;
-            s.modal = Modal::Picker;
+            s.open_shapes_panel_pack("ui");
         }
         "s" => {
             s.popover = None;

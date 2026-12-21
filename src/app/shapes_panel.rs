@@ -14,14 +14,58 @@ use rune::{Drag, FileDialogOptions, Phase, TextEdit, Tx};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-/// One synthetic entry in the shapes browser that is not a pack shape.
+/// One synthetic entry in the elements browser that is not a pack shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyntheticTile {
     /// UML activity partition: the existing horizontal lane.
     PartitionHorizontal,
     /// UML activity partition: the existing vertical lane.
     PartitionVertical,
+    /// Native UML Class element (`uml_class`).
+    UmlClass,
+    /// Mermaid sequence diagram starter (`diagram` block).
+    UmlSequence,
+    /// ERD table (`configure_insert(InsertKind::Erd)`).
+    ErdTable,
+    /// Database cylinder (`database`).
+    DatabaseCylinder,
+    /// Table (`configure_insert(InsertKind::Table)`).
+    Table,
+    /// UI wireframe button (`ui_button`).
+    UiButton,
+    /// UI wireframe input (`ui_input`).
+    UiInput,
+    /// UI wireframe card (`ui_card`).
+    UiCard,
+    /// UI wireframe navbar (`ui_navbar`).
+    UiNavbar,
+    /// UI wireframe modal (`ui_modal`).
+    UiModal,
 }
+
+const ALL_SYNTHETIC_TILES: &[SyntheticTile] = &[
+    SyntheticTile::UmlClass,
+    SyntheticTile::UmlSequence,
+    SyntheticTile::PartitionHorizontal,
+    SyntheticTile::PartitionVertical,
+    SyntheticTile::ErdTable,
+    SyntheticTile::DatabaseCylinder,
+    SyntheticTile::Table,
+    SyntheticTile::UiButton,
+    SyntheticTile::UiInput,
+    SyntheticTile::UiCard,
+    SyntheticTile::UiNavbar,
+    SyntheticTile::UiModal,
+];
+
+/// Starter Mermaid sequence diagram inserted by the Elements drawer and UML submenu.
+pub const SEQUENCE_STARTER: &str = "\
+sequenceDiagram
+  participant A as Alice
+  participant B as Bob
+  A->>B: Hello
+  B-->>A: Hi
+";
 
 /// One row or tile in the current Shapes browser.
 #[derive(Clone, Debug)]
@@ -234,6 +278,34 @@ impl ShapesPanelState {
             }
             self.push_section("Favourites", favourite);
 
+            if allowed("data") {
+                let tiles = vec![
+                    synthetic_tile(SyntheticTile::ErdTable, "cat"),
+                    synthetic_tile(SyntheticTile::DatabaseCylinder, "cat"),
+                    synthetic_tile(SyntheticTile::Table, "cat"),
+                ];
+                self.push_toggle_section("data", "tables", "Data & Tables", tiles);
+            }
+
+            if allowed("ui") {
+                let tiles = vec![
+                    synthetic_tile(SyntheticTile::UiButton, "cat"),
+                    synthetic_tile(SyntheticTile::UiInput, "cat"),
+                    synthetic_tile(SyntheticTile::UiCard, "cat"),
+                    synthetic_tile(SyntheticTile::UiNavbar, "cat"),
+                    synthetic_tile(SyntheticTile::UiModal, "cat"),
+                ];
+                self.push_toggle_section("ui", "wireframes", "UI Wireframes", tiles);
+            }
+
+            if allowed("uml") {
+                let tiles = vec![
+                    synthetic_tile(SyntheticTile::UmlClass, "cat"),
+                    synthetic_tile(SyntheticTile::UmlSequence, "cat"),
+                ];
+                self.push_toggle_section("uml", "diagrams", "UML · Diagrams", tiles);
+            }
+
             for pack in registry.packs() {
                 if !pack.enabled || !allowed(&pack.meta.id) {
                     continue;
@@ -253,27 +325,15 @@ impl ShapesPanelState {
                         });
                     }
                     if pack.meta.id == "uml" && category.id == "activity" {
-                        tiles.push(partition_tile(SyntheticTile::PartitionHorizontal, "cat"));
-                        tiles.push(partition_tile(SyntheticTile::PartitionVertical, "cat"));
+                        tiles.push(synthetic_tile(SyntheticTile::PartitionHorizontal, "cat"));
+                        tiles.push(synthetic_tile(SyntheticTile::PartitionVertical, "cat"));
                     }
-                    let collapsed = !self
-                        .expanded
-                        .contains(&(pack.meta.id.clone(), category.id.clone()));
-                    let header = ShapeEntry::Header {
-                        key: format!("header:{}:{}", pack.meta.id, category.id),
-                        title: if pack.meta.categories.len() > 1 || pack.meta.id != "uml" {
-                            format!("{} · {}", pack.meta.name, category.name)
-                        } else {
-                            category.name.clone()
-                        },
-                        toggle: Some((pack.meta.id.clone(), category.id.clone())),
-                        collapsed,
+                    let title = if pack.meta.categories.len() > 1 || pack.meta.id != "uml" {
+                        format!("{} · {}", pack.meta.name, category.name)
+                    } else {
+                        category.name.clone()
                     };
-                    self.header_rows.push(self.entries.len());
-                    self.entries.push(header);
-                    if !collapsed {
-                        self.entries.extend(tiles);
-                    }
+                    self.push_toggle_section(&pack.meta.id, &category.id, &title, tiles);
                 }
             }
         } else {
@@ -297,33 +357,43 @@ impl ShapesPanelState {
                 ));
                 order += 1;
             }
-            if allowed("uml") {
-                for (tile, keywords) in [
-                    (
-                        SyntheticTile::PartitionHorizontal,
-                        "partition horizontal swimlane lane activity uml",
-                    ),
-                    (
-                        SyntheticTile::PartitionVertical,
-                        "partition vertical swimlane lane activity uml",
-                    ),
-                ] {
-                    let entry = partition_tile(tile, "search");
-                    let ShapeEntry::Tile { name, .. } = &entry else {
-                        continue;
-                    };
-                    if let Some(score) = crate::packs::score_text(
-                        &query,
-                        &[(name.as_str(), 100), (keywords, 40), ("uml activity", 20)],
-                    ) {
-                        scored.push((score, order, entry));
-                        order += 1;
-                    }
+            for &tile in ALL_SYNTHETIC_TILES {
+                let (pack, _, name, keywords, category_hint) = synthetic_meta(tile);
+                if !allowed(pack) {
+                    continue;
+                }
+                if let Some(score) = crate::packs::score_text(
+                    &query,
+                    &[(name, 100), (keywords, 40), (category_hint, 20)],
+                ) {
+                    scored.push((score, order, synthetic_tile(tile, "search")));
+                    order += 1;
                 }
             }
             scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
             self.entries.extend(scored.into_iter().map(|(_, _, e)| e));
             self.header_rows.clear();
+        }
+    }
+
+    fn push_toggle_section(
+        &mut self,
+        pack: &str,
+        category: &str,
+        title: &str,
+        tiles: Vec<ShapeEntry>,
+    ) {
+        let collapsed = !self.expanded.contains(&(pack.to_owned(), category.to_owned()));
+        let header = ShapeEntry::Header {
+            key: format!("header:{pack}:{category}"),
+            title: title.to_owned(),
+            toggle: Some((pack.to_owned(), category.to_owned())),
+            collapsed,
+        };
+        self.header_rows.push(self.entries.len());
+        self.entries.push(header);
+        if !collapsed {
+            self.entries.extend(tiles);
         }
     }
 
@@ -339,16 +409,102 @@ impl ShapesPanelState {
     }
 }
 
-fn partition_tile(tile: SyntheticTile, scope: &str) -> ShapeEntry {
-    let (id, name) = match tile {
-        SyntheticTile::PartitionHorizontal => {
-            ("partition-horizontal", "Partition (horizontal lane)")
-        }
-        SyntheticTile::PartitionVertical => ("partition-vertical", "Partition (vertical lane)"),
-    };
+fn synthetic_meta(
+    tile: SyntheticTile,
+) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
+    match tile {
+        SyntheticTile::PartitionHorizontal => (
+            "uml",
+            "partition-horizontal",
+            "Partition (horizontal lane)",
+            "partition horizontal swimlane lane activity uml",
+            "uml activity",
+        ),
+        SyntheticTile::PartitionVertical => (
+            "uml",
+            "partition-vertical",
+            "Partition (vertical lane)",
+            "partition vertical swimlane lane activity uml",
+            "uml activity",
+        ),
+        SyntheticTile::UmlClass => (
+            "uml",
+            "native-class",
+            "Class",
+            "uml class diagram native box attributes operations oop",
+            "uml diagrams",
+        ),
+        SyntheticTile::UmlSequence => (
+            "uml",
+            "native-sequence",
+            "Sequence diagram",
+            "uml sequence diagram mermaid participant lifeline message",
+            "uml diagrams",
+        ),
+        SyntheticTile::ErdTable => (
+            "data",
+            "erd-table",
+            "ERD table",
+            "erd entity relationship database table schema field sql data",
+            "data tables",
+        ),
+        SyntheticTile::DatabaseCylinder => (
+            "data",
+            "database-cylinder",
+            "Database cylinder",
+            "database cylinder db storage sql data",
+            "data tables",
+        ),
+        SyntheticTile::Table => (
+            "data",
+            "table",
+            "Table",
+            "table grid rows columns spreadsheet data",
+            "data tables",
+        ),
+        SyntheticTile::UiButton => (
+            "ui",
+            "ui-button",
+            "Button",
+            "ui wireframe button control click cta",
+            "ui wireframes",
+        ),
+        SyntheticTile::UiInput => (
+            "ui",
+            "ui-input",
+            "Input",
+            "ui wireframe input field form textbox",
+            "ui wireframes",
+        ),
+        SyntheticTile::UiCard => (
+            "ui",
+            "ui-card",
+            "Card",
+            "ui wireframe card panel box container",
+            "ui wireframes",
+        ),
+        SyntheticTile::UiNavbar => (
+            "ui",
+            "ui-navbar",
+            "Navbar",
+            "ui wireframe navbar navigation header topbar",
+            "ui wireframes",
+        ),
+        SyntheticTile::UiModal => (
+            "ui",
+            "ui-modal",
+            "Modal",
+            "ui wireframe modal dialog popup overlay",
+            "ui wireframes",
+        ),
+    }
+}
+
+fn synthetic_tile(tile: SyntheticTile, scope: &str) -> ShapeEntry {
+    let (pack, id, name, _, _) = synthetic_meta(tile);
     ShapeEntry::Tile {
-        key: format!("tile:{scope}:uml/{id}"),
-        pack: "uml".into(),
+        key: format!("tile:{scope}:{pack}/{id}"),
+        pack: pack.into(),
         id: id.into(),
         name: name.into(),
         synthetic: Some(tile),
@@ -437,6 +593,76 @@ impl AppState {
         self.popover = Some(Popover::Shapes);
     }
 
+    /// Opens the Elements drawer narrowed to a single pack or synthetic category id
+    /// (e.g. `"uml"`, `"ui"`, `"data"`).
+    pub fn open_shapes_panel_pack(&mut self, pack_id: &str) {
+        if self.modal != Modal::None || self.presenting() {
+            return;
+        }
+        self.context_menu = None;
+        self.ensure_shapes_registry();
+        self.sync_shape_settings();
+        let mut set = HashSet::new();
+        set.insert(pack_id.to_owned());
+        self.shapes_panel.selected_packs = Some(set);
+        self.shapes_panel.replace_mode = false;
+        self.shapes_panel.manager_open = false;
+        self.shapes_panel.query = TextEdit::new("");
+        self.shapes_panel.query.focused = true;
+        self.expand_pack_categories(pack_id);
+        {
+            let reg = self.shapes_registry.borrow();
+            if let Some(reg) = reg.as_ref() {
+                self.shapes_panel.rebuild(reg);
+            }
+        }
+        self.popover = Some(Popover::Shapes);
+    }
+
+    fn expand_pack_categories(&mut self, pack_id: &str) {
+        match pack_id {
+            "data" => {
+                self.shapes_panel
+                    .expanded
+                    .insert(("data".into(), "tables".into()));
+            }
+            "ui" => {
+                self.shapes_panel
+                    .expanded
+                    .insert(("ui".into(), "wireframes".into()));
+            }
+            "uml" => {
+                self.shapes_panel
+                    .expanded
+                    .insert(("uml".into(), "diagrams".into()));
+                let reg = self.shapes_registry.borrow();
+                if let Some(pack) = reg
+                    .as_ref()
+                    .and_then(|r| r.packs().iter().find(|p| p.meta.id == "uml"))
+                {
+                    for category in &pack.meta.categories {
+                        self.shapes_panel
+                            .expanded
+                            .insert((pack.meta.id.clone(), category.id.clone()));
+                    }
+                }
+            }
+            other => {
+                let reg = self.shapes_registry.borrow();
+                if let Some(pack) = reg
+                    .as_ref()
+                    .and_then(|r| r.packs().iter().find(|p| p.meta.id == other))
+                {
+                    for category in &pack.meta.categories {
+                        self.shapes_panel
+                            .expanded
+                            .insert((pack.meta.id.clone(), category.id.clone()));
+                    }
+                }
+            }
+        }
+    }
+
     /// Toggles the Shapes panel when already open.
     #[allow(dead_code)]
     pub fn toggle_shapes_panel(&mut self) {
@@ -515,22 +741,23 @@ impl AppState {
         true
     }
 
+    /// Selects a pack chip by soloing it; clicking the already-soloed pack returns to `All`.
     pub fn select_shape_pack_chip(&mut self, pack: Option<&str>) {
         match pack {
             None => self.shapes_panel.selected_packs = None,
             Some(id) => {
-                let selected = self
+                let already_solo = self
                     .shapes_panel
                     .selected_packs
-                    .get_or_insert_with(HashSet::new);
-                if selected.contains(id) {
-                    if selected.len() == 1 {
-                        self.shapes_panel.selected_packs = None;
-                    } else {
-                        selected.remove(id);
-                    }
+                    .as_ref()
+                    .is_some_and(|set| set.len() == 1 && set.contains(id));
+                if already_solo {
+                    self.shapes_panel.selected_packs = None;
                 } else {
-                    selected.insert(id.to_owned());
+                    let mut set = HashSet::new();
+                    set.insert(id.to_owned());
+                    self.shapes_panel.selected_packs = Some(set);
+                    self.expand_pack_categories(id);
                 }
             }
         }
@@ -542,6 +769,7 @@ impl AppState {
         let mut set = HashSet::new();
         set.insert(pack.to_owned());
         self.shapes_panel.selected_packs = Some(set);
+        self.expand_pack_categories(pack);
         self.refresh_shapes_browser();
     }
 
@@ -636,18 +864,58 @@ impl AppState {
 
     pub fn choose_shape_tile(&mut self, pack: &str, id: &str, synthetic: Option<SyntheticTile>) {
         if let Some(tile) = synthetic {
-            let orientation = match tile {
-                SyntheticTile::PartitionHorizontal => LaneOrientation::Horizontal,
-                SyntheticTile::PartitionVertical => LaneOrientation::Vertical,
-            };
-            let centre = self.shape_insert_centre(&format!("uml/{id}"));
-            self.insert_partition_lane(orientation, centre);
+            match tile {
+                SyntheticTile::PartitionHorizontal => {
+                    let centre = self.shape_insert_centre(&format!("uml/{id}"));
+                    self.insert_partition_lane(LaneOrientation::Horizontal, centre);
+                }
+                SyntheticTile::PartitionVertical => {
+                    let centre = self.shape_insert_centre(&format!("uml/{id}"));
+                    self.insert_partition_lane(LaneOrientation::Vertical, centre);
+                }
+                SyntheticTile::UmlClass => self.insert("uml_class"),
+                SyntheticTile::UmlSequence => self.insert_sequence_diagram(),
+                SyntheticTile::ErdTable => self.configure_insert(super::InsertKind::Erd),
+                SyntheticTile::DatabaseCylinder => self.insert("database"),
+                SyntheticTile::Table => self.configure_insert(super::InsertKind::Table),
+                SyntheticTile::UiButton => self.insert("ui_button"),
+                SyntheticTile::UiInput => self.insert("ui_input"),
+                SyntheticTile::UiCard => self.insert("ui_card"),
+                SyntheticTile::UiNavbar => self.insert("ui_navbar"),
+                SyntheticTile::UiModal => self.insert("ui_modal"),
+            }
             return;
         }
         if self.shapes_panel.replace_mode {
             self.replace_selection_with_stencil(pack, id);
         } else {
             self.insert_stencil_at_view_centre(pack, id);
+        }
+    }
+
+    /// Inserts a Mermaid `sequenceDiagram` starter block at the cursor world position.
+    pub fn insert_sequence_diagram(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None || self.presenting() {
+            return;
+        }
+        let [x, y] = self.cursor_world();
+        let mut element = self.defaults.element("diagram", x, y);
+        element.author = Some(Author::User);
+        element.diagram = Some(crate::scene::DiagramData {
+            lang: crate::scene::DiagramLang::Mermaid,
+            text: SEQUENCE_STARTER.into(),
+            placed: std::collections::BTreeMap::new(),
+            direction: None,
+            reveal: None,
+        });
+        let id = element.id.clone();
+        let mut next = self.store.document.clone();
+        next.elements.push(element);
+        crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
+        if self.commit(next) {
+            self.selected = vec![id];
+            self.tool = super::command::Tool::Select;
+            self.status = "Inserted sequence diagram".into();
         }
     }
 
@@ -888,6 +1156,14 @@ impl AppState {
                     self.insert_partition_lane(LaneOrientation::Horizontal, at);
                 } else if pack == "uml" && id == "partition-vertical" {
                     self.insert_partition_lane(LaneOrientation::Vertical, at);
+                } else if let Some(tile) = ALL_SYNTHETIC_TILES.iter().copied().find(|t| {
+                    let (p, i, _, _, _) = synthetic_meta(*t);
+                    p == pack && i == id
+                }) {
+                    let prev = self.cursor;
+                    self.cursor = Some(self.world_to_screen(at[0], at[1]));
+                    self.choose_shape_tile(pack, id, Some(tile));
+                    self.cursor = prev;
                 } else {
                     self.insert_stencil_at(pack, id, at);
                 }
@@ -1569,6 +1845,73 @@ mod tests {
         let shapes_action = actions.iter().find(|a| a.id == "insert.shapes").unwrap();
         crate::app::action_registry::execute(&mut s, shapes_action, &mut Tx::default());
         assert_eq!(s.popover, Some(Popover::Shapes));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn clicking_a_pack_chip_solos_it_and_clicking_again_returns_to_all() {
+        let (mut s, root) = isolated("solo-chip");
+        open_panel(&mut s);
+        s.select_shape_pack_chip(Some("flowchart"));
+        assert_eq!(
+            s.shapes_panel.selected_packs,
+            Some(HashSet::from(["flowchart".to_owned()]))
+        );
+        // Switching to another pack replaces the selection instead of multi-selecting.
+        s.select_shape_pack_chip(Some("gcp"));
+        assert_eq!(
+            s.shapes_panel.selected_packs,
+            Some(HashSet::from(["gcp".to_owned()]))
+        );
+        // Clicking the active solo chip returns to All.
+        s.select_shape_pack_chip(Some("gcp"));
+        assert_eq!(s.shapes_panel.selected_packs, None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn elements_drawer_exposes_native_uml_data_and_ui_synthetic_tiles() {
+        let (mut s, root) = isolated("synthetic-elements");
+        s.open_shapes_panel_pack("data");
+        assert_eq!(s.popover, Some(Popover::Shapes));
+        let data_ids = entry_ids(&s);
+        assert!(data_ids.iter().any(|e| e == "data/erd-table"), "{data_ids:?}");
+        assert!(
+            data_ids.iter().any(|e| e == "data/database-cylinder"),
+            "{data_ids:?}"
+        );
+        assert!(data_ids.iter().any(|e| e == "data/table"), "{data_ids:?}");
+
+        s.open_shapes_panel_pack("ui");
+        let ui_ids = entry_ids(&s);
+        for id in ["ui/ui-button", "ui/ui-input", "ui/ui-card", "ui/ui-navbar", "ui/ui-modal"] {
+            assert!(ui_ids.iter().any(|e| e == id), "missing {id}: {ui_ids:?}");
+        }
+
+        s.open_shapes_panel_pack("uml");
+        let uml_ids = entry_ids(&s);
+        assert!(uml_ids.iter().any(|e| e == "uml/native-class"), "{uml_ids:?}");
+        assert!(
+            uml_ids.iter().any(|e| e == "uml/native-sequence"),
+            "{uml_ids:?}"
+        );
+
+        s.choose_shape_tile("uml", "native-sequence", Some(SyntheticTile::UmlSequence));
+        let seq = s.store.document.elements.last().expect("sequence inserted");
+        assert_eq!(seq.kind, "diagram");
+        assert_eq!(
+            seq.diagram.as_ref().map(|d| d.lang),
+            Some(crate::scene::DiagramLang::Mermaid)
+        );
+        assert!(
+            seq.diagram
+                .as_ref()
+                .is_some_and(|d| d.text.starts_with("sequenceDiagram"))
+        );
+
+        s.select_shape_pack_chip(None);
+        search(&mut s, "modal");
+        assert!(entry_ids(&s).iter().any(|e| e == "ui/ui-modal"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

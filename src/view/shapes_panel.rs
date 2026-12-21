@@ -33,7 +33,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     let heading = if s.shapes_panel.replace_mode {
         "Replace with…"
     } else {
-        "Shapes"
+        "Elements"
     };
     let mut body = col()
         .key("shapes-body")
@@ -42,6 +42,9 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         .min_h(0.0)
         .gap(p.sp(8.0).max(5.0))
         .child(header(s, p, heading));
+    if !s.shapes_panel.replace_mode && !s.shapes_panel.manager_open {
+        body = body.child(mode_switch_row(p));
+    }
     if s.shapes_panel.manager_open {
         body = body.child(manager_view(s, p));
     } else {
@@ -58,7 +61,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         } else if s.shapes_panel.replace_mode {
             "Choose a shape to replace the selection, keeping its place, size, label and connections."
         } else {
-            "Click a shape to place it, or drag it onto the canvas. Right-click a pack chip to show only that pack."
+            "Click an element to place it, or drag it onto the canvas. Click a pack chip to filter to that pack."
         },
     ));
     panel(p)
@@ -97,16 +100,37 @@ fn header(s: &AppState, p: &Palette, heading: &str) -> El {
     )
 }
 
+fn mode_switch_row(p: &Palette) -> El {
+    row()
+        .key("elements-mode-row")
+        .w_full()
+        .gap(p.sp(5.0).max(3.0))
+        .child(
+            button(p, "Elements", true)
+                .key("elements-tab-elements")
+                .on_press(|_s: &mut AppState| {}),
+        )
+        .child(
+            button(p, "My components", false)
+                .key("elements-tab-components")
+                .help("Open your reusable component masters and tokens")
+                .on_press(|s: &mut AppState| {
+                    s.popover = None;
+                    s.open_components_library();
+                }),
+        )
+}
+
 fn search_field(s: &AppState, p: &Palette) -> El {
     text_input(&s.shapes_panel.query, p.font_label())
         .key("shapes-search")
-        .label("Search shapes")
+        .label("Search elements")
         .single_line()
         .autofocus()
         .on_edit(|s: &mut AppState| &mut s.shapes_panel.query)
         .on_input_change(|s: &mut AppState, _tx| s.refresh_shapes_browser())
         .on_input_key(|s: &mut AppState, key: &KeyEvent, _tx| s.shapes_search_key(key))
-        .placeholder("Search shapes and packs…", p.muted)
+        .placeholder("Search elements and shapes…", p.muted)
         .caret(p.accent, p.wash)
         .color(p.ink)
         .w_full()
@@ -131,6 +155,17 @@ fn pack_chips(s: &AppState, p: &Palette) -> El {
             .on_secondary_press(|s: &mut AppState, _, _| s.select_shape_pack_chip(None)),
     );
     let selected = s.shapes_panel.selected_packs.as_ref();
+    for (id, name) in [("data", "Data"), ("ui", "UI")] {
+        let active = selected.is_some_and(|set| set.contains(id));
+        rail = rail.child(
+            button(p, name, active)
+                .key(format!("shape-pack-{id}"))
+                .help("Click to show only this category · click again for All")
+                .on_press(move |s: &mut AppState| s.select_shape_pack_chip(Some(id)))
+                .on_secondary_press(move |s: &mut AppState, _, _| s.solo_shape_pack_chip(id))
+                .on_long_press(move |s: &mut AppState, _, _| s.solo_shape_pack_chip(id)),
+        );
+    }
     let reg = s.shapes_registry.borrow();
     if let Some(reg) = reg.as_ref() {
         for pack in reg.packs() {
@@ -145,7 +180,7 @@ fn pack_chips(s: &AppState, p: &Palette) -> El {
             rail = rail.child(
                 button(p, pack.meta.name.clone(), active)
                     .key(format!("shape-pack-{}", id))
-                    .help("Click to narrow to this pack · right-click or hold to show only it")
+                    .help("Click to show only this pack · click again for All")
                     .on_press(move |s: &mut AppState| s.select_shape_pack_chip(Some(&press_id)))
                     .on_secondary_press(move |s: &mut AppState, _, _| {
                         s.solo_shape_pack_chip(&solo_id)
@@ -446,6 +481,7 @@ fn placeholder_thumb(p: &Palette, inner: f32) -> El {
 fn synthetic_thumbnail(p: &Palette, kind: SyntheticTile, inner: f32, key: &str, name: &str) -> El {
     let mut shape = Shape::new().view_box(24.0, 24.0);
     let ink = p.muted;
+    let accent = p.accent;
     match kind {
         SyntheticTile::PartitionHorizontal => {
             for y in [6.0, 12.0, 18.0] {
@@ -456,6 +492,160 @@ fn synthetic_thumbnail(p: &Palette, kind: SyntheticTile, inner: f32, key: &str, 
             for x in [6.0, 12.0, 18.0] {
                 shape = shape.line([x, 3.0], [x, 21.0], 1.5, rune::LineCap::Round, ink);
             }
+        }
+        SyntheticTile::UmlClass => {
+            shape = shape
+                .stroke_with(
+                    vec![[4.0, 4.0], [20.0, 4.0], [20.0, 20.0], [4.0, 20.0]],
+                    true,
+                    1.4,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .line([4.0, 9.5], [20.0, 9.5], 1.2, rune::LineCap::Round, ink)
+                .line([4.0, 14.5], [20.0, 14.5], 1.2, rune::LineCap::Round, ink)
+                .line([7.5, 6.8], [16.5, 6.8], 1.4, rune::LineCap::Round, accent);
+        }
+        SyntheticTile::UmlSequence => {
+            shape = shape
+                .stroke_with(
+                    vec![[3.5, 4.0], [9.5, 4.0], [9.5, 8.0], [3.5, 8.0]],
+                    true,
+                    1.2,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .stroke_with(
+                    vec![[14.5, 4.0], [20.5, 4.0], [20.5, 8.0], [14.5, 8.0]],
+                    true,
+                    1.2,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .line([6.5, 8.0], [6.5, 20.0], 1.1, rune::LineCap::Round, ink)
+                .line([17.5, 8.0], [17.5, 20.0], 1.1, rune::LineCap::Round, ink)
+                .line([6.5, 12.0], [17.5, 12.0], 1.3, rune::LineCap::Round, accent)
+                .line([15.2, 10.2], [17.5, 12.0], 1.2, rune::LineCap::Round, accent)
+                .line([15.2, 13.8], [17.5, 12.0], 1.2, rune::LineCap::Round, accent)
+                .line([17.5, 16.5], [6.5, 16.5], 1.2, rune::LineCap::Round, ink)
+                .line([8.8, 14.7], [6.5, 16.5], 1.1, rune::LineCap::Round, ink)
+                .line([8.8, 18.3], [6.5, 16.5], 1.1, rune::LineCap::Round, ink);
+        }
+        SyntheticTile::ErdTable => {
+            shape = shape
+                .fill(vec![[4.0, 4.0], [20.0, 4.0], [20.0, 9.0], [4.0, 9.0]], ink.alpha(0.28))
+                .stroke_with(
+                    vec![[4.0, 4.0], [20.0, 4.0], [20.0, 20.0], [4.0, 20.0]],
+                    true,
+                    1.4,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .line([4.0, 9.0], [20.0, 9.0], 1.2, rune::LineCap::Round, ink)
+                .line([4.0, 14.5], [20.0, 14.5], 1.0, rune::LineCap::Round, ink)
+                .line([7.0, 11.8], [9.0, 11.8], 1.6, rune::LineCap::Round, accent)
+                .line([11.0, 11.8], [17.5, 11.8], 1.2, rune::LineCap::Round, ink)
+                .line([7.0, 17.2], [17.5, 17.2], 1.2, rune::LineCap::Round, ink);
+        }
+        SyntheticTile::DatabaseCylinder => {
+            let top = rune::Path::new()
+                .move_to([5.0, 7.0])
+                .cubic_to([5.0, 4.5], [19.0, 4.5], [19.0, 7.0])
+                .cubic_to([19.0, 9.5], [5.0, 9.5], [5.0, 7.0])
+                .close();
+            let bottom = rune::Path::new()
+                .move_to([5.0, 17.0])
+                .cubic_to([5.0, 19.5], [19.0, 19.5], [19.0, 17.0]);
+            shape = shape
+                .stroke_path(&top, 1.4, rune::LineCap::Round, ink)
+                .line([5.0, 7.0], [5.0, 17.0], 1.4, rune::LineCap::Round, ink)
+                .line([19.0, 7.0], [19.0, 17.0], 1.4, rune::LineCap::Round, ink)
+                .stroke_path(&bottom, 1.4, rune::LineCap::Round, ink);
+        }
+        SyntheticTile::Table => {
+            shape = shape
+                .stroke_with(
+                    vec![[4.0, 5.0], [20.0, 5.0], [20.0, 19.0], [4.0, 19.0]],
+                    true,
+                    1.4,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .line([4.0, 9.7], [20.0, 9.7], 1.1, rune::LineCap::Round, ink)
+                .line([4.0, 14.3], [20.0, 14.3], 1.1, rune::LineCap::Round, ink)
+                .line([9.3, 5.0], [9.3, 19.0], 1.1, rune::LineCap::Round, ink)
+                .line([14.7, 5.0], [14.7, 19.0], 1.1, rune::LineCap::Round, ink);
+        }
+        SyntheticTile::UiButton => {
+            shape = shape
+                .fill(vec![[3.5, 8.0], [20.5, 8.0], [20.5, 16.0], [3.5, 16.0]], accent.alpha(0.18))
+                .stroke_with(
+                    vec![[3.5, 8.0], [20.5, 8.0], [20.5, 16.0], [3.5, 16.0]],
+                    true,
+                    1.4,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .line([8.0, 12.0], [16.0, 12.0], 1.8, rune::LineCap::Round, accent);
+        }
+        SyntheticTile::UiInput => {
+            shape = shape
+                .stroke_with(
+                    vec![[3.5, 8.0], [20.5, 8.0], [20.5, 16.0], [3.5, 16.0]],
+                    true,
+                    1.4,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .line([7.0, 10.2], [7.0, 13.8], 1.5, rune::LineCap::Round, accent)
+                .line([9.5, 12.0], [17.0, 12.0], 1.1, rune::LineCap::Round, ink.alpha(0.6));
+        }
+        SyntheticTile::UiCard => {
+            shape = shape
+                .fill(vec![[4.5, 4.5], [19.5, 4.5], [19.5, 11.5], [4.5, 11.5]], ink.alpha(0.18))
+                .stroke_with(
+                    vec![[4.5, 4.5], [19.5, 4.5], [19.5, 19.5], [4.5, 19.5]],
+                    true,
+                    1.4,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .line([7.0, 14.2], [17.0, 14.2], 1.4, rune::LineCap::Round, ink)
+                .line([7.0, 17.0], [13.5, 17.0], 1.1, rune::LineCap::Round, ink.alpha(0.7));
+        }
+        SyntheticTile::UiNavbar => {
+            shape = shape
+                .fill(vec![[3.0, 8.5], [21.0, 8.5], [21.0, 15.5], [3.0, 15.5]], ink.alpha(0.15))
+                .stroke_with(
+                    vec![[3.0, 8.5], [21.0, 8.5], [21.0, 15.5], [3.0, 15.5]],
+                    true,
+                    1.4,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .line([5.5, 12.0], [8.0, 12.0], 2.0, rune::LineCap::Round, accent)
+                .line([12.0, 12.0], [14.0, 12.0], 1.3, rune::LineCap::Round, ink)
+                .line([16.0, 12.0], [18.5, 12.0], 1.3, rune::LineCap::Round, ink);
+        }
+        SyntheticTile::UiModal => {
+            shape = shape
+                .stroke_with(
+                    vec![[3.0, 4.0], [21.0, 4.0], [21.0, 20.0], [3.0, 20.0]],
+                    true,
+                    1.1,
+                    rune::LineCap::Round,
+                    ink.alpha(0.55),
+                )
+                .fill(vec![[6.0, 7.0], [18.0, 7.0], [18.0, 17.0], [6.0, 17.0]], p.panel)
+                .stroke_with(
+                    vec![[6.0, 7.0], [18.0, 7.0], [18.0, 17.0], [6.0, 17.0]],
+                    true,
+                    1.4,
+                    rune::LineCap::Round,
+                    ink,
+                )
+                .line([8.5, 10.5], [14.0, 10.5], 1.3, rune::LineCap::Round, ink)
+                .line([12.5, 14.0], [16.0, 14.0], 1.6, rune::LineCap::Round, accent);
         }
     }
     canvas(shape)
