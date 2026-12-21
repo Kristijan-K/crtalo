@@ -180,7 +180,7 @@ pub(crate) fn resolve_pack_color(
                         .paper
                         .clone()
                         .filter(|paper| paper != "auto" && crate::scene::valid_color(paper))
-                        .unwrap_or_else(|| "#ffffff".into())
+                        .unwrap_or_else(|| "auto".into())
                 } else {
                     "auto".into()
                 });
@@ -1238,7 +1238,7 @@ mod tests {
         assert_eq!(stroke, "#438dd5");
         let (flow, process) = find_stencil(&registry, "flowchart/process").unwrap();
         let (fill, stroke, _) = pack_style(&doc, flow, process).unwrap();
-        assert_eq!(fill, "#ffffff");
+        assert_eq!(fill, "auto");
         assert_eq!(stroke, "auto");
         let _ = fs::remove_dir_all(&root);
     }

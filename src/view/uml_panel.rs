@@ -627,12 +627,12 @@ mod tests {
         );
         click(&mut rt, "insert-uml-sequence");
         assert!(
-            rt.state
-                .store
-                .document
-                .elements
-                .iter()
-                .any(|e| e.kind == "uml_sequence")
+            rt.state.store.document.elements.iter().any(|e| {
+                e.kind == "diagram"
+                    && e.diagram
+                        .as_ref()
+                        .is_some_and(|d| d.text.trim_start().starts_with("sequenceDiagram"))
+            })
         );
         assert_eq!(rt.state.popover, None);
     }

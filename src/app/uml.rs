@@ -1136,9 +1136,13 @@ mod tests {
             .document
             .elements
             .iter()
-            .find(|e| e.kind == "uml_sequence")
-            .expect("a sequence was inserted");
-        assert!(e.uml_sequence.is_some());
+            .find(|e| e.kind == "diagram")
+            .expect("a sequence diagram block was inserted");
+        assert!(
+            e.diagram
+                .as_ref()
+                .is_some_and(|d| d.text.trim_start().starts_with("sequenceDiagram"))
+        );
         assert_eq!(rt.state.selected, vec![e.id.clone()]);
     }
 
