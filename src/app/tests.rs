@@ -9157,7 +9157,7 @@ fn tool_brush_arrange_and_chrome_hotkeys_work_without_conflicts() {
     press(&mut s, &mut tx, Key::Command('l'), ctrl_shift);
     assert!(s.store.document.elements.iter().all(|e| !e.locked));
 
-    // Chrome & File menu actions: Shift+L (layers), Shift+S (scenes), Alt+F (file menu),
+    // Chrome & File menu actions: Shift+L (layers), Shift+X (scenes), Alt+F (file menu),
     // Ctrl+, (settings), Ctrl+Shift+E (export), Ctrl+H (history), F1 (tutorials). File > Single
     // file has no shortcut, so Ctrl+Shift+I is not taken.
     let layers0 = s.layers_panel;
@@ -9171,7 +9171,7 @@ fn tool_brush_arrange_and_chrome_hotkeys_work_without_conflicts() {
     assert_eq!(s.minimap_visible, Some(false));
 
     let scenes0 = s.scenes_layer;
-    press(&mut s, &mut tx, text("S"), shift);
+    press(&mut s, &mut tx, text("X"), shift);
     assert_eq!(s.scenes_layer, !scenes0);
 
     press(&mut s, &mut tx, text("f"), alt);
@@ -10708,4 +10708,317 @@ fn prose_past_the_plain_text_limit_says_it_was_cut() {
         "{}",
         rt.state.status
     );
+}
+
+/// A state whose Shapes panel reads its packs from a folder of this test's own.
+fn hotkey_state() -> (AppState, std::path::PathBuf) {
+    let s = state();
+    let root =
+        std::env::temp_dir().join(format!("crtalo-hotkeys-{}", uuid::Uuid::new_v4().simple()));
+    let reg = crate::packs::Registry::load_in(&root, &s.settings);
+    *s.shapes_registry.borrow_mut() = Some(reg);
+    (s, root)
+}
+
+fn type_text(s: &mut AppState, text: &str, mods: Mods) -> bool {
+    on_key(
+        s,
+        &KeyEvent {
+            key: Key::Text(text.into()),
+            mods,
+        },
+        &mut rune::Tx::default(),
+    )
+}
+
+fn runtime_with(s: AppState) -> Runtime<AppState> {
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt
+}
+
+/// A key as a real layout delivers it: the typed text, the unshifted base character and the
+/// physical key that produced it.
+fn layout_key(
+    rt: &mut Runtime<AppState>,
+    text: &str,
+    base: char,
+    code: rune::PhysicalKeyCode,
+    mods: Mods,
+) {
+    rt.key_with(
+        KeyEvent {
+            key: Key::Text(text.into()),
+            mods,
+        },
+        code,
+        Some(base),
+    );
+    rt.frame(0.016);
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-4
+}
+
+#[test]
+fn hotkeys_plain_s_is_sticky_and_shift_s_opens_shapes() {
+    let (mut s, root) = hotkey_state();
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    assert!(type_text(&mut s, "s", Mods::default()));
+    assert_eq!(s.store.document.elements.len(), 1);
+    assert_eq!(s.popover, None);
+
+    s.popover = Some(Popover::Stamps);
+    assert!(type_text(&mut s, "S", shift));
+    assert_eq!(s.popover, Some(Popover::Shapes));
+    assert_eq!(s.store.document.elements.len(), 1);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn hotkeys_shift_x_toggles_scenes_and_plain_x_keeps_the_scene_tool() {
+    let mut s = state();
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    let scenes0 = s.scenes_layer;
+    assert!(type_text(&mut s, "X", shift));
+    assert_eq!(s.scenes_layer, !scenes0);
+    assert_eq!(s.popover, None);
+    assert!(type_text(&mut s, "x", Mods::default()));
+    assert_eq!(s.tool, Tool::Scene);
+}
+
+#[test]
+fn hotkeys_shift_g_inserts_a_mermaid_diagram_block() {
+    let mut s = state();
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    s.popover = Some(Popover::Stamps);
+    assert!(type_text(&mut s, "G", shift));
+    assert_eq!(s.popover, None);
+    let last = s.store.document.elements.last().expect("diagram inserted");
+    assert_eq!(last.kind, "diagram");
+}
+
+#[test]
+fn hotkeys_shift_u_opens_the_uml_submenu_for_class_and_sequence() {
+    let mut s = state();
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    assert!(type_text(&mut s, "U", shift));
+    assert_eq!(s.popover, Some(Popover::DiagramMenu));
+    assert!(s.uml.submenu_open);
+    assert!(type_text(&mut s, "c", Mods::default()));
+    assert_eq!(s.popover, None);
+    assert_eq!(
+        s.store
+            .document
+            .elements
+            .last()
+            .expect("class inserted")
+            .kind,
+        "uml_class"
+    );
+
+    assert!(type_text(&mut s, "U", shift));
+    assert!(type_text(&mut s, "s", Mods::default()));
+    assert_eq!(s.popover, None);
+    assert_eq!(s.store.document.elements.len(), 2);
+}
+
+#[test]
+fn hotkeys_shift_zero_is_100_percent_on_us_and_german_layouts() {
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    // Without a physical key the typed symbol alone decides: ")" is Shift+0 on a US layout.
+    let mut s = state();
+    s.store.document.viewport.zoom = 2.5;
+    assert!(type_text(&mut s, ")", shift));
+    assert!(near(s.store.document.viewport.zoom, 1.0));
+
+    // With the physical key: US Shift+0 is ")" on Digit0, German Shift+0 is "=" on Digit0 and must
+    // reset rather than zoom in, and German Shift+9 is ")" on Digit9 and must leave the zoom alone.
+    let mut rt = runtime_with(state());
+    rt.update(|s, _| s.store.document.viewport.zoom = 2.5);
+    layout_key(&mut rt, ")", '0', rune::PhysicalKeyCode::Digit0, shift);
+    assert!(near(rt.state.store.document.viewport.zoom, 1.0));
+    rt.update(|s, _| s.store.document.viewport.zoom = 2.5);
+    layout_key(&mut rt, "=", '0', rune::PhysicalKeyCode::Digit0, shift);
+    assert!(near(rt.state.store.document.viewport.zoom, 1.0));
+    rt.update(|s, _| s.store.document.viewport.zoom = 2.5);
+    layout_key(&mut rt, ")", '9', rune::PhysicalKeyCode::Digit9, shift);
+    assert!(near(rt.state.store.document.viewport.zoom, 2.5));
+}
+
+#[test]
+fn hotkeys_quote_fits_the_selection_only_from_the_two_key() {
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    // With no physical key a typed quote is not Shift+2, so it leaves the view alone. "@" and
+    // Shift+2 still fit the selection.
+    let mut s = state();
+    assert!(!type_text(&mut s, "\"", shift));
+    assert!(type_text(&mut s, "@", shift));
+    assert!(type_text(&mut s, "2", shift));
+
+    // On a US layout Shift+' arrives as a quote on the Quote key and must not fit; on UK and
+    // German layouts Shift+2 is a quote on the Digit2 key and must fit.
+    let mut rt = runtime_with(state());
+    rt.update(|s, _| {
+        let mut a = Element::new("rect", 100.0, 100.0);
+        a.w = 100.0;
+        a.h = 60.0;
+        let id = a.id.clone();
+        s.store.document.elements = vec![a];
+        s.selected = vec![id];
+        s.store.document.viewport.zoom = 0.25;
+    });
+    layout_key(&mut rt, "\"", '\'', rune::PhysicalKeyCode::Quote, shift);
+    assert!(near(rt.state.store.document.viewport.zoom, 0.25));
+    layout_key(&mut rt, "\"", '2', rune::PhysicalKeyCode::Digit2, shift);
+    assert!(!near(rt.state.store.document.viewport.zoom, 0.25));
+}
+
+#[test]
+fn hotkeys_braces_bring_to_front_and_send_to_back_on_us_layouts() {
+    let mut s = state();
+    let mut tx = rune::Tx::default();
+    let ctrl_shift = Mods {
+        cmd: true,
+        shift: true,
+        ..Default::default()
+    };
+    let mut a = Element::new("rect", 100.0, 100.0);
+    a.w = 80.0;
+    a.h = 40.0;
+    let mut b = Element::new("rect", 300.0, 200.0);
+    b.w = 120.0;
+    b.h = 60.0;
+    let (id_a, id_b) = (a.id.clone(), b.id.clone());
+    s.store.document.elements = vec![a, b];
+    s.selected = vec![id_a.clone()];
+    assert!(on_key(
+        &mut s,
+        &KeyEvent {
+            key: Key::Command('}'),
+            mods: ctrl_shift
+        },
+        &mut tx
+    ));
+    assert_eq!(s.store.document.elements.last().unwrap().id, id_a);
+    assert!(on_key(
+        &mut s,
+        &KeyEvent {
+            key: Key::Command('{'),
+            mods: ctrl_shift
+        },
+        &mut tx
+    ));
+    assert_eq!(s.store.document.elements.first().unwrap().id, id_a);
+    assert_ne!(s.store.document.elements.first().unwrap().id, id_b);
+}
+
+#[test]
+fn hotkeys_ctrl_y_redoes_and_ctrl_shift_z_still_does() {
+    let mut s = state();
+    let mut tx = rune::Tx::default();
+    let ctrl = Mods {
+        cmd: true,
+        ..Default::default()
+    };
+    let ctrl_shift = Mods {
+        cmd: true,
+        shift: true,
+        ..Default::default()
+    };
+    s.insert("rect");
+    assert_eq!(s.store.document.elements.len(), 1);
+    assert!(on_key(
+        &mut s,
+        &KeyEvent {
+            key: Key::Command('z'),
+            mods: ctrl
+        },
+        &mut tx
+    ));
+    assert!(s.store.document.elements.is_empty());
+    assert!(on_key(
+        &mut s,
+        &KeyEvent {
+            key: Key::Command('y'),
+            mods: ctrl
+        },
+        &mut tx
+    ));
+    assert_eq!(s.store.document.elements.len(), 1);
+    assert!(on_key(
+        &mut s,
+        &KeyEvent {
+            key: Key::Command('z'),
+            mods: ctrl
+        },
+        &mut tx
+    ));
+    assert!(on_key(
+        &mut s,
+        &KeyEvent {
+            key: Key::Command('z'),
+            mods: ctrl_shift
+        },
+        &mut tx
+    ));
+    assert_eq!(s.store.document.elements.len(), 1);
+}
+
+#[test]
+fn hotkeys_capital_letters_type_into_the_shapes_search_field() {
+    let (s, root) = hotkey_state();
+    let mut rt = runtime_with(s);
+    rt.update(|s, _| s.open_shapes_panel());
+    rt.frame(0.016);
+    let [x, y, w, h] = rect_on_screen(&rt, "shapes-search");
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.02);
+    let scenes0 = rt.state.scenes_layer;
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    for ch in ["S", "X", "G", "U"] {
+        rt.key(KeyEvent {
+            key: Key::Text(ch.into()),
+            mods: shift,
+        });
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.shapes_panel.query.text, "SXGU");
+    assert_eq!(rt.state.popover, Some(Popover::Shapes));
+    assert_eq!(rt.state.scenes_layer, scenes0);
+    assert!(rt.state.store.document.elements.is_empty());
+    assert!(!rt.state.uml.submenu_open);
+    let _ = std::fs::remove_dir_all(root);
 }

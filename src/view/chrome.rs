@@ -165,7 +165,7 @@ pub(super) fn chrome(
                                 .key("zoom-level")
                                 .label("Drawing zoom, click for 100%")
                                 .help(shortcut_label(
-                                    "Drawing zoom — click to reset to 100% (Ctrl+0)",
+                                    "Drawing zoom — click to reset to 100% (Shift+0 or Ctrl+0)",
                                 ))
                                 .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                                     s.run(Command::ZoomTo(1.0), tx)
@@ -208,7 +208,7 @@ pub(super) fn chrome(
                             chrome_button(p, "↷", false)
                                 .key("redo")
                                 .label("Redo")
-                                .help(shortcut_label("Redo (Ctrl+Shift+Z)"))
+                                .help(shortcut_label("Redo (Ctrl+Shift+Z or Ctrl+Y)"))
                                 .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.run(Command::Redo, tx)),
                         )
                         .child(nav_divider(p))

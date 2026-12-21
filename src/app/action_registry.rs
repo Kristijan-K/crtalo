@@ -182,7 +182,7 @@ pub fn extension_actions() -> Vec<Action> {
             "Shapes…",
             "Insert",
             "shape packs stencils icons library flowchart bpmn uml c4 cloud network search",
-            Some("S"),
+            Some("Shift+S"),
             ActionKind::Ui(UiAction::Shapes),
         ),
         Action::plain(
@@ -1013,7 +1013,7 @@ pub fn builtin_actions() -> Vec<Action> {
             "Insert lane before",
             "Arrange",
             "swimlane above left stack",
-            Some("Alt+Enter"),
+            Some("Alt+Shift+Enter"),
             C(Command::InsertLane { after: false }),
         ),
         Action::plain(
@@ -1021,7 +1021,7 @@ pub fn builtin_actions() -> Vec<Action> {
             "Insert lane after",
             "Arrange",
             "swimlane below right stack",
-            Some("Alt+Shift+Enter"),
+            Some("Alt+Enter"),
             C(Command::InsertLane { after: true }),
         ),
         Action::plain(
@@ -1182,7 +1182,7 @@ pub fn builtin_actions() -> Vec<Action> {
             "Toggle Scenes layer",
             "View",
             "slides areas presentation layer",
-            Some("Shift+S"),
+            Some("Shift+X"),
             U(UiAction::ToggleScenes),
         ),
         Action::plain(
@@ -2811,6 +2811,56 @@ mod diagram_out_tests {
                 "{id}: {copied}"
             );
             assert_eq!(rt.state.store.revision, revision, "{id} is read-only");
+        }
+    }
+}
+
+#[cfg(test)]
+mod hotkey_label_tests {
+    use super::*;
+
+    fn shortcut_of(actions: &[Action], id: &str) -> Option<String> {
+        actions
+            .iter()
+            .find(|a| a.id == id)
+            .and_then(|a| a.shortcut.clone())
+    }
+
+    #[test]
+    fn shapes_scenes_and_lane_shortcut_labels_match_the_key_map() {
+        let mut actions = builtin_actions();
+        actions.extend(extension_actions());
+        assert_eq!(
+            shortcut_of(&actions, "insert.shapes").as_deref(),
+            Some("Shift+S")
+        );
+        assert_eq!(
+            shortcut_of(&actions, "view.scenes").as_deref(),
+            Some("Shift+X")
+        );
+        assert_eq!(
+            shortcut_of(&actions, "arrange.insert-lane-before").as_deref(),
+            Some("Alt+Shift+Enter")
+        );
+        assert_eq!(
+            shortcut_of(&actions, "arrange.insert-lane-after").as_deref(),
+            Some("Alt+Enter")
+        );
+    }
+
+    #[test]
+    fn no_insert_pair_shares_a_single_key_shortcut() {
+        let mut actions = builtin_actions();
+        actions.extend(extension_actions());
+        let mut seen: Vec<(&str, &str)> = Vec::new();
+        for action in actions.iter().filter(|a| a.id.starts_with("insert.")) {
+            let Some(key) = action.shortcut.as_deref().filter(|s| !s.contains('+')) else {
+                continue;
+            };
+            if let Some((other, _)) = seen.iter().find(|(_, k)| *k == key) {
+                panic!("{} and {} both use the shortcut {}", other, action.id, key);
+            }
+            seen.push((action.id.as_str(), key));
         }
     }
 }
