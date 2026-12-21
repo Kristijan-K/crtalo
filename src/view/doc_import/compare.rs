@@ -276,6 +276,7 @@ fn zoomed_viewport(extent: [f32; 2], size: [f32; 2], zoom_factor: f32) -> Viewpo
 #[allow(clippy::too_many_arguments)]
 fn preview_memo_key(
     s: &AppState,
+    p: &Palette,
     unit_key: &str,
     mode: Mode,
     attempt: u32,
@@ -283,12 +284,14 @@ fn preview_memo_key(
     assets: &Assets,
     size: [f32; 2],
     zoom_factor: f32,
+    zoom: f32,
     canvas: Option<Chrome>,
 ) -> u64 {
     let mut key = DefaultHasher::new();
     unit_key.hash(&mut key);
     matches!(mode, Mode::Redraw).hash(&mut key);
     attempt.hash(&mut key);
+    p.dark.hash(&mut key);
     additions.elements.len().hash(&mut key);
     for e in &additions.elements {
         e.id.hash(&mut key);
@@ -319,7 +322,9 @@ fn preview_memo_key(
             continue;
         };
         e.id.hash(&mut key);
-        match assets.picture(&image.asset) {
+        let px = crate::render::picture_pixels(e, zoom);
+        px.hash(&mut key);
+        match assets.picture_fx(&image.asset, &image.colors, px, image.natural, &image.obscure) {
             Picture::Loading => 1u8.hash(&mut key),
             Picture::Ready(picture) => {
                 2u8.hash(&mut key);
@@ -355,18 +360,19 @@ fn result_frame(
         .map(|dir| s.assets.for_folder(dir.to_path_buf()));
     let assets = staged_assets.as_ref().unwrap_or(&s.assets);
 
-    let mut doc = Document::default();
-    doc.meta.paper = s.store.document.meta.paper.clone();
-    doc.elements = additions.elements.clone();
+    let mut theme_doc = Document::default();
+    theme_doc.meta.paper = s.store.document.meta.paper.clone();
 
     let viewport = zoomed_viewport(extent, size, zoom_factor);
     let mut context = RenderContext::new(&viewport, size, p.dark, assets);
     context.canvas = canvas;
     context.mine = s.mine_hand.as_ref();
 
-    let paper = Theme::new(&doc, &context).paper;
+    let theme = Theme::new(&theme_doc, &context);
+    let paper = theme.paper;
     let memo_key = preview_memo_key(
         s,
+        p,
         unit_key,
         mode,
         attempt,
@@ -374,6 +380,7 @@ fn result_frame(
         assets,
         size,
         zoom_factor,
+        viewport.zoom,
         canvas,
     );
     let body = rune::memo(
@@ -384,6 +391,9 @@ fn result_frame(
         ),
         memo_key,
         || {
+            let mut doc = theme_doc;
+            doc.elements = additions.elements.clone();
+            crate::contrast::adapt_imported_elements(&mut doc.elements, &theme);
             crate::render::document(
                 el().absolute(0.0, 0.0).size(size[0], size[1]),
                 &doc,

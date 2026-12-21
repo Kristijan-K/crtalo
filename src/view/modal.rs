@@ -1471,7 +1471,7 @@ fn updates_section(s: &AppState, p: &Palette) -> El {
 /// drawings. A non-loopback speech server needs explicit permission before Test or a voice-list
 /// request may reach it.
 fn voice_section(s: &AppState, p: &Palette) -> El {
-    let danger = rune::color::hex("#d1443c").unwrap_or(p.accent);
+    let danger = p.danger;
     let engine = s.voice_ui.draft.engine;
     let mut section = col().gap(8.0).w_full().child(
         super::muted_wrap(
@@ -1508,10 +1508,15 @@ fn voice_section(s: &AppState, p: &Palette) -> El {
     }
     section = section.child(engines);
 
-    let presets: Vec<&crate::voice::presets::VoicePreset> = crate::voice::presets::presets()
-        .iter()
-        .filter(|preset| preset.available())
-        .collect();
+    // Cache PATH probing for installed voice presets so rendering Settings never scans $PATH per frame.
+    static AVAILABLE_PRESETS: std::sync::OnceLock<Vec<&'static crate::voice::presets::VoicePreset>> =
+        std::sync::OnceLock::new();
+    let presets = AVAILABLE_PRESETS.get_or_init(|| {
+        crate::voice::presets::presets()
+            .iter()
+            .filter(|preset| preset.available())
+            .collect()
+    });
     if !presets.is_empty() {
         let mut preset_row = row()
             .key("settings-voice-presets")
@@ -1519,7 +1524,7 @@ fn voice_section(s: &AppState, p: &Palette) -> El {
             .items_center()
             .flex_wrap()
             .child(small(p, "Presets"));
-        for preset in presets {
+        for preset in presets.iter().copied() {
             let id = preset.id;
             preset_row = preset_row.child(
                 button(p, preset.name, s.voice_ui.preset_active(preset))
@@ -1759,7 +1764,7 @@ fn settings_checkbox(
                 .child(
                     text(if on { "\u{2713}" } else { " " })
                         .font(p.font_label())
-                        .color(Color::WHITE),
+                        .color(p.on(p.accent)),
                 ),
         )
         .child(

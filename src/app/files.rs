@@ -269,6 +269,8 @@ pub struct FilesDialog {
     pub thumbs: Option<Assets>,
     /// How far the previews had got when the window last drew them; see files_poll.
     pub thumbs_seen: u64,
+    /// The `dark` flag the current Open dialog thumbnails were built for.
+    thumbs_dark: bool,
     /// Cancels any background thumbnail worker for the previous folder.
     thumb_cancel: Option<Arc<AtomicBool>>,
     pub selected: Option<PathBuf>,
@@ -731,6 +733,7 @@ impl AppState {
             folder_seq: 0,
             thumbs: None,
             thumbs_seen: 0,
+            thumbs_dark: self.dark.get(),
             thumb_cancel: None,
             selected: None,
             filter: TextEdit::new(""),
@@ -890,6 +893,7 @@ impl AppState {
         }
         dialog.folder_previews.clear();
         dialog.thumbs_seen = 0;
+        dialog.thumbs_dark = dark;
         if dialog.mode != FilesMode::Open {
             return;
         }
@@ -980,6 +984,20 @@ impl AppState {
     /// wake the window.
     pub(super) fn files_poll(&mut self) -> bool {
         let mut changed = false;
+        let dark = self.dark.get();
+        let refresh_theme = self
+            .files
+            .as_ref()
+            .is_some_and(|d| d.mode == FilesMode::Open && d.thumbs_dark != dark);
+        if refresh_theme {
+            let previews = self.previews(MAX_PREVIEWS);
+            if let Some(dialog) = &mut self.files {
+                dialog.previews = previews;
+                dialog.thumbs_dark = dark;
+            }
+            self.refresh_folder_previews();
+            changed = true;
+        }
         if let Some(dialog) = &mut self.files {
             let progress = Self::preview_progress(&dialog.previews, dialog.thumbs.as_ref())
                 + Self::preview_progress(&dialog.folder_previews, dialog.thumbs.as_ref());
@@ -2161,6 +2179,7 @@ mod tests {
             folder_seq: 0,
             thumbs: None,
             thumbs_seen: 0,
+            thumbs_dark: false,
             thumb_cancel: None,
             selected: None,
             filter: TextEdit::new(""),

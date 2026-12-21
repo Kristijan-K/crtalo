@@ -10,7 +10,6 @@ const CLEARANCE: f32 = 88.0;
 /// The top of the window the title bar and tools take up; the bar stays clear of it.
 const ABOVE_CHROME: f32 = 120.0;
 const BAR_WIDTH: f32 = 660.0;
-const DANGER: &str = "#ae303c";
 
 fn direction_label(direction: Direction) -> &'static str {
     match direction {
@@ -144,8 +143,8 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
         body = body.child(
             text(format!("Diagram error: {error}"))
                 .key("diagram-error")
-                .font(rune::tok::type_::LABEL)
-                .color(rune::color::hex(DANGER).unwrap_or(p.accent))
+                .font(p.font_label())
+                .color(p.danger)
                 .w_full()
                 .wrap(),
         );
@@ -156,7 +155,7 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
             list = list.child(
                 text(warning)
                     .key(format!("diagram-warning-{index}"))
-                    .font(rune::tok::type_::LABEL)
+                    .font(p.font_label())
                     .color(p.muted)
                     .w_full()
                     .wrap(),

@@ -12,18 +12,13 @@ use crate::geometry;
 use crate::render::{Theme, text as typeset};
 use crate::scene::Element;
 use rune::tok::type_;
-use rune::{Color, Cursor, El, Key, col, el, row, text, text_input};
+use rune::{Cursor, El, Key, col, el, row, text, text_input};
 
-const DANGER: &str = "#ae303c";
 /// Room the bar takes above the table's top-left corner, in screen points.
 const CLEARANCE: f32 = 52.0;
 /// The top of the window the title bar and tools take up; the bar stays clear of it.
 const ABOVE_CHROME: f32 = 120.0;
 const BAR_WIDTH: f32 = 500.0;
-
-fn danger() -> Color {
-    rune::color::hex(DANGER).unwrap()
-}
 
 fn table_cell_key(s: &mut AppState, key: &rune::KeyEvent) -> bool {
     match key.key {
@@ -172,7 +167,7 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
         body = body.child(
             text(error.clone())
                 .font(type_::LABEL)
-                .color(danger())
+                .color(p.danger)
                 .px(6.0)
                 .pb(4.0)
                 .w(BAR_WIDTH - 12.0)

@@ -264,6 +264,12 @@ pub(crate) struct FlowState {
     pub frozen_seconds: Cell<Option<f32>>,
     pub opacity: rune::Live<f32>,
     pub warned: bool,
+    /// Whether the editor window currently has focus. Gates steady 30 Hz flow animation ticks.
+    pub window_focused: bool,
+    /// Cached smart-elbow segment handles for the current selection, keyed on `store.cache_key()`
+    /// and selected element ids.
+    pub segment_handles_cache:
+        RefCell<Option<(u64, Vec<String>, Option<(String, Vec<smart_grid::SegmentHandle>)>)>>,
 }
 
 impl Default for FlowState {
@@ -275,6 +281,8 @@ impl Default for FlowState {
             frozen_seconds: Cell::new(None),
             opacity: rune::Live::new(1.0),
             warned: false,
+            window_focused: true,
+            segment_handles_cache: RefCell::new(None),
         }
     }
 }
@@ -1513,13 +1521,14 @@ impl AppState {
 
     /// The editor frame's animation state: hides the overlay while panning or zooming and
     /// schedules a 30 fps wake while any flowing connector is in view and the window is active.
-    pub(crate) fn tick_editor_flow(&mut self, now: Instant, tx: &mut Tx) -> bool {
+    /// Returns `(active, state_changed)` so steady 30 Hz ticks do not starve idle tile prewarming.
+    pub(crate) fn tick_editor_flow_detail(&mut self, now: Instant, tx: &mut Tx) -> (bool, bool) {
         self.ensure_flow_cache();
         if self.flow.cache.borrow().items.is_empty() {
             if (self.flow.opacity.get() - 1.0).abs() > 0.001 {
                 self.flow.opacity.set(1.0);
             }
-            return false;
+            return (false, false);
         }
         let moving = self.is_moving_or_panning()
             || self.camera.is_zoom_settling()
@@ -1538,6 +1547,7 @@ impl AppState {
         }
         let idle = now.saturating_duration_since(self.flow.last_activity) >= FLOW_IDLE;
         let active = self.tiled_view()
+            && self.flow.window_focused
             && self.settings.animate_flow
             && !idle
             && !moving
@@ -1546,7 +1556,12 @@ impl AppState {
         if active {
             tx.wake_after(Duration::from_millis(33));
         }
-        active || visibility_changed || warned
+        (active, visibility_changed || warned)
+    }
+
+    pub(crate) fn tick_editor_flow(&mut self, now: Instant, tx: &mut Tx) -> bool {
+        let (active, state_changed) = self.tick_editor_flow_detail(now, tx);
+        active || state_changed
     }
 
     /// Sets the persisted "Animate connector flow" setting, saving immediately unless this is a
@@ -1878,11 +1893,11 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         s.overview_tiles.set_panning(false);
         s.overview_tiles.clear();
     }
-    let flow_tick = s.tick_editor_flow(Instant::now(), tx);
+    let (flow_active, flow_state_changed) = s.tick_editor_flow_detail(Instant::now(), tx);
     let hold_now = s.hold_shape_candidate().is_some();
     let hold_changed = hold_now != s.hold_preview_ready;
     s.hold_preview_ready = hold_now;
-    let any_changed = changed
+    let non_flow_changed = changed
         || stylus_changed
         || hold_changed
         || updates
@@ -1890,12 +1905,13 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || settled
         || pan_settled
         || laser
-        || flow_tick
+        || flow_state_changed
         || motion_tick.changed
         || diagram_tick
         || uml_tick;
+    let any_changed = non_flow_changed || flow_active;
     if s.tiled_view()
-        && !any_changed
+        && !non_flow_changed
         && s.gesture.is_none()
         && !s.minimap_dragging
         && !s.camera.is_zoom_settling()

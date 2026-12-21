@@ -6,7 +6,6 @@ use super::files::preview_box;
 use super::{Palette, button, panel, single_line_input, small, title};
 use crate::app::AppState;
 use crate::app::files::{self, Preview};
-use rune::tok::type_;
 use rune::{Color, El, col, el, row, text};
 
 const WIDTH: f32 = 330.0;
@@ -221,7 +220,7 @@ fn project_list(s: &AppState, p: &Palette) -> El {
                         )
                         .child(
                             text(project.name.clone())
-                                .font(type_::BODY)
+                                .font(p.font_body())
                                 .color(p.ink)
                                 .truncate()
                                 .grow(1.0),

@@ -144,7 +144,7 @@ fn spacer() -> El {
 
 fn body(p: &Palette, message: impl Into<String>) -> El {
     text(message.into())
-        .font(type_::BODY)
+        .font(p.font_body())
         .color(p.ink)
         .w_full()
         .min_w(0.0)

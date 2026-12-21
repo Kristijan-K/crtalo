@@ -405,7 +405,7 @@ pub(super) fn status(mut root: El, s: &AppState, w: f32, minimap_shown: bool, p:
                             col().grow(1.0).child(
                                 text("Attention")
                                     .font(p.font_title())
-                                    .color(rune::color::hex("#ae303c").unwrap()),
+                                    .color(p.danger),
                             ),
                         )
                         .child(
