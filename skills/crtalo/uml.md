@@ -95,7 +95,7 @@ canvas.uml_edit({ element_id: 'Order', add_attribute: '- total: Money', rename: 
 canvas.uml_edit({ element_id: 'Order', remove: ['cancel'] });
 ```
 
-Deleting a member from the app's inline editor or whole-class editor has the same refusal for bound marks. In the app, Insert ▾ ▸ UML ▸ Class (`/`, `Y`, `C`) inserts one, the class bar adds attributes/operations and changes kind, double-clicking a member row edits that row, and double-clicking the header (or Ctrl+E) edits the whole class.
+Deleting a member from the app's inline editor or whole-class editor has the same refusal for bound marks. In the app, Insert ▾ ▸ UML ▸ Class (`/`, `Y`, `C`, or `Shift+U`, `C`) inserts one, the class bar adds attributes/operations and changes kind, double-clicking a member row edits that row, and double-clicking the header (or Ctrl+E) edits the whole class.
 
 ## Sequence diagrams: `uml_sequence`
 
@@ -138,7 +138,7 @@ const edited = canvas.sequence_edit({
 return edited.sequence; // { source, participants, messages, marks, warnings }
 ```
 
-Give either `text` or `add_message`, not both. The answer includes `sequence` with the new `source`, participant ids, message count, marks and parse warnings. In the app, Insert ▾ ▸ UML ▸ Sequence (`/`, `Y`, `S`) inserts one, double-click or Ctrl+E edits the source with a live preview, double-clicking a message label edits just that line, dragging a message arrow reorders its source line, and the sequence bar adds participants/messages or toggles `autonumber`. Replay draws participants and frames first, then each message arrow and label top to bottom, with activation bars growing in step.
+Give either `text` or `add_message`, not both. The answer includes `sequence` with the new `source`, participant ids, message count, marks and parse warnings. In the app, Insert ▾ ▸ UML ▸ Sequence (`/`, `Y`, `S`, or `Shift+U`, `S`) inserts one, double-click or Ctrl+E edits the source with a live preview, double-clicking a message label edits just that line, dragging a message arrow reorders its source line, and the sequence bar adds participants/messages or toggles `autonumber`. Replay draws participants and frames first, then each message arrow and label top to bottom, with activation bars growing in step.
 
 ## Use case, state and activity diagrams with the UML pack
 

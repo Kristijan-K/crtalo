@@ -84,7 +84,7 @@ viewBox is ignored.
 
 ## Shapes panel in the app
 
-Open the **Shapes** panel from the Insert menu's first item **Shapes** (`/` then `S`) or from the
+Open the **Shapes** panel from the Insert menu's first item **Shapes** (`/` then `S`, or `Shift+S`) or from the
 command palette's **Shapes…** action. It is a left-side searchable browser over every enabled
 pack: the search field takes focus on open and filters live as you type; pack chips narrow the
 grid (right-click or long-press a chip to show only that pack); and **Esc** clears the query

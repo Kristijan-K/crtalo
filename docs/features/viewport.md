@@ -16,7 +16,7 @@ window not covered by an open editor panel, instead of the whole window:
   zoom-to-value, a new blank drawing, annotate, snapshots, headless renders and
   replay/presentation keep their existing behaviour, and nothing silently
   re-zooms while the person is drawing. The lower-left readout is the **drawing
-  zoom** (its accessible name says so; click or Ctrl+0 resets to 100%), separate
+  zoom** (its accessible name says so; click, Ctrl+0 or Shift+0 resets to 100%), separate
   from the Fit action beside it and from interface type / OS display scaling.
 - **Zoom to a value** (zoom_to, + / -, Ctrl+= / Ctrl+-, the zoom readout)
   zooms around the rect's centre, so the visible centre does not drift under a panel.
