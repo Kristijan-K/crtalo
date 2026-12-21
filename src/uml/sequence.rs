@@ -10,6 +10,10 @@ use crate::import::mermaid::sequence::{Event, Message, Sequence};
 use crate::render::text::{self as typeset, Type};
 use crate::scene::{Align, Arrowhead, Dash, Element, FillStyle, Font, Hand, SequenceData, Style};
 use crate::source_element::{Ctx, SourceError, SourceKind};
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 /// Characters of Mermaid source one sequence element may hold.
 pub const MAX_CHARS: usize = 100_000;
@@ -412,7 +416,7 @@ fn natural_layout(
     owner: &Element,
     hand: Hand,
     mirror_enabled: bool,
-    dark: bool,
+    theme: &crate::render::Theme,
 ) -> Natural {
     let opacity = owner.style.opacity;
     let n = sequence.people.len();
@@ -992,10 +996,11 @@ fn natural_layout(
             [lo + tag_w - cut, top + tag_h],
             [lo, top + tag_h],
         ];
-        let tag_fill = if dark { "#3b4256" } else { "#e7eaf3" };
-        let tag_ink = if dark { "#f2f4fa" } else { "#20243a" };
+        let tag_fill_color = theme.panel.mix(theme.wash, 0.45);
+        let tag_fill = crate::contrast::color_to_hex(tag_fill_color);
+        let tag_ink = crate::contrast::color_to_hex(theme.on(tag_fill_color));
         let mut tag_style =
-            path_style(colour::CLUSTER.stroke, 1.25, Dash::Solid, tag_fill, opacity);
+            path_style(colour::CLUSTER.stroke, 1.25, Dash::Solid, &tag_fill, opacity);
         tag_style.corner_radius = 0.0;
         frame_children.push(path_child(
             format!("{}/f/{}/tag", owner.id, fi),
@@ -1011,7 +1016,7 @@ fn natural_layout(
             12.0,
             700.0,
             Align::Left,
-            Some(tag_ink),
+            Some(&tag_ink),
             opacity,
         ));
         if !frame.text.is_empty() {
@@ -1288,12 +1293,63 @@ fn natural_layout(
     }
 }
 
+const EXPAND_CACHE_LIMIT: usize = 256;
+
+#[derive(Default)]
+struct ExpandCache {
+    map: HashMap<u64, Rc<Vec<Element>>>,
+    order: VecDeque<u64>,
+}
+
+thread_local! {
+    static EXPAND_CACHE: RefCell<ExpandCache> = RefCell::default();
+}
+
+fn expand_cache_key(e: &Element, theme: &crate::render::Theme) -> Option<u64> {
+    let data = e.uml_sequence.as_ref()?;
+    let mut h = DefaultHasher::new();
+    e.id.hash(&mut h);
+    [e.x, e.y, e.w, e.h, e.style.opacity]
+        .map(f32::to_bits)
+        .hash(&mut h);
+    e.hand.map(|hand| std::mem::discriminant(&hand)).hash(&mut h);
+    data.text.hash(&mut h);
+    data.reveal.map(f32::to_bits).hash(&mut h);
+    theme.hash(&mut h);
+    Some(h.finish())
+}
+
+fn expand_cached(e: &Element, ctx: &Ctx) -> Option<Rc<Vec<Element>>> {
+    let theme = ctx.resolved_theme();
+    let key = expand_cache_key(e, &theme)?;
+    if let Some(found) = EXPAND_CACHE.with_borrow(|c| c.map.get(&key).cloned()) {
+        return Some(found);
+    }
+    let built = Rc::new(expand(e, ctx, None).ok()?);
+    EXPAND_CACHE.with_borrow_mut(|c| {
+        if !c.map.contains_key(&key) {
+            if c.map.len() >= EXPAND_CACHE_LIMIT {
+                let drop_n = EXPAND_CACHE_LIMIT / 2;
+                for _ in 0..drop_n {
+                    if let Some(old) = c.order.pop_front() {
+                        c.map.remove(&old);
+                    }
+                }
+            }
+            c.order.push_back(key);
+            c.map.insert(key, built.clone());
+        }
+    });
+    Some(built)
+}
+
 /// The natural `[width, height]` of a sequence element at scale 1.
 pub fn natural_size(e: &Element) -> Option<[f32; 2]> {
     let (sequence, _) = parse_element(e).ok()?;
     let hand = e.hand.unwrap_or(Hand::Clean);
     let mirror = mirror_actors(source_text(e));
-    Some(natural_layout(&sequence, e, hand, mirror, false).size)
+    let theme = crate::render::Theme::on_paper(None, false);
+    Some(natural_layout(&sequence, e, hand, mirror, &theme).size)
 }
 
 /// Resizes an element's box to its source's natural size, keeping its top-left corner.
@@ -1314,7 +1370,8 @@ pub fn expand(e: &Element, ctx: &Ctx, _reveal: Option<f32>) -> Result<Vec<Elemen
     let (sequence, _) = parse_data(data)?;
     let hand = e.hand.unwrap_or(Hand::Clean);
     let mirror = mirror_actors(&data.text);
-    let mut natural = natural_layout(&sequence, e, hand, mirror, ctx.dark);
+    let theme = ctx.resolved_theme();
+    let mut natural = natural_layout(&sequence, e, hand, mirror, &theme);
     let nw = natural.size[0].max(1.0);
     let nh = natural.size[1].max(1.0);
     let bw = if e.w.is_finite() && e.w > 0.0 {
@@ -1347,7 +1404,6 @@ pub fn expand(e: &Element, ctx: &Ctx, _reveal: Option<f32>) -> Result<Vec<Elemen
         child.style.opacity = e.style.opacity;
         child.hand = Some(hand);
     }
-    let theme = crate::render::Theme::on_paper(None, ctx.dark);
     crate::contrast::adapt_imported_elements(&mut natural.children, &theme);
     Ok(natural.children)
 }
@@ -1362,7 +1418,7 @@ fn error_parts(e: &Element, err: &SourceError) -> Vec<Element> {
         w: e.w,
         h: e.h,
         style: Style {
-            stroke: "#e03131".into(),
+            stroke: "#c92a2a".into(),
             fill: "transparent".into(),
             stroke_width: 1.5,
             corner_radius: 6.0,
@@ -1380,12 +1436,12 @@ fn error_parts(e: &Element, err: &SourceError) -> Vec<Element> {
         h: (e.h - 20.0).max(24.0),
         label: Some(format!("Sequence error: {}", err.full())),
         style: Style {
-            stroke: "#e03131".into(),
+            stroke: "#c92a2a".into(),
             fill: "transparent".into(),
             stroke_width: 0.0,
             font_size: Some(13.0),
             align: Some(Align::Left),
-            text_color: Some("#e03131".into()),
+            text_color: Some("#c92a2a".into()),
             opacity,
             ..Style::default()
         },
@@ -1457,13 +1513,13 @@ fn mark_point_in_children(e: &Element, children: &[Element], id: &str) -> Option
 }
 
 fn mark_point(e: &Element, id: &str) -> Option<Point> {
-    let children = expand(e, &Ctx::new(None, false), None).ok()?;
+    let children = expand_cached(e, &Ctx::new(None, false))?;
     mark_point_in_children(e, &children, id)
 }
 
 fn mark_toward(e: &Element, id: &str, towards: Point) -> Option<Point> {
     if let Some(person_id) = id.strip_prefix("p:") {
-        let children = expand(e, &Ctx::new(None, false), None).ok()?;
+        let children = expand_cached(e, &Ctx::new(None, false))?;
         let child = children
             .iter()
             .find(|c| c.id == format!("{}/p/{}", e.id, person_id))?;
@@ -1473,7 +1529,7 @@ fn mark_toward(e: &Element, id: &str, towards: Point) -> Option<Point> {
 }
 
 fn nearest_mark(e: &Element, at: Point, within: f32) -> Option<String> {
-    let children = expand(e, &Ctx::new(None, false), None).ok()?;
+    let children = expand_cached(e, &Ctx::new(None, false))?;
     mark_ids_for(e)
         .into_iter()
         .filter_map(|id| {
@@ -1487,11 +1543,11 @@ fn nearest_mark(e: &Element, at: Point, within: f32) -> Option<String> {
 
 /// The participant whose box or lifeline is under `point`, for the sequence bar's message picker.
 pub fn participant_at(e: &Element, point: Point) -> Option<String> {
-    let children = expand(e, &Ctx::new(None, false), None).ok()?;
+    let children = expand_cached(e, &Ctx::new(None, false))?;
     let prefix = format!("{}/p/", e.id);
     let life_prefix = format!("{}/life/", e.id);
     let mut best: Option<(f32, String)> = None;
-    for child in &children {
+    for child in children.iter() {
         if let Some(pid) = child.id.strip_prefix(&prefix)
             && !pid.contains('/')
         {
@@ -1545,10 +1601,10 @@ fn distance_to_polyline(points: &[Point], p: Point) -> f32 {
 
 /// The message (1-based index) whose arrow or label is nearest `point` within `tolerance`.
 pub fn message_hit(e: &Element, point: Point, tolerance: f32) -> Option<usize> {
-    let children = expand(e, &Ctx::new(None, false), None).ok()?;
+    let children = expand_cached(e, &Ctx::new(None, false))?;
     let prefix = format!("{}/m/", e.id);
     let mut best: Option<(f32, usize)> = None;
-    for child in &children {
+    for child in children.iter() {
         let Some(rest) = child.id.strip_prefix(&prefix) else {
             continue;
         };
@@ -1591,10 +1647,10 @@ pub fn message_hit(e: &Element, point: Point, tolerance: f32) -> Option<usize> {
 
 /// The message (1-based) whose label is under `point`, within `tolerance`.
 pub fn message_label_hit(e: &Element, point: Point, tolerance: f32) -> Option<usize> {
-    let children = expand(e, &Ctx::new(None, false), None).ok()?;
+    let children = expand_cached(e, &Ctx::new(None, false))?;
     let prefix = format!("{}/m/", e.id);
     let mut best: Option<(f32, usize)> = None;
-    for child in &children {
+    for child in children.iter() {
         let Some(rest) = child.id.strip_prefix(&prefix) else {
             continue;
         };
@@ -1624,16 +1680,16 @@ pub fn message_label_hit(e: &Element, point: Point, tolerance: f32) -> Option<us
 
 /// The label rectangle of a message in world coordinates.
 pub fn message_label_rect(e: &Element, index: usize) -> Option<[f32; 4]> {
-    let children = expand(e, &Ctx::new(None, false), None).ok()?;
+    let children = expand_cached(e, &Ctx::new(None, false))?;
     child_rect_by_id(&children, &format!("{}/m/{}/label", e.id, index))
 }
 
 /// The message index nearest `point` vertically, for reordering while dragging.
 pub fn message_index_at_point(e: &Element, point: Point) -> Option<usize> {
-    let children = expand(e, &Ctx::new(None, false), None).ok()?;
+    let children = expand_cached(e, &Ctx::new(None, false))?;
     let prefix = format!("{}/m/", e.id);
     let mut best: Option<(f32, usize)> = None;
-    for child in &children {
+    for child in children.iter() {
         let Some(rest) = child.id.strip_prefix(&prefix) else {
             continue;
         };
@@ -2606,5 +2662,27 @@ mod tests {
             .position(|id| id.ends_with("/m/3/lost0"))
             .unwrap();
         assert!(arrow < cross);
+    }
+
+    #[test]
+    fn fragment_tag_follows_ctx_theme_and_keeps_contrast() {
+        let text = "sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nalt ok\nA->>B: yes\nend\n";
+        let e = sequence_element("s1", text);
+        let custom = crate::render::Theme::on_paper(Some("#1d2636"), true);
+        let ctx = Ctx::new(None, true).with_theme(&custom);
+        let children = expand(&e, &ctx, None).unwrap();
+        let tag = children
+            .iter()
+            .find(|c| c.id.ends_with("/f/0/tag"))
+            .expect("fragment tag");
+        let tag_text = children
+            .iter()
+            .find(|c| c.id.ends_with("/f/0/tag-text"))
+            .expect("fragment tag text");
+        let expected_fill = crate::contrast::color_to_hex(custom.panel.mix(custom.wash, 0.45));
+        assert_eq!(tag.style.fill, expected_fill);
+        let bg = rune::color::hex(&tag.style.fill).unwrap();
+        let fg = rune::color::hex(tag_text.style.text_color.as_deref().unwrap()).unwrap();
+        assert!(crate::render::Theme::contrast_ratio(fg, bg) >= 4.5);
     }
 }

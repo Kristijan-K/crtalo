@@ -769,7 +769,7 @@ pub fn expand(e: &Element, ctx: &Ctx, reveal: Option<f32>) -> Result<Vec<Element
                 child.hand = Some(hand);
             }
         }
-        let theme = crate::render::Theme::on_paper(None, ctx.dark);
+        let theme = ctx.resolved_theme();
         crate::contrast::adapt_imported_elements(&mut children, &theme);
         return Ok(children);
     }
@@ -864,7 +864,9 @@ pub fn expand(e: &Element, ctx: &Ctx, reveal: Option<f32>) -> Result<Vec<Element
         }
         child.hand = Some(hand);
     }
+    let theme = ctx.resolved_theme();
     if overflow {
+        let danger = if theme.dark { "#f87171" } else { "#c92a2a" };
         natural.children.push(Element {
             id: format!("{}/overflow", e.id),
             kind: "text".into(),
@@ -879,14 +881,13 @@ pub fn expand(e: &Element, ctx: &Ctx, reveal: Option<f32>) -> Result<Vec<Element
                 stroke_width: 0.0,
                 font_size: Some(12.0),
                 align: Some(Align::Right),
-                text_color: Some("#e03131".into()),
+                text_color: Some(danger.into()),
                 ..Style::default()
             },
             hand: Some(hand),
             ..Element::default()
         });
     }
-    let theme = crate::render::Theme::on_paper(None, ctx.dark);
     crate::contrast::adapt_imported_elements(&mut natural.children, &theme);
     Ok(natural.children)
 }
@@ -937,6 +938,7 @@ fn expand_sequence(
         }
     }
     if overflow {
+        let danger = if ctx.dark { "#f87171" } else { "#c92a2a" };
         children.push(Element {
             id: format!("{}/overflow", e.id),
             kind: "text".into(),
@@ -951,7 +953,7 @@ fn expand_sequence(
                 stroke_width: 0.0,
                 font_size: Some(12.0),
                 align: Some(Align::Right),
-                text_color: Some("#e03131".into()),
+                text_color: Some(danger.into()),
                 ..Style::default()
             },
             hand: Some(hand),
@@ -1038,7 +1040,7 @@ fn error_parts(e: &Element, err: &SourceError) -> Vec<Element> {
         w: e.w,
         h: e.h,
         style: Style {
-            stroke: "#e03131".into(),
+            stroke: "#c92a2a".into(),
             fill: "transparent".into(),
             stroke_width: 1.5,
             corner_radius: 10.0,
@@ -1060,7 +1062,7 @@ fn error_parts(e: &Element, err: &SourceError) -> Vec<Element> {
             stroke_width: 0.0,
             font_size: Some(14.0),
             align: Some(Align::Left),
-            text_color: Some("#e03131".into()),
+            text_color: Some("#c92a2a".into()),
             ..Style::default()
         },
         ..Element::default()

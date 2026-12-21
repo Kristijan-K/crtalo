@@ -596,8 +596,19 @@ pub fn shape_to_svg(e: &Element) -> Result<String, String> {
             c.to_owned()
         }
     };
-    let stroke = real_colour(&e.style.stroke, "#1f2430");
     let fill = real_colour(&e.style.fill, "none");
+    let stroke_fallback = if fill != "none" {
+        rune::color::hex(&fill)
+            .filter(|c| c.a >= 0.5)
+            .map(|bg| {
+                let theme = crate::render::Theme::on_paper(None, false);
+                crate::contrast::color_to_hex(theme.on(bg))
+            })
+            .unwrap_or_else(|| "currentColor".to_owned())
+    } else {
+        "currentColor".to_owned()
+    };
+    let stroke = real_colour(&e.style.stroke, &stroke_fallback);
     let sw = e.style.stroke_width.max(0.0);
     let mut body = String::new();
     for part in &shape.parts {
@@ -1154,5 +1165,23 @@ mod tests {
         assert_eq!(look, IconLook::Picture);
         assert_eq!(doc.elements[0].kind, "image");
         doc.validate().unwrap();
+    }
+
+    #[test]
+    fn shape_to_svg_uses_current_color_instead_of_hardcoded_dark_ink() {
+        let mut e = Element::new("shape", 0.0, 0.0);
+        e.id = "s".into();
+        e.w = 48.0;
+        e.h = 48.0;
+        e.style.stroke = "auto".into();
+        e.style.fill = "transparent".into();
+        e.style.fill_style = crate::scene::FillStyle::None;
+        e.shape = Some(ShapeData {
+            parts: crate::shape::rect_parts(),
+            ..ShapeData::default()
+        });
+        let svg = shape_to_svg(&e).unwrap();
+        assert!(!svg.contains("#1f2430"), "unexpected hardcoded ink: {svg}");
+        assert!(svg.contains("currentColor"), "expected currentColor: {svg}");
     }
 }
