@@ -1429,6 +1429,7 @@ pub fn prepare(
         .collect();
     // Build with the Rust the release pins. A tool such as mise can force another toolchain through
     // RUSTUP_TOOLCHAIN, and rustup's `+toolchain` argument is the one thing that still wins over it.
+    let mut pinned: Option<String> = None;
     if let Some(channel) = fs::read_to_string(plan.build_dir.join("rust-toolchain.toml"))
         .ok()
         .and_then(|text| pinned_channel(&text))
@@ -1448,6 +1449,7 @@ pub fn prepare(
         );
         if install.is_ok_and(|out| out.success) {
             args.insert(0, format!("+{channel}"));
+            pinned = Some(channel);
         } else {
             reporter.warn(&format!(
                 "Rust {channel}, which this release pins, could not be installed, so the build uses your default Rust."
@@ -1489,7 +1491,96 @@ pub fn prepare(
     if !binary.is_file() {
         return Err(format!("The build did not produce {}.", binary.display()).into());
     }
+    if std::env::var_os("CRTALO_SKIP_WEB_VIEWER").is_none_or(|v| v.is_empty()) {
+        build_source_viewer(
+            &plan.build_dir,
+            &target,
+            pinned.as_deref(),
+            exec,
+            reporter,
+        );
+    }
     verify_binary(dirs, plan, candidate, &binary, exec, reporter)
+}
+
+/// Rebuilds the browser viewer for a source/checkout update and places it at `<target>/web` so
+/// `find_viewer_assets` finds it beside the built binary during `switch`. Failures warn and
+/// continue rather than aborting the update on offline or minimal machines.
+fn build_source_viewer(
+    build_dir: &Path,
+    target: &Path,
+    pinned_toolchain: Option<&str>,
+    exec: &dyn Exec,
+    reporter: &mut Reporter,
+) {
+    let built_viewer = build_dir.join("target").join("web");
+    let target_viewer = target.join("web");
+    if !super::same_dir(&built_viewer, &target_viewer) && target_viewer.exists() {
+        let _ = fs::remove_dir_all(&target_viewer);
+    }
+    let script = build_dir.join("scripts").join("web-build.sh");
+    if !script.is_file() {
+        reporter.warn("This checkout has no scripts/web-build.sh, so the browser viewer was not rebuilt.");
+        return;
+    }
+    let bash = find_bash();
+    reporter.phase("build", "Building the browser viewer...");
+    let mut env = vec![(
+        "CARGO_TARGET_DIR".to_string(),
+        target.to_string_lossy().into_owned(),
+    )];
+    if let Some(channel) = pinned_toolchain {
+        env.push(("RUSTUP_TOOLCHAIN".to_string(), channel.to_string()));
+    }
+    let output = exec.run(
+        &bash,
+        &["scripts/web-build.sh".to_string()],
+        Some(build_dir),
+        &env,
+        &mut |_| {},
+    );
+    match output {
+        Ok(out) if out.success => {
+            if !super::is_viewer_build_dir(&built_viewer) {
+                reporter.warn(&format!(
+                    "The browser viewer build finished without index.html and a .wasm in {}; keeping the currently installed viewer.",
+                    built_viewer.display()
+                ));
+                return;
+            }
+            if !super::same_dir(&built_viewer, &target_viewer)
+                && let Err(error) = super::copy_viewer_dir(&built_viewer, &target_viewer)
+            {
+                reporter.warn(&format!(
+                    "Could not stage the rebuilt browser viewer ({error}); keeping the currently installed viewer."
+                ));
+            }
+        }
+        Ok(out) => {
+            reporter.warn(&format!(
+                "Could not rebuild the browser viewer (keeping the currently installed one): {}",
+                exec::failure_text(&out)
+            ));
+        }
+        Err(error) => {
+            reporter.warn(&format!(
+                "Could not run scripts/web-build.sh to rebuild the browser viewer (keeping the currently installed one): {error}"
+            ));
+        }
+    }
+}
+
+fn find_bash() -> String {
+    #[cfg(windows)]
+    {
+        if let Some(program_files) = std::env::var_os("ProgramFiles") {
+            let git_bash = PathBuf::from(program_files).join(r"Git\bin\bash.exe");
+            if git_bash.is_file() {
+                return git_bash.to_string_lossy().into_owned();
+            }
+        }
+    }
+    "bash".to_string()
 }
 
 fn prepare_release(

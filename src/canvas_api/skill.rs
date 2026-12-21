@@ -595,6 +595,25 @@ mod tests {
                 );
             }
         }
+        // Also verify every script-only SERVICE_FUNCTIONS entry (tool == "script")
+        // and every SCRIPT_FUNCTIONS entry is headed in function-reference.md.
+        for function in crate::canvas_api::registry::SERVICE_FUNCTIONS
+            .iter()
+            .filter(|function| function.tool == crate::canvas_api::registry::SCRIPT_TOOL)
+        {
+            let call = format!("`crtalo.{}`", function.js);
+            assert!(
+                sections.iter().any(|(heading, _)| heading.contains(&call)),
+                "function-reference.md has no section headed by {call}"
+            );
+        }
+        for function in crate::canvas_api::registry::SCRIPT_FUNCTIONS {
+            let call = format!("`canvas.{}`", function.name);
+            assert!(
+                sections.iter().any(|(heading, _)| heading.contains(&call)),
+                "function-reference.md has no section headed by {call}"
+            );
+        }
         crate::canvas_api::script::force_enabled(None);
     }
 

@@ -60,23 +60,23 @@ Write only what was asked for, and do not name parts nobody asked to have named.
 - `await crtalo.ask({question, crops})` pauses a run; `script {resume: run, answer}` continues it (see `scripting.md`). A failed function changes nothing and lists every problem with its path; earlier functions may be kept — check `kept`/`rolled_back`.
 - Fix with `canvas.revise`, never draw over. `style` sets `font`, `font_size`, `align`, `text_color`, `corner_radius`, `route`, `dash`, `fill_angle`.
 - Every `canvas.look` returns a picture or an error; `crop` is `[x, y, w, h]`, `'drawing'`, `"page"`, `'all'`, an id or group (content crops include ink, rotation and labels).
-- `crtalo.export` returns the PNG/SVG/PDF path (default crop: drawing plus margin; `crop:'page'` for the whole page). Video replays strokes; `show_tip` shows the pen. For scene tours use `camera:'scenes'`, scene `narration` and export `subtitles`/`voice` (GIF is silent). Only Ask AI has `canvas.generate_image`. Share saved drawings via service-level `crtalo.share.create({id})` (view-only default). `web:true` alone is local; add `tunnel:true` only on explicit request to publish via OpenTunnel.
+- `crtalo.export` returns the PNG/SVG/PDF path (default crop: drawing + margin; `crop:'page'` for the whole page). Video replays strokes (`show_tip` shows pen); scene tours take `camera:'scenes'`, scene `narration`, and `subtitles`/`voice` (GIF silent). Headless has no `canvas.generate_image`. Share via `crtalo.share.create({id})` (view-only default; `web:true` local, `+tunnel:true` publishes via OpenTunnel).
 
-## Annotating
+## Annotating & imports
 
-Leave the picture alone: circle/arrow the exact spot, keep marks off what they explain, short notes beside it, one contrasting colour. Marks and `canvas.pins` attach below and move with it.
+Leave the picture alone: circle/arrow the spot, short notes beside it, one contrasting colour. `canvas.picture` crops, redacts (black in exports; source kept), blurs/pixelates (obscure only) or spotlights; marks/`canvas.pins` follow it. Smart Import (`--import-root`): `crtalo.documents.*`, then `canvas.documents`. Merge: `crtalo.merge.analyze`, `canvas.merge.*`.
 
 ## Diagrams
 
-Use `canvas.shapes` with bound `arrows` (`from` and `to` take ids). Read left to right or top to bottom, keep equal gaps of 60–120 units, one idea per box, short labels. Colour by meaning, with at most four hues.
+Use `canvas.shapes` with bound `arrows` (`from`/`to` take ids). Flow left→right or top→bottom, equal gaps (60–120 units), short labels, ≤4 hues.
 
-For swimlanes use separate `lane` shapes with `orientation: 'horizontal'` (rows, flow left to right) or `'vertical'` (columns, flow top to bottom). Give them names with `label`, place them behind their contents, and set each content shape's `parent` to the lane id. A lane can be resized or moved; `canvas.revise` moves its children too. Connect across lanes directly (never parent the arrow to a lane). Membership: `canvas.diagram({parents: [{id: 'node', lane: 'lane_id'}]})`; `lane: null` detaches.
+For swimlanes use `lane` shapes (`orientation: 'horizontal'|'vertical'`), labelled, behind contents; set each child's `parent` to the lane id. `canvas.revise` moves children too; never parent arrows to a lane. Membership: `canvas.diagram({parents: [{id, lane}]})` (`null` detaches).
 
-For a database use `kind: 'database'`; for an ERD `kind: 'erd_table'` with `label` and `fields` (`id`, `name`, `type`, `key` `PK`/`FK`). Bind ends with `{id, field}`; cardinalities `'0..1'`, `'1'`, `'0..*'`, `'1..*'` (legacy `'one'`/`'many'` work; Mermaid ER preserves optionality). Edit fields with `canvas.diagram({tables: [...]})` — in full state `table.rows[0][0]` is the title, later rows `[name, type, key]` with ids in `row_ids`. Retain ids so relationships follow; referenced fields cannot be removed until detached.
+Database: `kind: 'database'`. ERD: `kind: 'erd_table'` with `label` and `fields` (`id`, `name`, `type`, `key` `PK`/`FK`); bind `{id, field}`, cardinalities `'0..1'`, `'1'`, `'0..*'`, `'1..*'`. Edit with `canvas.diagram({tables: [...]})`, keeping ids so bindings follow.
 
-`canvas.tidy` is the deterministic Region Tidy (not AI Tidy): exact `ids` or a `region` `[x, y, w, h]`; it grids, levels, spaces and straightens, skips locked and rotated elements, never moves a lane or frame on its own, keeps parents, field ids and bindings, and an empty region changes nothing. Use `canvas.layout_align` for a row, column or gap. Move a lane with its children, not both in one align call; selection-only Tidy changes selected elements only.
+`canvas.tidy` (deterministic Region Tidy): `ids` or `region` `[x,y,w,h]`; grids/levels/spaces/straightens, skips locked/rotated, never moves a lane/frame alone. `canvas.layout_align` aligns a row/column/gap (never a lane and its children together).
 
-Shape packs, UML, blocks and routing: `canvas.stencils({query})` searches 333 shapes in 10 packs; place `kind: 'shape', stencil: 'pack/id'` (ports bind with `{id, port}`). Native UML: `canvas.shapes` takes `kind: 'uml_class'` with `uml {...}`; a sequence is separate — `canvas.place({uml_sequence: text, at})` — edited with `canvas.uml_edit`/`sequence_edit`; use-case/state/activity use UML-pack stencils. `canvas.place({diagram: {lang: 'mermaid'|'d2', text}})` keeps one editable Mermaid/D2 block (edit with `canvas.diagram_edit`, print with `canvas.diagram_source`); a plain `mermaid` import is loose shapes. Elbow arrows: `smart_grid: true` (with `grid_step`, `clearance`, `pinned_segment`, `line_jump`) routes around boxes; `flow` animates particles in editor/presentation/replay/MP4/GIF only — stills and `canvas.look` never draw them.
+Packs/UML/blocks/routing: `canvas.stencils({query})` searches 333 shapes in 10 packs (`kind: 'shape', stencil: 'pack/id'`). Native UML: `kind: 'uml_class'` (`uml {...}`) and `canvas.place({uml_sequence: text, at})`, edited via `canvas.uml_edit`/`sequence_edit`; use-case/state/activity use UML stencils. `canvas.place({diagram: {lang: 'mermaid'|'d2', text}})` keeps an editable block (`canvas.diagram_edit`/`diagram_source`). Elbow arrows: `smart_grid: true` (`grid_step`, `clearance`, `pinned_segment`, `line_jump`); `flow` animates in editor/present/replay/video only.
 
 ## Charts
 

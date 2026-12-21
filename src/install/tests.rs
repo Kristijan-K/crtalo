@@ -1056,3 +1056,33 @@ fn a_checkout_install_records_the_checkout_in_the_manifest() {
     );
     let _ = fs::remove_dir_all(home);
 }
+
+#[test]
+fn viewer_is_stale_when_assets_packs_changes_after_build() {
+    let home = scratch("viewer-stale-packs");
+    let checkout = home.join("checkout");
+    let viewer = fake_viewer(&checkout.join("target/web"));
+    backdate(&viewer.join("index.html"));
+    fs::create_dir_all(checkout.join("assets/packs")).expect("packs folder");
+    fs::write(checkout.join("assets/packs/custom.pack.json"), "{}").expect("pack file");
+
+    assert!(super::is_stale_for_checkout(&checkout, &viewer));
+    let _ = fs::remove_dir_all(home);
+}
+
+#[cfg(unix)]
+#[test]
+fn viewer_marker_must_be_a_regular_non_symlink_file() {
+    let home = scratch("viewer-symlink-marker");
+    let viewer = fake_viewer(&home.join("web"));
+    let real_marker = home.join("outside-marker");
+    fs::write(&real_marker, super::VIEWER_MARKER_CONTENT).expect("write marker");
+    std::os::unix::fs::symlink(&real_marker, viewer.join(super::VIEWER_MARKER))
+        .expect("symlink marker");
+
+    assert!(
+        !super::is_owned_viewer_dir(&viewer),
+        "a symlinked .crtalo-viewer must not count as owned"
+    );
+    let _ = fs::remove_dir_all(home);
+}

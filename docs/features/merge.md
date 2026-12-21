@@ -4,8 +4,6 @@
 
 **File → Compare with…** shows the same review without anything to apply. It is read-only: it opens straight into the review list, and the review footer says *Compare only · nothing can be applied*.
 
-The window review and merge functions first shipped in 0.14.0. The redesigned review below — auto-apply for clean merges, the non-blocking Choosing panel, Ours/Theirs filters and previews, on-demand AI, the queue changes and the `auto_apply` option of `canvas.merge.begin` — is in the development build after 0.14.0 and not in the 0.14.0 tag.
-
 ## What happens
 
 1. Pick the other drawing in the file dialog (headed **MERGE** or **COMPARE**), including another open drawing tab from the dialog's sidebar. The drawing you are merging into is refused. Several drawings can be chosen: see [Several drawings at once](#several-drawings-at-once).
