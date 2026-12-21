@@ -295,7 +295,7 @@ pub fn candidate(base: &Document, parts: &[(&Additions, [f32; 2])]) -> Result<Do
 }
 
 impl AppState {
-    fn doc_import_theme(&self) -> crate::render::Theme {
+    pub(crate) fn doc_import_theme(&self) -> crate::render::Theme {
         let paper = self.store.document.meta.paper.as_deref();
         let unset_or_auto =
             paper.is_none_or(|p| p.is_empty() || p == "auto" || p == "transparent");

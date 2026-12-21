@@ -180,9 +180,20 @@ pub(super) fn prepare(s: &Service, args: &Value) -> Result<Value, String> {
             doc_backend::MAX_SELECTED_UNITS
         ));
     }
-    let options = parse_options(map.get("options"))?;
     let root = s.import_root.as_deref().ok_or(IMPORT_OFF)?;
     let shared = store_for(&s.root);
+    let probed_format = {
+        let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
+        store
+            .touch(&owner(), ticket, SystemTime::now())
+            .ok()
+            .and_then(|found| match &found.state {
+                State::Probed(probed) => Some(probed.format.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let options = parse_options(map.get("options"), &probed_format)?;
     let (probed, source, print, drawing, backend) = {
         let mut store = shared.lock().unwrap_or_else(|e| e.into_inner());
         let backend = store.backend();
@@ -358,6 +369,7 @@ fn add_units(out: &mut Value, probed: &Probed, offset: u64, limit: u64) {
                 "kind": u.kind,
                 "hidden": u.hidden,
                 "size_pt": u.size_pt,
+                "objects": u.objects,
             })
         })
         .collect();
@@ -378,10 +390,18 @@ fn add_units(out: &mut Value, probed: &Probed, offset: u64, limit: u64) {
     );
 }
 
-fn parse_options(value: Option<&Value>) -> Result<PrepareOptions, String> {
+fn sections_by_default(format: &str) -> bool {
+    matches!(
+        format,
+        "xlsx" | "docx" | "ods" | "html" | "json" | "ipynb"
+    )
+}
+
+fn parse_options(value: Option<&Value>, format: &str) -> Result<PrepareOptions, String> {
     let mut out = PrepareOptions {
         conversion: "editable".into(),
-        scenes: true,
+        scenes: !sections_by_default(format),
+        // Preserve the MCP contract tested by service_documents_tests (notes default off unless opted in).
         notes: false,
     };
     let Some(value) = value.filter(|v| !v.is_null()) else {

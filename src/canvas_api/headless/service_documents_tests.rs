@@ -271,6 +271,7 @@ impl DocumentBackend for AssetBackend {
                 kind: "page".into(),
                 hidden: false,
                 size_pt: Some([400.0, 300.0]),
+                objects: 1,
             }],
             issues: vec![],
             capabilities: json!({"reader": "asset-fixture"}),
@@ -309,6 +310,7 @@ impl DocumentBackend for AssetBackend {
                     bytes: self.png.clone(),
                 }),
                 objects: vec![json!({"key": "pic", "kind": "image"})],
+                notes: None,
             }],
             elements: vec![picture],
             assets: vec![PreparedAsset {
@@ -373,6 +375,7 @@ fn inspect_status_prepare_and_discard_flow_on_each_engine() {
         assert_eq!(units[1]["ordinal"], 2, "{engine}: {probed}");
         assert_eq!(units[1]["hidden"], true, "{engine}: {probed}");
         assert_eq!(units[1]["label"], "Slide 2", "{engine}: {probed}");
+        assert_eq!(units[1]["objects"], 1, "{engine}: {probed}");
 
         // Paging stays in source order, with 1-based ordinals.
         let page = value_of(
@@ -695,7 +698,7 @@ fn canvas_documents_reference_and_import_on_each_engine() {
         let reference = &body["value"];
         assert_eq!(reference["unit"], 1, "{engine}: {reference}");
         assert_eq!(reference["label"], "Slide 1", "{engine}: {reference}");
-        assert_eq!(reference["extent_pt"], json!([960, 540]), "{engine}");
+        assert_eq!(reference["extent_pt"], json!([720, 405]), "{engine}");
         assert_eq!(
             reference["objects"][0]["kind"], "rect",
             "{engine}: {reference}"
@@ -1371,6 +1374,7 @@ fn malformed_backend_answers_are_refused_before_they_are_shown_or_frozen() {
         kind: "slide".into(),
         hidden: false,
         size_pt: None,
+        objects: 0,
     };
     let good = Probed {
         format: "pptx".into(),
@@ -1422,6 +1426,7 @@ fn malformed_backend_answers_are_refused_before_they_are_shown_or_frozen() {
             count: 1,
             reference: None,
             objects: vec![],
+            notes: None,
         }],
         elements: vec![Element::new("rect", 0.0, 0.0)],
         ..empty.clone()
@@ -1651,5 +1656,254 @@ fn a_host_without_a_resolver_refuses_canvas_documents_by_name() {
         );
         assert!(draft.document.elements.is_empty());
     }
+    unscripted();
+}
+
+#[test]
+fn import_keeps_local_points_copies_notes_and_adapts_contrast_on_dark_paper() {
+    struct RichBackend;
+    impl DocumentBackend for RichBackend {
+        fn available(&self) -> bool {
+            true
+        }
+        fn probe(&self, _source: &Path) -> Result<Probed, String> {
+            Ok(Probed {
+                format: "pptx".into(),
+                units: vec![
+                    UnitInfo {
+                        ordinal: 1,
+                        key: "s1".into(),
+                        label: "Slide 1".into(),
+                        kind: "slide".into(),
+                        hidden: false,
+                        size_pt: Some([300.0, 225.0]),
+                        objects: 2,
+                    },
+                    UnitInfo {
+                        ordinal: 2,
+                        key: "s2".into(),
+                        label: "Slide 2".into(),
+                        kind: "slide".into(),
+                        hidden: false,
+                        size_pt: Some([300.0, 225.0]),
+                        objects: 1,
+                    },
+                ],
+                issues: vec![],
+                capabilities: json!({"reader": "rich-fixture", "conversion": ["editable"]}),
+            })
+        }
+        fn prepare(
+            &self,
+            _source: &Path,
+            _probed: &Probed,
+            selection: &[u32],
+            options: &PrepareOptions,
+        ) -> Result<PreparedImport, String> {
+            let mut elements = Vec::new();
+            let mut units = Vec::new();
+            for &ordinal in selection {
+                let first = elements.len();
+                let mut line = Element::new("arrow", 10.0, 20.0);
+                line.id = format!("arrow-{ordinal}");
+                line.x = 10.0;
+                line.y = 20.0;
+                line.points = vec![[0.0, 0.0], [60.0, 40.0]];
+                line.style.stroke = "#111111".into();
+                line.w = 60.0;
+                line.h = 40.0;
+                elements.push(line);
+
+                let mut text = Element::new("text", 10.0, 80.0);
+                text.id = format!("txt-{ordinal}");
+                text.x = 10.0;
+                text.y = 80.0;
+                text.label = Some("Dark text".into());
+                text.style.text_color = Some("#111111".into());
+                text.w = 120.0;
+                text.h = 24.0;
+                elements.push(text);
+
+                units.push(PreparedUnit {
+                    ordinal,
+                    key: format!("s{ordinal}"),
+                    label: format!("Slide {ordinal}"),
+                    extent: [400.0, 300.0],
+                    first,
+                    count: 2,
+                    reference: None,
+                    objects: vec![],
+                    notes: options.notes.then(|| format!("Speaker note {ordinal}")),
+                });
+            }
+            Ok(PreparedImport {
+                units,
+                elements,
+                assets: vec![],
+                scenes: options.scenes,
+                issues: vec![json!({
+                    "code": "reference_unavailable",
+                    "severity": "info",
+                    "unit": "s1",
+                    "count": 1,
+                    "detail": "poppler pdftocairo not installed"
+                })],
+            })
+        }
+    }
+
+    script::force_enabled(Some(true));
+    script::force_engine(Some("rust"));
+    let sb = Sandbox::new();
+    tickets::set_backend(&sb.root, Arc::new(RichBackend));
+    let (id, revision) = open_drawing(&sb.service, "Rich Import");
+    // Persist dark paper on the target drawing so WCAG contrast adaptation runs on import.
+    {
+        let mut doc = loaded_document(&sb.service, &id);
+        doc.meta.paper = Some("#111111".into());
+        let (mut next, _, _, _) = load(&sb.service, &id).unwrap();
+        next.document = Arc::new(doc);
+        next.paper = Some("#111111".into());
+        next.dark = true;
+        let drawing_dir = dir(&sb.service, &id).unwrap();
+        let before = fs::read(document_path(&drawing_dir)).unwrap();
+        super::persistence::save(&next, &drawing_dir, Some(&before)).unwrap();
+    }
+
+    let source = sb.source("rich.pptx");
+    let (_, plan) = prepare_plan(
+        &sb.service,
+        &id,
+        &source,
+        "[1, 2]",
+        Some("{conversion: 'editable', scenes: true, notes: true}"),
+    );
+    let (ref_body, ref_err) = script(
+        &sb.service,
+        json!({
+            "id": id,
+            "revision": revision,
+            "code": format!("return canvas.documents({{op: 'reference', plan: {}, unit: 1}})", js(&plan))
+        }),
+    );
+    assert!(ref_err || ref_body["ok"] != true);
+    assert!(
+        ref_body.to_string().contains("poppler pdftocairo not installed"),
+        "{ref_body}"
+    );
+
+    let (imported, error) = script(
+        &sb.service,
+        json!({
+            "id": id,
+            "revision": revision,
+            "code": format!("return canvas.documents({{op: 'import', plan: {}, at: [200, 150]}})", js(&plan))
+        }),
+    );
+    assert!(!error && imported["ok"] == true, "{imported}");
+    let doc = loaded_document(&sb.service, &id);
+
+    // Points must stay local offsets relative to (x, y), never shifted by (dx, dy).
+    let mut arrows: Vec<&Element> = doc.elements.iter().filter(|e| e.kind == "arrow").collect();
+    arrows.sort_by(|a, b| a.x.total_cmp(&b.x));
+    assert_eq!(arrows.len(), 2);
+    assert_eq!(arrows[0].x, 210.0);
+    assert_eq!(arrows[0].y, 170.0);
+    assert_eq!(arrows[0].points, vec![[0.0, 0.0], [60.0, 40.0]]);
+    assert_eq!(arrows[1].x, 200.0 + 400.0 + 80.0 + 10.0);
+    assert_eq!(arrows[1].y, 170.0);
+    assert_eq!(arrows[1].points, vec![[0.0, 0.0], [60.0, 40.0]]);
+
+    // Notes from PreparedUnit must be copied into SceneSettings.notes.
+    let mut scenes: Vec<&Element> = doc.elements.iter().filter(|e| e.kind == "scene").collect();
+    scenes.sort_by_key(|s| s.scene.as_ref().map_or(0, |s| s.order));
+    assert_eq!(scenes.len(), 2);
+    assert_eq!(
+        scenes[0].scene.as_ref().and_then(|s| s.notes.as_deref()),
+        Some("Speaker note 1")
+    );
+    assert_eq!(
+        scenes[1].scene.as_ref().and_then(|s| s.notes.as_deref()),
+        Some("Speaker note 2")
+    );
+
+    // Dark ink imported onto dark paper must be adapted by the contrast pass.
+    let texts: Vec<&Element> = doc.elements.iter().filter(|e| e.kind == "text").collect();
+    assert_eq!(texts.len(), 2);
+    for t in texts {
+        assert_ne!(
+            t.style.text_color.as_deref(),
+            Some("#111111"),
+            "dark text should have been adapted on dark paper: {t:?}"
+        );
+    }
+    unscripted();
+}
+
+#[test]
+fn section_formats_default_scenes_off_in_mcp_prepare() {
+    struct XlsxStub;
+    impl DocumentBackend for XlsxStub {
+        fn available(&self) -> bool {
+            true
+        }
+        fn probe(&self, _source: &Path) -> Result<Probed, String> {
+            Ok(Probed {
+                format: "xlsx".into(),
+                units: vec![UnitInfo {
+                    ordinal: 1,
+                    key: "sheet:1".into(),
+                    label: "Sheet1".into(),
+                    kind: "sheet".into(),
+                    hidden: false,
+                    size_pt: None,
+                    objects: 3,
+                }],
+                issues: vec![],
+                capabilities: json!({"reader": "stub", "conversion": ["editable"]}),
+            })
+        }
+        fn prepare(
+            &self,
+            _source: &Path,
+            _probed: &Probed,
+            _selection: &[u32],
+            options: &PrepareOptions,
+        ) -> Result<PreparedImport, String> {
+            Ok(PreparedImport {
+                units: vec![],
+                elements: vec![],
+                assets: vec![],
+                scenes: options.scenes,
+                issues: vec![],
+            })
+        }
+    }
+    script::force_enabled(Some(true));
+    script::force_engine(Some("rust"));
+    let sb = Sandbox::new();
+    tickets::set_backend(&sb.root, Arc::new(XlsxStub));
+    let (id, _) = open_drawing(&sb.service, "Workbook Defaults");
+    let source = sb.source("book.xlsx");
+    let inspected = value_of(
+        &sb.service,
+        &format!(
+            "return crtalo.documents.inspect({{id: {}, path: {}}})",
+            js(&id),
+            js(&source.to_string_lossy())
+        ),
+    );
+    let ticket = inspected["ticket"].as_str().unwrap().to_owned();
+    let probed = wait_state(&sb.service, &ticket, "probed");
+    assert_eq!(probed["units"][0]["objects"], 3);
+    let prepared = value_of(
+        &sb.service,
+        &format!(
+            "return crtalo.documents.prepare({{ticket: {}, selection: [1]}})",
+            js(&ticket)
+        ),
+    );
+    assert_eq!(prepared["options"]["scenes"], false);
+    assert_eq!(prepared["options"]["notes"], false);
     unscripted();
 }

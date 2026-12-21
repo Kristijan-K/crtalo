@@ -503,6 +503,28 @@ fn dropping_one_supported_document_opens_the_window_and_other_drops_stay_ordinar
 }
 
 #[test]
+fn dropping_a_single_secondary_document_format_opens_the_window() {
+    for ext in [
+        "drawio",
+        "dio",
+        "docx",
+        "odp",
+        "ods",
+        "vsdx",
+        "ipynb",
+        "excalidraw",
+    ] {
+        let (mut s, _) = window(FakeBackend::ready());
+        let file = PathBuf::from(format!("/tmp/sample.{ext}"));
+        assert!(
+            s.route_dropped_document(&[file]),
+            "expected .{ext} drop to open Import window"
+        );
+        assert_eq!(s.modal, Modal::DocImport, ".{ext}");
+    }
+}
+
+#[test]
 fn dropping_a_document_without_an_available_backend_does_not_take_the_drop() {
     let mut s = state();
     assert!(!s.route_dropped_document(&[path()]));
