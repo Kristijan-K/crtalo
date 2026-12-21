@@ -1187,6 +1187,7 @@ fn expanded_charts_and_timelines_are_reused_until_their_source_changes() {
         lod: 0,
         tile_world: None,
         tile_clip: None,
+        fade: 1.0,
     };
     let builds = || super::EXPANDED_BUILDS.with(|built| built.get());
 
@@ -3542,5 +3543,267 @@ fn window_end_labels_use_the_same_target_avoidance_as_export_and_hit_testing() {
         label.rect[1] >= 0.0,
         "the window places the end label on the same side as export: {:?}",
         label.rect
+    );
+}
+
+/// A hand-drawn stroke for the opacity tests: opaque in the sketch hand, so its opacity alone
+/// decides how translucent it paints.
+fn opacity_stroke(id: &str, brush: Brush) -> Element {
+    let mut stroke = Element::new("freehand", 120.0, 80.0);
+    stroke.id = id.into();
+    (stroke.w, stroke.h) = (220.0, 140.0);
+    stroke.points = (0..24)
+        .map(|i| [i as f32 * 9.0, 70.0 + (i as f32 * 0.6).sin() * 30.0])
+        .collect();
+    stroke.brush = Some(brush);
+    stroke.hand = Some(Hand::Sketch);
+    stroke.style.stroke = "#3a241a".into();
+    stroke.style.stroke_width = 3.0;
+    stroke
+}
+
+/// Whether the ink painted something, and every colour it painted is `expected` in alpha.
+fn alphas_are(alphas: &[f32], expected: f32) -> bool {
+    !alphas.is_empty() && alphas.iter().all(|a| (a - expected).abs() < 1e-3)
+}
+
+/// Renders `doc` through the document path, returning the ink alphas it painted and the layer
+/// opacity of the element `id`'s wrapper.
+fn document_paint(doc: Document, id: &str) -> (Vec<f32>, f32) {
+    super::ink::take_painted_alphas();
+    let rt = Canvas::new(doc).runtime();
+    let alphas = super::ink::take_painted_alphas();
+    let key = format!("element-{id}");
+    let wrapper = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.key.as_deref() == Some(key.as_str()))
+        .unwrap_or_else(|| panic!("{key} is drawn"));
+    (alphas, wrapper.layer_opacity)
+}
+
+#[test]
+fn a_stroke_paints_each_opacity_it_is_set_to_through_the_tile_and_the_document() {
+    let theme = theme(None, false);
+    let mut stroke = opacity_stroke("fade-ink", Brush::Ink);
+    for opacity in [1.0, 0.2, 0.75, 1.0] {
+        stroke.style.opacity = opacity;
+        super::ink::take_painted_alphas();
+        drawn_in_tile(&stroke, [0.0, 0.0], 1.0, &theme);
+        let tile = super::ink::take_painted_alphas();
+        assert!(
+            alphas_are(&tile, opacity),
+            "the tile paints {tile:?} at {opacity}"
+        );
+    }
+    // Starts at 1.0 and changes on every step, so each step has to repaint the document.
+    let mut doc = Document::default();
+    doc.elements.push(stroke.clone());
+    let mut rt = Canvas::new(doc).runtime();
+    for opacity in [0.5, 1.0, 0.2, 0.75, 1.0] {
+        rt.update(move |s, _| s.document.elements[0].style.opacity = opacity);
+        super::ink::take_painted_alphas();
+        rt.frame(0.032);
+        let document = super::ink::take_painted_alphas();
+        assert!(
+            alphas_are(&document, opacity),
+            "the document paints {document:?} at {opacity}"
+        );
+    }
+}
+
+#[test]
+fn toggling_hand_and_smooth_between_opacities_never_paints_a_stale_alpha() {
+    let theme = theme(None, false);
+    let mut stroke = opacity_stroke("toggle-ink", Brush::Ink);
+    for (hand, smooth) in [
+        (Hand::Sketch, false),
+        (Hand::Clean, false),
+        (Hand::Sketch, true),
+        (Hand::Clean, true),
+        (Hand::Sketch, false),
+    ] {
+        stroke.hand = Some(hand);
+        stroke.smooth = Some(smooth);
+        for opacity in [0.2, 0.75, 1.0] {
+            stroke.style.opacity = opacity;
+            super::ink::take_painted_alphas();
+            drawn_in_tile(&stroke, [0.0, 0.0], 1.0, &theme);
+            let alphas = super::ink::take_painted_alphas();
+            assert!(
+                alphas_are(&alphas, opacity),
+                "smooth {smooth} paints {alphas:?} at {opacity}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dragging_among_translucent_opacities_reuses_the_ink() {
+    let theme = theme(None, false);
+    let mut stroke = opacity_stroke("drag-ink", Brush::Ink);
+    stroke.style.opacity = 0.2;
+    drawn_in_tile(&stroke, [0.0, 0.0], 1.0, &theme);
+    let before = super::ink::ink_builds();
+    stroke.style.opacity = 0.75;
+    super::ink::take_painted_alphas();
+    drawn_in_tile(&stroke, [0.0, 0.0], 1.0, &theme);
+    assert!(alphas_are(&super::ink::take_painted_alphas(), 0.75));
+    assert_eq!(
+        super::ink::ink_builds(),
+        before,
+        "0.2 -> 0.75 inks nothing again"
+    );
+}
+
+#[test]
+fn a_freehand_child_of_a_chart_is_faded_only_by_its_chart_wrapper() {
+    let chart = |opacity: f32| {
+        let mut e = Element::new("chart", 0.0, 0.0);
+        e.id = "faded-chart".into();
+        (e.w, e.h) = (420.0, 300.0);
+        e.hand = Some(Hand::Sketch);
+        e.style.opacity = opacity;
+        e.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata\nQ,A\nq1,4\nq2,6\n".into(),
+            reveal: None,
+        });
+        let mut doc = Document::default();
+        doc.elements.push(e);
+        doc
+    };
+    let (full, full_layer) = document_paint(chart(1.0), "faded-chart");
+    let (half, half_layer) = document_paint(chart(0.5), "faded-chart");
+    assert!(
+        !full.is_empty(),
+        "the chart's hand-drawn children paint ink"
+    );
+    assert_eq!(full_layer, 1.0);
+    assert_eq!(half_layer, 0.5, "the chart's wrapper applies its opacity");
+    assert_eq!(half, full, "the children's ink is not faded a second time");
+}
+
+#[test]
+fn pencil_and_highlighter_paint_their_brush_alpha_times_the_element_opacity() {
+    let theme = theme(None, false);
+    for brush in [Brush::Pencil, Brush::Highlighter] {
+        let brush_alpha = crate::ink::look(brush).opacity_on(theme.dark);
+        let mut stroke = opacity_stroke("brush-alpha", brush);
+        stroke.style.stroke = "#282839".into();
+        stroke.style.opacity = 1.0;
+        super::ink::take_painted_alphas();
+        drawn_in_tile(&stroke, [0.0, 0.0], 1.0, &theme);
+        let full = super::ink::take_painted_alphas();
+        assert!(
+            full.iter().any(|a| (a - brush_alpha).abs() < 1e-3),
+            "the brush paints its own alpha {brush_alpha}: {full:?}"
+        );
+        stroke.style.opacity = 0.5;
+        super::ink::take_painted_alphas();
+        drawn_in_tile(&stroke, [0.0, 0.0], 1.0, &theme);
+        let half = super::ink::take_painted_alphas();
+        let expected = brush_alpha * 0.5;
+        assert!(
+            half.iter().any(|a| (a - expected).abs() < 1e-3),
+            "the brush alpha times the opacity is {expected}: {half:?}"
+        );
+        assert!(
+            half.iter().all(|a| *a <= expected + 1e-3),
+            "nothing paints above {expected}: {half:?}"
+        );
+    }
+}
+
+#[test]
+fn a_fill_label_or_zero_opacity_leaves_the_ink_alone_and_the_wrapper_applies_it() {
+    let pencil = || {
+        let mut stroke = opacity_stroke("wrapped-ink", Brush::Pencil);
+        stroke.style.stroke = "#282839".into();
+        stroke
+    };
+    let mut filled = pencil();
+    filled.closed = true;
+    filled.style.fill = "#ffcc00".into();
+    filled.style.fill_style = FillStyle::Solid;
+    let mut labelled = pencil();
+    labelled.label = Some("note".into());
+    let cases = [("filled", filled), ("labelled", labelled)];
+    for (name, base) in cases {
+        let at = |opacity: f32| {
+            let mut e = base.clone();
+            e.style.opacity = opacity;
+            let mut doc = Document::default();
+            doc.elements.push(e);
+            doc
+        };
+        let (full, full_layer) = document_paint(at(1.0), "wrapped-ink");
+        let (faded, faded_layer) = document_paint(at(0.5), "wrapped-ink");
+        assert!(!full.is_empty(), "{name} paints ink");
+        assert_eq!(full_layer, 1.0, "{name} at full opacity");
+        assert_eq!(faded_layer, 0.5, "{name} is faded by its wrapper");
+        assert_eq!(faded, full, "{name} keeps its ink alpha");
+    }
+    // Zero opacity is never baked: the ink paints as it does, and the wrapper hides it.
+    let mut invisible = pencil();
+    invisible.style.opacity = 0.0;
+    let mut doc = Document::default();
+    doc.elements.push(invisible);
+    let (_, layer) = document_paint(doc, "wrapped-ink");
+    assert_eq!(layer, 0.0, "zero opacity is the wrapper's to apply");
+}
+
+#[test]
+fn prewarming_a_translucent_stroke_leaves_its_render_nothing_to_build() {
+    let theme = theme(None, false);
+    let mut stroke = opacity_stroke("prewarm-faded", Brush::Ink);
+    stroke.style.opacity = 0.4;
+    let mut doc = Document::default();
+    doc.elements.push(stroke.clone());
+    let before = super::ink::ink_builds();
+    prewarm_ink_step(
+        &doc,
+        [230.0, 150.0],
+        &theme,
+        None,
+        std::time::Duration::from_secs(5),
+    );
+    let warmed = super::ink::ink_builds();
+    assert!(warmed > before, "the pre-warm builds the stroke");
+    drawn_in_tile(&stroke, [0.0, 0.0], 1.0, &theme);
+    assert_eq!(
+        super::ink::ink_builds(),
+        warmed,
+        "the render builds nothing"
+    );
+    stroke.style.opacity = 0.7;
+    drawn_in_tile(&stroke, [0.0, 0.0], 1.0, &theme);
+    assert_eq!(
+        super::ink::ink_builds(),
+        warmed,
+        "another translucent opacity reuses it"
+    );
+}
+
+#[test]
+fn a_faded_stroke_changes_its_version_and_a_faded_box_does_not() {
+    let theme = theme(None, false);
+    let version = |e: &Element| element_fingerprint(e, &theme, 1.0, None, &[], None, 2, None);
+    let mut stroke = opacity_stroke("version-ink", Brush::Ink);
+    stroke.style.opacity = 0.2;
+    let at_02 = version(&stroke);
+    stroke.style.opacity = 0.75;
+    assert_ne!(
+        version(&stroke),
+        at_02,
+        "a baked stroke's fade is part of its drawing's version"
+    );
+    let mut rect = Element::new("rect", 0.0, 0.0);
+    rect.id = "version-box".into();
+    let plain = version(&rect);
+    rect.style.opacity = 0.5;
+    assert_eq!(
+        version(&rect),
+        plain,
+        "a faded box is only faded by its wrapper"
     );
 }
