@@ -1060,6 +1060,23 @@ fn flow_section(s: &AppState, p: &Palette, palette_colors: &[&str]) -> El {
                 .and_then(|flow| flow.color.clone())
                 .unwrap_or_else(|| "auto".into()),
         );
+        let size = match s.connector_style_value(
+            |st| {
+                st.flow
+                    .as_ref()
+                    .map(|flow| flow.size.to_bits())
+                    .unwrap_or_else(|| Flow::default().size.to_bits())
+            },
+            s.defaults
+                .flow
+                .as_ref()
+                .map(|flow| flow.size.to_bits())
+                .unwrap_or_else(|| Flow::default().size.to_bits()),
+        ) {
+            Mixed::Value(bits) => f32::from_bits(bits),
+            Mixed::Mixed => Flow::default().size,
+        };
+        let flow_invalid = hex_invalid(&s.flow_hex.borrow());
         body = body
             .child(flow_direction_row(direction, p))
             .child(flow_speed_row(speed, p))
@@ -1086,6 +1103,29 @@ fn flow_section(s: &AppState, p: &Palette, palette_colors: &[&str]) -> El {
                     );
                 },
             ))
+            .child(slider_row(
+                "flow-size",
+                "Size",
+                format!("{size:.1}×"),
+                ((size - 1.0) / 5.0).clamp(0.0, 1.0),
+                p,
+                |s, phase, frac| {
+                    let size = (1.0 + frac * 5.0).clamp(1.0, 6.0);
+                    s.connector_style_slider(
+                        phase,
+                        move |st| {
+                            if let Some(flow) = &mut st.flow {
+                                flow.size = size;
+                            }
+                        },
+                        move |defaults| {
+                            if let Some(flow) = &mut defaults.flow {
+                                flow.size = size;
+                            }
+                        },
+                    );
+                },
+            ))
             .child(
                 col()
                     .key("flow-colour")
@@ -1099,7 +1139,14 @@ fn flow_section(s: &AppState, p: &Palette, palette_colors: &[&str]) -> El {
                         p,
                         |s, colour| s.set_flow_color(colour),
                         None,
-                    )),
+                    ))
+                    .child(
+                        row().key("flow-hex-row").gap(6.0).items_center().child(
+                            hex_field("flow-hex", &s.flow_hex.borrow(), p, flow_invalid)
+                                .on_submit(|s: &mut AppState, _| s.apply_flow_hex())
+                                .on_edit(|s: &mut AppState| s.flow_hex.get_mut()),
+                        ),
+                    ),
             );
     }
     section(p, "FLOW", body)
@@ -1182,6 +1229,7 @@ fn hex_field(key: &'static str, edit: &rune::TextEdit, p: &Palette, invalid: boo
                 .label(match key {
                     "stroke-hex" => "Stroke hex colour",
                     "svg-hex" => "Picture colour hex",
+                    "flow-hex" => "Flow hex colour",
                     _ => "Fill hex colour",
                 })
                 .single_line()
@@ -2675,7 +2723,9 @@ mod flow_panel_tests {
             "style-flow-speed-normal",
             "style-flow-speed-fast",
             "flow-speed-slider",
+            "flow-size-slider",
             "flow-colour-swatches-auto",
+            "flow-hex-input",
         ] {
             assert!(has(&rt, key), "{key} is missing while flow is on");
         }
@@ -2691,6 +2741,8 @@ mod flow_panel_tests {
         );
         press(&mut rt, "style-flow-speed-slow");
         assert_eq!(rt.state.defaults.flow.as_ref().map(|f| f.speed), Some(40.0));
+        rt.state.set_flow_size(4.5);
+        assert_eq!(rt.state.defaults.flow.as_ref().map(|f| f.size), Some(4.5));
         let colour = rt.state.active_palette()[0].to_owned();
         press(&mut rt, &format!("flow-colour-swatches-{colour}"));
         assert_eq!(
@@ -2699,7 +2751,21 @@ mod flow_panel_tests {
                 .flow
                 .as_ref()
                 .and_then(|f| f.color.clone()),
-            Some(colour)
+            Some(colour.clone())
+        );
+        assert_eq!(
+            rt.state.flow_hex.borrow().text,
+            colour.trim_start_matches('#')
+        );
+        *rt.state.flow_hex.borrow_mut() = rune::TextEdit::new("ff00aa");
+        rt.state.apply_flow_hex();
+        assert_eq!(
+            rt.state
+                .defaults
+                .flow
+                .as_ref()
+                .and_then(|f| f.color.clone()),
+            Some("#ff00aa".into())
         );
         press(&mut rt, "flow-colour-swatches-auto");
         assert_eq!(
@@ -2711,10 +2777,11 @@ mod flow_panel_tests {
             None,
             "auto means the connector's stroke colour"
         );
+        assert_eq!(rt.state.flow_hex.borrow().text, "auto");
         let arrow = rt.state.defaults.element("arrow", 0.0, 0.0);
         assert_eq!(
-            arrow.style.flow.as_ref().map(|f| (f.look, f.speed)),
-            Some((FlowLook::Comet, 40.0)),
+            arrow.style.flow.as_ref().map(|f| (f.look, f.speed, f.size)),
+            Some((FlowLook::Comet, 40.0, 4.5)),
             "new connectors take the chosen flow"
         );
         press(&mut rt, "style-flow-off");

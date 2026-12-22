@@ -280,7 +280,16 @@ impl AppState {
         }
     }
 
-    /// Keeps the hex fields showing the current stroke/fill, unless the user is mid-edit.
+    pub fn apply_flow_hex(&mut self) {
+        let text = self.flow_hex.borrow().text.trim().to_lowercase();
+        if text.is_empty() || text == "auto" {
+            self.set_flow_color("auto");
+        } else if let Some(value) = hex_value(&text) {
+            self.set_flow_color(&value);
+        }
+    }
+
+    /// Keeps the hex fields showing the current stroke/fill/flow colour, unless the user is mid-edit.
     pub fn sync_hex(&self) {
         let stroke = match self.style_value(
             |s| s.stroke.clone(),
@@ -298,11 +307,30 @@ impl AppState {
                 Mixed::Mixed => String::new(),
             },
         };
+        let flow = match self.connector_style_value(
+            |st| {
+                st.flow
+                    .as_ref()
+                    .and_then(|flow| flow.color.clone())
+                    .unwrap_or_else(|| "auto".into())
+            },
+            self.defaults
+                .flow
+                .as_ref()
+                .and_then(|flow| flow.color.clone())
+                .unwrap_or_else(|| "auto".into()),
+        ) {
+            Mixed::Value(c) => c,
+            Mixed::Mixed => String::new(),
+        };
         if !self.stroke_hex.borrow().focused {
             *self.stroke_hex.borrow_mut() = TextEdit::new(stroke.trim_start_matches('#'));
         }
         if !self.fill_hex.borrow().focused {
             *self.fill_hex.borrow_mut() = TextEdit::new(fill.trim_start_matches('#'));
+        }
+        if !self.flow_hex.borrow().focused {
+            *self.flow_hex.borrow_mut() = TextEdit::new(flow.trim_start_matches('#'));
         }
     }
 
@@ -450,6 +478,26 @@ impl AppState {
         );
     }
 
+    /// Sets the particle size of an existing flow as a multiple of stroke width (1.0..=6.0).
+    pub fn set_flow_size(&mut self, size: f32) {
+        if !size.is_finite() {
+            return;
+        }
+        let size = size.clamp(1.0, 6.0);
+        self.apply_connectors(
+            move |e| {
+                if let Some(flow) = &mut e.style.flow {
+                    flow.size = size;
+                }
+            },
+            move |d| {
+                if let Some(flow) = &mut d.flow {
+                    flow.size = size;
+                }
+            },
+        );
+    }
+
     /// Sets the particle colour of an existing flow. `"auto"` clears the override so particles use
     /// the connector's own stroke colour.
     pub fn set_flow_color(&mut self, color: &str) {
@@ -473,6 +521,7 @@ impl AppState {
                 }
             },
         );
+        self.sync_hex();
     }
 
     /// Gives each selected connector that has no flow the default flow, as one undo step.

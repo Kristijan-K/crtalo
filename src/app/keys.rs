@@ -1053,6 +1053,7 @@ impl AppState {
             || self.renaming.as_ref().is_some_and(|(_, text)| text.focused)
             || self.stroke_hex.borrow().focused
             || self.fill_hex.borrow().focused
+            || self.flow_hex.borrow().focused
             || self.stamp_name.focused
             || self
                 .stamp_palette_edit

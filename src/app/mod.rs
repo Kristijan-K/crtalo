@@ -368,6 +368,7 @@ pub struct AppState {
     /// text the user is still typing.
     pub stroke_hex: RefCell<TextEdit>,
     pub fill_hex: RefCell<TextEdit>,
+    pub flow_hex: RefCell<TextEdit>,
     /// The colour of the selected SVG picture being changed: the one its swatch was pressed for.
     pub svg_colour: Option<String>,
     /// The hex field for that colour.
@@ -876,6 +877,7 @@ impl AppState {
             palette_set: 0,
             stroke_hex: RefCell::new(TextEdit::new("")),
             fill_hex: RefCell::new(TextEdit::new("")),
+            flow_hex: RefCell::new(TextEdit::new("")),
             style_drag: None,
             renaming: None,
             layers_panel: false,

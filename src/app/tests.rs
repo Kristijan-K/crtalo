@@ -49,6 +49,7 @@ pub(crate) fn state() -> AppState {
         palette_set: 0,
         stroke_hex: std::cell::RefCell::new(TextEdit::new("")),
         fill_hex: std::cell::RefCell::new(TextEdit::new("")),
+        flow_hex: std::cell::RefCell::new(TextEdit::new("")),
         style_drag: None,
         renaming: None,
         layers_panel: false,
