@@ -35,11 +35,13 @@ struct Payload {
 
 impl AppState {
     fn selected_elements_owned(&self) -> Vec<Element> {
+        let with_kids =
+            super::selection::with_descendants(&self.store.document, &self.selected);
         self.store
             .document
             .elements
             .iter()
-            .filter(|e| self.selected.contains(&e.id))
+            .filter(|e| with_kids.contains(&e.id))
             .cloned()
             .collect()
     }

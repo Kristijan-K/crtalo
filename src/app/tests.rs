@@ -182,6 +182,7 @@ pub(crate) fn state() -> AppState {
         fits_opened_drawings: false,
         fit_pending: false,
         pending_connector: None,
+        armed_stencil: None,
         snap_guides: Vec::new(),
         laser_trail: Vec::new(),
         flow: Box::default(),

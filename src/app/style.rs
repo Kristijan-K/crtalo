@@ -187,6 +187,18 @@ impl AppState {
         }
     }
 
+    /// Persists the current connector/arrow defaults to `settings.json` in interactive mode.
+    pub(super) fn persist_arrow_defaults(&mut self) {
+        let saved = self.defaults.to_saved();
+        if self.settings.arrow_defaults == saved {
+            return;
+        }
+        self.settings.arrow_defaults = saved.clone();
+        if !self.snapshot_only && !self.canvas_only && !cfg!(test) {
+            let _ = crate::ai::Settings::update(|s| s.arrow_defaults = saved.clone());
+        }
+    }
+
     /// Like [`Self::apply_element`], but only edits selected lines and arrows. Connector routing
     /// controls use this so mixed selections do not write connector style fields onto shapes.
     fn apply_connectors(
@@ -196,6 +208,7 @@ impl AppState {
     ) {
         if self.selected.is_empty() {
             on_defaults(&mut self.defaults);
+            self.persist_arrow_defaults();
             return;
         }
         let mut next = self.store.document.clone();
@@ -209,9 +222,13 @@ impl AppState {
         }
         if any {
             self.commit(next);
-        }
-        if self.tool_draws() {
+            // Always remember explicit connector edits (even when Tool::Select is active)
+            // so the next arrow drawn uses the last arrow type the user chose.
             on_defaults(&mut self.defaults);
+            self.persist_arrow_defaults();
+        } else if self.tool_draws() {
+            on_defaults(&mut self.defaults);
+            self.persist_arrow_defaults();
         }
     }
 
@@ -363,7 +380,17 @@ impl AppState {
     }
 
     pub fn set_dash(&mut self, dash: Dash) {
+        let any_connector = self
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| self.selected.contains(&e.id) && is_connector(e));
         self.apply(move |s| s.dash = dash, move |d| d.dash = dash);
+        if any_connector {
+            self.defaults.dash = dash;
+            self.persist_arrow_defaults();
+        }
     }
 
     /// Turns connector flow off (`None`) or picks its look, on selected connectors and on the
@@ -492,17 +519,27 @@ impl AppState {
         );
     }
 
-    /// Sets the elbow corner radius on the selected connectors, or on the defaults when nothing
+    /// Sets the corner radius on selected shapes/connectors, or on the defaults when nothing
     /// is selected. The radius is kept finite and non-negative.
     pub fn set_corner_radius(&mut self, radius: f32) {
         if !radius.is_finite() {
             return;
         }
         let radius = radius.clamp(0.0, 1_000_000.0);
-        self.apply_connectors(
+        let any_connector = self
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| self.selected.contains(&e.id) && is_connector(e));
+        self.apply_element(
             move |e| e.style.corner_radius = radius,
             move |d| d.corner_radius = radius,
         );
+        if any_connector {
+            self.defaults.corner_radius = radius;
+            self.persist_arrow_defaults();
+        }
     }
 
     /// Turns smart-grid routing on or off for the selected connectors, or for new connectors
@@ -602,11 +639,47 @@ impl AppState {
     }
 
     pub fn set_arrow_start(&mut self, head: Option<Arrowhead>) {
-        self.apply(move |s| s.arrow_start = head, move |d| d.arrow_start = head);
+        let editing_line_only = !self.selected.is_empty()
+            && self
+                .store
+                .document
+                .elements
+                .iter()
+                .filter(|e| self.selected.contains(&e.id) && is_connector(e))
+                .all(|e| e.kind == "line");
+        let is_line_tool = self.tool == Tool::Line && self.selected.is_empty();
+        self.apply_connectors(
+            move |e| e.style.arrow_start = head,
+            move |d| {
+                if editing_line_only || is_line_tool {
+                    d.line_arrow_start = head;
+                } else {
+                    d.arrow_start = head;
+                }
+            },
+        );
     }
 
     pub fn set_arrow_end(&mut self, head: Option<Arrowhead>) {
-        self.apply(move |s| s.arrow_end = head, move |d| d.arrow_end = head);
+        let editing_line_only = !self.selected.is_empty()
+            && self
+                .store
+                .document
+                .elements
+                .iter()
+                .filter(|e| self.selected.contains(&e.id) && is_connector(e))
+                .all(|e| e.kind == "line");
+        let is_line_tool = self.tool == Tool::Line && self.selected.is_empty();
+        self.apply_connectors(
+            move |e| e.style.arrow_end = head,
+            move |d| {
+                if editing_line_only || is_line_tool {
+                    d.line_arrow_end = head;
+                } else {
+                    d.arrow_end = head;
+                }
+            },
+        );
     }
 
     /// The UML relationship across the selected connectors, or the defaults.
@@ -1081,8 +1154,8 @@ mod smart_grid_style_tests {
         assert_eq!(e.style.route, Route::Elbow);
         assert_eq!(e.author, Some(Author::User));
         assert!(
-            !s.defaults.smart_grid,
-            "the Select tool leaves the next-element defaults alone"
+            s.defaults.smart_grid,
+            "explicit connector edits update the next-element arrow defaults"
         );
         assert!(
             !s.store

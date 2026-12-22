@@ -475,21 +475,15 @@ fn is_valid_explicit_parent(
 
 fn can_enclose(e: &Element) -> bool {
     !e.hidden
-        && e.rotation == 0.0
         && e.w > 1.0
         && e.h > 1.0
-        && matches!(
-            e.kind.as_str(),
-            "frame"
-                | "lane"
-                | "rect"
-                | "ellipse"
-                | "diamond"
-                | "sticky"
-                | "ui_card"
-                | "ui_modal"
-                | "ui_navbar"
-        )
+        && match e.kind.as_str() {
+            "frame" | "lane" | "rect" | "ellipse" | "diamond" | "sticky" | "database"
+            | "ui_card" | "ui_modal" | "ui_navbar" => true,
+            "shape" => geometry::interior_rect(e).is_some(),
+            "freehand" => e.closed && geometry::interior_rect(e).is_some(),
+            _ => false,
+        }
 }
 
 fn can_be_spatially_enclosed(e: &Element) -> bool {
@@ -506,36 +500,7 @@ fn can_be_spatially_enclosed(e: &Element) -> bool {
 }
 
 fn point_in_shape(outer: &Element, p: [f32; 2]) -> bool {
-    match outer.kind.as_str() {
-        "ellipse" => {
-            let rx = outer.w / 2.0;
-            let ry = outer.h / 2.0;
-            if rx <= 0.0 || ry <= 0.0 {
-                return false;
-            }
-            let cx = outer.x + rx;
-            let cy = outer.y + ry;
-            let dx = (p[0] - cx) / rx;
-            let dy = (p[1] - cy) / ry;
-            dx * dx + dy * dy <= 1.001
-        }
-        "diamond" => {
-            let rx = outer.w / 2.0;
-            let ry = outer.h / 2.0;
-            if rx <= 0.0 || ry <= 0.0 {
-                return false;
-            }
-            let cx = outer.x + rx;
-            let cy = outer.y + ry;
-            (p[0] - cx).abs() / rx + (p[1] - cy).abs() / ry <= 1.001
-        }
-        _ => {
-            p[0] >= outer.x
-                && p[0] <= outer.x + outer.w
-                && p[1] >= outer.y
-                && p[1] <= outer.y + outer.h
-        }
-    }
+    geometry::point_inside_shape_outline(outer, p)
 }
 
 fn intersection_area(a: [f32; 4], b: [f32; 4]) -> f32 {

@@ -1894,7 +1894,7 @@ fn valid_stencil(stencil: &StencilRef) -> bool {
         && stencil.version.len() <= 40
 }
 
-fn supports_ports(kind: &str) -> bool {
+pub(crate) fn supports_ports(kind: &str) -> bool {
     matches!(
         kind,
         "shape" | "image" | "rect" | "ellipse" | "diamond" | "database" | "sticky" | "frame"

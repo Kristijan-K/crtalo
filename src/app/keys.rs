@@ -205,6 +205,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.cancel_connector() {
             return true;
         }
+        if s.cancel_armed_stencil() {
+            s.status.clear();
+            return true;
+        }
         if s.clear_image_tool() {
             return true;
         }
@@ -557,6 +561,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             } else {
                 s.edit_selected_label()
             }
+        }
+        Key::Delete | Key::Backspace if ev.mods.shift => {
+            s.delete_selected_shell_only();
+            true
         }
         Key::Delete | Key::Backspace => {
             s.run(Command::Delete, tx);

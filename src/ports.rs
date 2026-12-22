@@ -4,6 +4,158 @@ use crate::components::{self, End};
 use crate::geometry;
 use crate::scene::{Anchor, Document, Element};
 
+/// Virtual default anchor ports synthesized for shapes that have no explicit `e.ports`:
+/// 8 snap points (4 cardinals + 4 corners) for rectangular shapes, 4 cardinals for others.
+pub fn default_ports(e: &Element) -> Vec<(String, [f32; 2])> {
+    if !crate::scene::supports_ports(&e.kind) && !matches!(e.kind.as_str(), "lane" | "table" | "code" | "markdown") {
+        return Vec::new();
+    }
+    if matches!(e.kind.as_str(), "ellipse" | "diamond" | "database" | "shape") {
+        return vec![
+            ("top".into(), [0.5, 0.0]),
+            ("right".into(), [1.0, 0.5]),
+            ("bottom".into(), [0.5, 1.0]),
+            ("left".into(), [0.0, 0.5]),
+        ];
+    }
+    vec![
+        ("top".into(), [0.5, 0.0]),
+        ("right".into(), [1.0, 0.5]),
+        ("bottom".into(), [0.5, 1.0]),
+        ("left".into(), [0.0, 0.5]),
+        ("top_left".into(), [0.0, 0.0]),
+        ("top_right".into(), [1.0, 0.0]),
+        ("bottom_right".into(), [1.0, 1.0]),
+        ("bottom_left".into(), [0.0, 1.0]),
+    ]
+}
+
+/// Explicit ports if the element defines any, otherwise its virtual default snap ports.
+pub fn effective_ports(doc: &Document, e: &Element) -> Vec<(String, [f32; 2])> {
+    let explicit = ports_of(doc, e);
+    if !explicit.is_empty() {
+        explicit
+    } else {
+        default_ports(e)
+    }
+}
+
+/// Nearest explicit OR virtual default port to `point` within `radius` world units.
+pub fn nearest_effective(
+    doc: &Document,
+    point: [f32; 2],
+    radius: f32,
+    exclude: Option<&str>,
+) -> Option<(PortHit, bool)> {
+    if radius <= 0.0 {
+        return None;
+    }
+    let mut best: Option<(PortHit, bool)> = None;
+    for e in &doc.elements {
+        if e.hidden || e.kind == "scene" || exclude.is_some_and(|id| id == e.id) {
+            continue;
+        }
+        let explicit = ports_of(doc, e);
+        let is_explicit = !explicit.is_empty();
+        let ports = if is_explicit {
+            explicit
+        } else {
+            default_ports(e)
+        };
+        for (name, at) in ports {
+            let world = world_port(e, at);
+            let distance = (world[0] - point[0]).hypot(world[1] - point[1]);
+            if distance > radius {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(b, _)| distance < b.distance) {
+                best = Some((
+                    PortHit {
+                        target: e.id.clone(),
+                        name,
+                        at,
+                        point: world,
+                        distance,
+                    },
+                    is_explicit,
+                ));
+            }
+        }
+    }
+    best
+}
+
+/// Projects `point` onto the nearest point on `e`'s boundary as a fractional `[fx, fy]` anchor
+/// in `[0..1]`, along with its world position.
+pub fn project_perimeter_anchor(e: &Element, point: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+    let c = geometry::centre(e);
+    let local = if e.rotation == 0.0 {
+        point
+    } else {
+        geometry::rotate(point, c, -e.rotation)
+    };
+    let w = e.w.max(1.0);
+    let h = e.h.max(1.0);
+    let (fx, fy) = match e.kind.as_str() {
+        "ellipse" => {
+            let dx = (local[0] - c[0]) / (w * 0.5);
+            let dy = (local[1] - c[1]) / (h * 0.5);
+            let len = dx.hypot(dy);
+            if len < 1e-4 {
+                (0.5, 0.0)
+            } else {
+                (0.5 + 0.5 * dx / len, 0.5 + 0.5 * dy / len)
+            }
+        }
+        "diamond" => {
+            let dx = (local[0] - c[0]) / (w * 0.5);
+            let dy = (local[1] - c[1]) / (h * 0.5);
+            let norm = dx.abs() + dy.abs();
+            if norm < 1e-4 {
+                (0.5, 0.0)
+            } else {
+                (0.5 + 0.5 * dx / norm, 0.5 + 0.5 * dy / norm)
+            }
+        }
+        _ => {
+            let rx = ((local[0] - e.x) / w).clamp(0.0, 1.0);
+            let ry = ((local[1] - e.y) / h).clamp(0.0, 1.0);
+            let d_left = rx;
+            let d_right = 1.0 - rx;
+            let d_top = ry;
+            let d_bot = 1.0 - ry;
+            let m = d_left.min(d_right).min(d_top).min(d_bot);
+            if (m - d_left).abs() < 1e-5 {
+                (0.0, ry)
+            } else if (m - d_right).abs() < 1e-5 {
+                (1.0, ry)
+            } else if (m - d_top).abs() < 1e-5 {
+                (rx, 0.0)
+            } else {
+                (rx, 1.0)
+            }
+        }
+    };
+    let frac = [fx.clamp(0.0, 1.0), fy.clamp(0.0, 1.0)];
+    let world = world_port(e, frac);
+    (frac, world)
+}
+
+/// Visible bindable elements (with explicit or default ports) whose box is near `point`.
+pub fn elements_near_effective(doc: &Document, point: [f32; 2], radius: f32) -> Vec<&Element> {
+    doc.elements
+        .iter()
+        .filter(|e| {
+            !e.hidden
+                && !effective_ports(doc, e).is_empty()
+                && point[0] >= e.x - radius
+                && point[0] <= e.x + e.w + radius
+                && point[1] >= e.y - radius
+                && point[1] <= e.y + e.h + radius
+        })
+        .collect()
+}
+
 /// The named points an element exposes: its own saved ports, or its component master's points
 /// when it is an instance part. Names are matched case-insensitively, as component ports are.
 pub fn ports_of(doc: &Document, e: &Element) -> Vec<(String, [f32; 2])> {

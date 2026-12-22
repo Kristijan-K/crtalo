@@ -107,6 +107,9 @@ pub struct Defaults {
     pub line_jump: LineJump,
     pub arrow_start: Option<Arrowhead>,
     pub arrow_end: Option<Arrowhead>,
+    /// Separate arrowheads for plain `Tool::Line` so editing an arrow does not leak heads onto lines.
+    pub line_arrow_start: Option<Arrowhead>,
+    pub line_arrow_end: Option<Arrowhead>,
     /// The UML relationship chosen for the next connector, if any.
     pub relation: Option<crate::scene::Relation>,
     /// Rectangles, ellipses and diamonds.
@@ -178,6 +181,8 @@ impl Default for Defaults {
             line_jump: s.line_jump,
             arrow_start: s.arrow_start,
             arrow_end: s.arrow_end,
+            line_arrow_start: None,
+            line_arrow_end: None,
             relation: None,
             // Boxes and connectors start a little thinner than the pen, which is for writing, and
             // boxes start Clean: a shape is exact geometry unless a hand is picked for it.
@@ -195,6 +200,46 @@ impl Default for Defaults {
 }
 
 impl Defaults {
+    pub fn apply_saved(&mut self, saved: &crate::ai::SavedArrowDefaults) {
+        self.route = saved.route;
+        self.smart_grid = saved.smart_grid;
+        self.corner_radius = saved.corner_radius;
+        self.dash = saved.dash;
+        self.line_jump = saved.line_jump;
+        self.avoid_crossings = saved.avoid_crossings;
+        self.grid_step = saved.grid_step;
+        self.line_spacing = saved.line_spacing;
+        self.clearance = saved.clearance;
+        if saved.stroke_width.is_finite() && saved.stroke_width > 0.0 {
+            self.connector.width = saved.stroke_width;
+        }
+        self.arrow_start = saved.arrow_start;
+        self.arrow_end = saved.arrow_end;
+        self.relation = saved.relation;
+        self.line_arrow_start = saved.line_arrow_start;
+        self.line_arrow_end = saved.line_arrow_end;
+    }
+
+    pub fn to_saved(&self) -> crate::ai::SavedArrowDefaults {
+        crate::ai::SavedArrowDefaults {
+            route: self.route,
+            smart_grid: self.smart_grid,
+            corner_radius: self.corner_radius,
+            dash: self.dash,
+            line_jump: self.line_jump,
+            avoid_crossings: self.avoid_crossings,
+            grid_step: self.grid_step,
+            line_spacing: self.line_spacing,
+            clearance: self.clearance,
+            stroke_width: self.connector.width,
+            arrow_start: self.arrow_start,
+            arrow_end: self.arrow_end,
+            relation: self.relation,
+            line_arrow_start: self.line_arrow_start,
+            line_arrow_end: self.line_arrow_end,
+        }
+    }
+
     /// A new element at `x, y` (its centre, as `Element::new` takes it). The current stroke
     /// colour and opacity and fill style are applied wherever the kind draws with them: boxes take
     /// the fill, their own width and hand, while lines and arrows take the connector width, and
@@ -238,8 +283,13 @@ impl Defaults {
             e.style.avoid_crossings = self.avoid_crossings;
             e.style.line_jump = self.line_jump;
             e.style.flow = self.flow.clone();
-            e.style.arrow_start = self.arrow_start;
-            e.style.arrow_end = self.arrow_end;
+            if kind == "line" {
+                e.style.arrow_start = self.line_arrow_start;
+                e.style.arrow_end = self.line_arrow_end;
+            } else {
+                e.style.arrow_start = self.arrow_start;
+                e.style.arrow_end = self.arrow_end;
+            }
             if self.relation.is_some() {
                 e.connector = Some(crate::scene::ConnectorExtras {
                     relation: self.relation,
@@ -699,6 +749,7 @@ impl AppState {
         }
         if tool != self.tool {
             self.pending_connector = None;
+            self.armed_stencil = None;
         }
         if tool == Tool::Scene {
             self.scenes_layer = true;

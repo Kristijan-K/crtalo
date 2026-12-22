@@ -53,12 +53,17 @@ impl SegmentHandle {
     }
 }
 
-/// Whether `e` is a connector whose smart elbow routing (and so segment handles) applies.
+/// Whether `e` is a connector whose smart elbow routing applies.
 pub fn is_smart_elbow(e: &Element) -> bool {
     geometry::is_connector(e)
         && e.style.smart_grid
         && e.style.route == Route::Elbow
         && e.rotation == 0.0
+}
+
+/// Whether `e` is any elbow connector (smart grid or standard) that exposes manual segment handles.
+pub fn is_editable_elbow(e: &Element) -> bool {
+    geometry::is_connector(e) && e.style.route == Route::Elbow && e.rotation == 0.0
 }
 
 /// The grid step for `e`: its own `grid_step` when positive, else the document grid. Falls back
@@ -113,25 +118,32 @@ fn pinned_index(e: &Element, route: &[Point]) -> Option<usize> {
         .position(|w| segments_match(w[0], w[1], pin[0], pin[1]))
 }
 
-/// The straight interior segments of `e`'s elbow route, each with its midpoint handle.
-/// Segments touching either connector end are left out: shifting those would detach the
-/// bound endpoint from its target. Returns empty unless `e` is an unlocked, visible smart
-/// elbow.
+/// The straight segments of `e`'s elbow route, each with its midpoint handle.
+/// Works for both smart-grid and standard `Route::Elbow` connectors, including 2-point straight
+/// elbows and 3-point L-elbows (which split into a 4-point Z-elbow when dragged).
 pub fn segment_handles(doc: &Document, e: &Element) -> Vec<SegmentHandle> {
-    if e.locked || e.hidden || !is_smart_elbow(e) {
+    if e.locked || e.hidden || !is_editable_elbow(e) {
         return Vec::new();
     }
     let route = geometry::connector_vertices(doc, e);
-    if route.len() < 4 {
+    if route.len() < 2 {
         return Vec::new();
     }
-    let pin = pinned_index(e, &route);
+    let pin = if e.style.smart_grid {
+        pinned_index(e, &route)
+    } else {
+        None
+    };
     let mut handles = Vec::new();
-    for index in 1..route.len() - 2 {
+    let range = if route.len() >= 4 {
+        1..route.len() - 2
+    } else {
+        0..route.len() - 1
+    };
+    for index in range {
         let (a, b) = (route[index], route[index + 1]);
-        let Some(horizontal) = segment_orientation(a, b) else {
-            continue;
-        };
+        let horizontal = segment_orientation(a, b)
+            .unwrap_or_else(|| (b[0] - a[0]).abs() >= (b[1] - a[1]).abs());
         handles.push(SegmentHandle {
             index,
             start: a,
@@ -262,7 +274,9 @@ pub fn segment_shifted_route(route: &[Point], index: usize, shift: f32) -> Optio
 
 /// The route for dragging a segment handle from `origin` to `pointer` (world units): the
 /// pointer delta moves the segment perpendicular to itself, and the segment's resulting
-/// coordinate snaps to the nearest multiple of `step`. `None` if the segment is not draggable.
+/// coordinate snaps to the nearest multiple of `step` (pass `step = 0.0` for free off-grid drag).
+/// Handles 2-point straight elbows and 3-point L-elbows by splitting into a 4-point orthogonal
+/// Z-elbow while keeping both endpoints anchored.
 pub fn dragged_route(
     route0: &[Point],
     index: usize,
@@ -271,18 +285,45 @@ pub fn dragged_route(
     pointer: Point,
     step: f32,
 ) -> Option<Vec<Point>> {
-    if index < 1 || index + 2 >= route0.len() {
+    if route0.len() < 2 || index + 1 >= route0.len() {
         return None;
     }
     let axis = usize::from(horizontal);
     let start = route0[index][axis];
     let raw = start + (pointer[axis] - origin[axis]);
-    let shifted = snap_coordinate(raw, step) - start;
-    let route = segment_shifted_route(route0, index, shifted)?;
-    // A stored route that disagrees with the handle's orientation is not this segment.
-    let actual = segment_shifted_route(route0, index, 0.0)?;
-    let actual_horizontal = segment_orientation(actual[index], actual[index + 1])?;
-    (actual_horizontal == horizontal).then_some(route)
+    let target = if step > 0.0 {
+        snap_coordinate(raw, step)
+    } else {
+        raw
+    };
+    if route0.len() >= 4 {
+        if index < 1 || index + 2 >= route0.len() {
+            return None;
+        }
+        let shifted = target - start;
+        let route = segment_shifted_route(route0, index, shifted)?;
+        let actual = segment_shifted_route(route0, index, 0.0)?;
+        let actual_horizontal = segment_orientation(actual[index], actual[index + 1])?;
+        return (actual_horizontal == horizontal).then_some(route);
+    }
+    // 2-point straight elbow or 3-point L-elbow: split the dragged leg into a jog so endpoints
+    // remain anchored on their targets.
+    let (a, b) = (route0[index], route0[index + 1]);
+    let mut out = Vec::with_capacity(route0.len() + 2);
+    out.extend_from_slice(&route0[..index]);
+    if horizontal {
+        out.push(a);
+        out.push([a[0], target]);
+        out.push([b[0], target]);
+        out.push(b);
+    } else {
+        out.push(a);
+        out.push([target, a[1]]);
+        out.push([target, b[1]]);
+        out.push(b);
+    }
+    out.extend_from_slice(&route0[index + 2..]);
+    Some(out)
 }
 
 /// Writes a world-space route into a connector element: its box becomes the route's bounds
@@ -487,13 +528,16 @@ mod tests {
     }
 
     #[test]
-    fn handles_require_a_smart_unlocked_unrotated_elbow() {
+    fn handles_require_an_unlocked_unrotated_elbow() {
         let mut s = setup(elbow());
         {
             let e = &mut s.store.document.elements[0];
             e.style.smart_grid = false;
         }
-        assert!(segment_handles(&s.store.document, &s.store.document.elements[0]).is_empty());
+        assert!(
+            !segment_handles(&s.store.document, &s.store.document.elements[0]).is_empty(),
+            "standard non-smart elbow connectors now also expose manual segment handles"
+        );
         {
             let e = &mut s.store.document.elements[0];
             e.style.smart_grid = true;
@@ -809,11 +853,11 @@ mod tests {
             "leaving hides the hint"
         );
 
-        // A connector that is not smart, or not the only selection, has no segment handles.
+        // A connector that is not smart still exposes manual elbow handles; multi-selection does not.
         let mut disabled = elbow();
         disabled.style.smart_grid = false;
         let off = rt_for(setup(disabled));
-        assert!(!has(&off, "connector-segment-handle-rel-1"));
+        assert!(has(&off, "connector-segment-handle-rel-1"));
         let multi = rt_for({
             let mut s = setup(elbow());
             s.selected.push("other".into());

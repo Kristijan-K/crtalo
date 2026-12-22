@@ -277,6 +277,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = changes(overlays, s, p, w, h, &overlay_viewport);
     overlays = gesture_preview(overlays, s, context, theme, p, w, h, &overlay_viewport);
     overlays = connector_preview(overlays, s, p, theme, w, h, &overlay_viewport);
+    overlays = placement_preview(overlays, s, p, w, h, &overlay_viewport);
     overlays = port_dots(overlays, s, p, theme, w, h, &overlay_viewport);
     overlays = marquee(overlays, s, p, w, h, &overlay_viewport);
     overlays = region(overlays, s, p, w, h, &overlay_viewport);
@@ -582,6 +583,55 @@ fn connector_preview(
     root
 }
 
+/// Live ghost preview box at the pointer while a stencil is armed, a panel shape is being dragged
+/// onto the canvas, or a primitive shape tool is armed.
+fn placement_preview(
+    mut root: El,
+    s: &AppState,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
+    let preview: Option<([f32; 2], [f32; 2], &str)> = if let Some((_, id, at)) =
+        s.shape_drop_preview()
+    {
+        Some((at, [140.0, 80.0], id))
+    } else if let Some(armed) = s.armed_stencil.as_ref() {
+        s.cursor.map(|_| (s.cursor_world(), armed.size, armed.name.as_str()))
+    } else if let Some(kind) = s.tool.shape_kind() {
+        let size = match kind {
+            "ellipse" => [140.0, 100.0],
+            "diamond" => [140.0, 100.0],
+            "sticky" => [180.0, 180.0],
+            "frame" => [320.0, 220.0],
+            _ => [160.0, 80.0],
+        };
+        s.cursor.map(|_| (s.cursor_world(), size, kind))
+    } else {
+        None
+    };
+    let Some((centre, size, _label)) = preview else {
+        return root;
+    };
+    let tl = [centre[0] - size[0] * 0.5, centre[1] - size[1] * 0.5];
+    let br = [centre[0] + size[0] * 0.5, centre[1] + size[1] * 0.5];
+    let [sx, sy] = to_screen(viewport, tl[0], tl[1]);
+    let [ex, ey] = to_screen(viewport, br[0], br[1]);
+    let rw = (ex - sx).max(8.0);
+    let rh = (ey - sy).max(8.0);
+    let mut shape = Shape::new();
+    shape = shape.rounded_rect([sx, sy, rw, rh], 4.0, p.accent.alpha(0.08));
+    shape = outline(shape, viewport, [tl[0], tl[1], br[0], br[1]], p.accent.alpha(0.75), true);
+    root = root.child(
+        canvas(shape)
+            .key("placement-preview")
+            .size(w, h)
+            .absolute(0.0, 0.0),
+    );
+    root
+}
+
 /// Named port dots: strong rings around elements near the pointer while a connector end is being
 /// placed or dragged (Alt turns port snapping off and hides them), and faint rings on a selected
 /// element hovered with ports so people can discover them.
@@ -612,15 +662,21 @@ fn port_dots(
     };
     let mut dots: Vec<([f32; 2], f32, bool)> = Vec::new();
     if let Some(pointer) = pointer {
-        for e in crate::ports::elements_near(doc, pointer, 40.0 / zoom) {
-            for (name, at) in crate::ports::ports_of(doc, e) {
+        for e in crate::ports::elements_near_effective(doc, pointer, 40.0 / zoom) {
+            let explicit = crate::ports::ports_of(doc, e);
+            let ports = if !explicit.is_empty() {
+                explicit
+            } else {
+                crate::ports::default_ports(e)
+            };
+            for (name, at) in ports {
                 if let Some(world) = geometry::anchor_point(e, Some(Anchor::At(at)), None) {
                     let snapped = draft.as_ref().is_some_and(|draft| {
                         (draft.end_port.as_deref() == Some(name.as_str())
                             && draft.end_id.as_deref() == Some(e.id.as_str()))
                             || (draft.start_port.as_deref() == Some(name.as_str())
                                 && draft.start_id.as_deref() == Some(e.id.as_str()))
-                    });
+                    }) || (world[0] - pointer[0]).hypot(world[1] - pointer[1]) <= 12.0 / zoom;
                     dots.push((world, 1.0, snapped));
                 }
             }
@@ -628,11 +684,11 @@ fn port_dots(
     } else if s.cursor.is_some() {
         let cursor = s.cursor_world();
         let selected: HashSet<&str> = s.selected.iter().map(String::as_str).collect();
-        for e in crate::ports::elements_near(doc, cursor, 6.0 / zoom) {
+        for e in crate::ports::elements_near_effective(doc, cursor, 6.0 / zoom) {
             if !selected.contains(e.id.as_str()) {
                 continue;
             }
-            for (_, at) in crate::ports::ports_of(doc, e) {
+            for (_, at) in crate::ports::effective_ports(doc, e) {
                 if let Some(world) = geometry::anchor_point(e, Some(Anchor::At(at)), None) {
                     dots.push((world, 0.45, false));
                 }

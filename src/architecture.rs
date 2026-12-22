@@ -310,6 +310,10 @@ fn is_container_for(cand: &Element, child: &Element) -> bool {
     if is_adoptive_container(&cand.kind) {
         return true;
     }
+    if matches!(child.kind.as_str(), "text" | "table" | "markdown" | "code") {
+        return crate::geometry::interior_rect(cand).is_some()
+            || (cand.kind == "shape" && child.kind == "text");
+    }
     cand.kind == "shape" && child.kind == "text"
 }
 
@@ -373,14 +377,10 @@ pub fn adopt(document: &mut Document, ids: &[String]) {
                     && cand.id != e.id
                     && !cand.hidden
                     && !cand.locked
-                    && cand.rotation == 0.0
                     && !is_descendant(document, &e.id, &cand.id)
                     && (e.kind != "frame"
                         || (cand.kind == "frame" && cand.w * cand.h > e.w * e.h * 1.05))
-                    && c[0] >= cand.x
-                    && c[0] <= cand.x + cand.w
-                    && c[1] >= cand.y
-                    && c[1] <= cand.y + cand.h
+                    && crate::geometry::point_inside_shape_outline(cand, c)
             })
             .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
             .map(|c| c.id.clone());
@@ -389,8 +389,22 @@ pub fn adopt(document: &mut Document, ids: &[String]) {
         }
     }
     for (id, parent) in changes {
-        if let Some(e) = document.elements.iter_mut().find(|e| e.id == id) {
-            e.parent = parent;
+        let host_idx = parent
+            .as_deref()
+            .and_then(|pid| document.elements.iter().position(|e| e.id == pid));
+        let child_idx = document.elements.iter().position(|e| e.id == id);
+        if let Some(ci) = child_idx {
+            document.elements[ci].parent = parent;
+            if let Some(hi) = host_idx
+                && ci < hi
+                && matches!(
+                    document.elements[ci].kind.as_str(),
+                    "text" | "table" | "markdown" | "code"
+                )
+            {
+                let child = document.elements.remove(ci);
+                document.elements.insert(hi, child);
+            }
         }
     }
 }
@@ -738,7 +752,6 @@ pub fn database_paths(e: &Element) -> (Element, Element) {
     let (w, h) = (e.w, e.h);
     let mut body = e.clone();
     body.kind = "freehand".into();
-    body.hand = None;
     body.closed = true;
     body.d = Some(format!(
         "M 0 {cap} C 0 0 {w} 0 {w} {cap} L {w} {} C {w} {h} 0 {h} 0 {} Z",

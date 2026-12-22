@@ -532,6 +532,18 @@ pub(super) enum Gesture {
         /// Whether the pointer travelled past the drag threshold.
         moved: bool,
     },
+    /// Dragging a curved or straight connector directly on its line or midpoint to bend it.
+    BendConnector {
+        before: Document,
+        active: ActiveEdit,
+        id: String,
+        /// Route vertices at drag start in world coordinates.
+        points0: Vec<Point>,
+        /// Index of the vertex being dragged (already inserted if `insert` was true).
+        index: usize,
+        origin: Point,
+        moved: bool,
+    },
     Stroke(Pen),
     Connector {
         kind: &'static str,
@@ -1020,16 +1032,7 @@ impl AppState {
         if self.point_over_chrome(x, y) {
             return;
         }
-        let [w, h] = self.canvas_size;
-        let toolbar_width = 620.0_f32.min((w - 250.0).max(360.0));
-        let toolbar_x = ((w - toolbar_width) / 2.0).max(170.0);
-        let over_toolbar = (y < 75.0 && x >= toolbar_x && x <= toolbar_x + toolbar_width)
-            || (x < 260.0 && y < 480.0)
-            || (x > w - 250.0 && y < 75.0)
-            || (y > h - 75.0 && (x < 240.0 || x > w - 240.0));
-        if !over_toolbar {
-            self.cursor = Some([x, y]);
-        }
+        self.cursor = Some([x, y]);
         self.prune_laser();
         if matches!(self.gesture, Some(Gesture::Laser)) {
             self.add_laser_point(x, y);
@@ -1389,6 +1392,13 @@ impl AppState {
             self.gesture = Some(Gesture::Pin { start: point });
             return;
         }
+        if let Some(armed) = self.armed_stencil.clone() {
+            // Place at the clicked point and stay armed until Esc (or right-click / Select tool).
+            self.insert_stencil_at(&armed.pack, &armed.id, point);
+            self.armed_stencil = Some(armed.clone());
+            self.status = format!("Click on canvas to place {} · Esc to stop", armed.name);
+            return;
+        }
         if self.tool == Tool::Callout {
             self.gesture = Some(Gesture::Callout { start: point });
             return;
@@ -1571,6 +1581,116 @@ impl AppState {
             });
             return;
         }
+        // Direct drag-on-line bending for a single selected connector:
+        // grabbing a bound connector's line body (or Alt-dragging an unbound connector)
+        // bends it directly in Elbow, Curved, or Straight mode.
+        if drag.clicks < 2
+            && !mods.shift
+            && let [sel_id] = self.selected.as_slice()
+            && let Some(conn) = self
+                .store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == *sel_id && !e.locked && geometry::is_connector(e))
+            && {
+                let is_bound = conn
+                    .bindings
+                    .as_ref()
+                    .is_some_and(|b| b.start_id.is_some() || b.end_id.is_some());
+                is_bound || mods.alt
+            }
+            && self.unlocked_hit(point[0], point[1]).as_deref() == Some(sel_id.as_str())
+        {
+            let id = sel_id.clone();
+            match conn.style.route {
+                crate::scene::Route::Elbow if conn.rotation == 0.0 => {
+                    let route = geometry::connector_vertices(&self.store.document, conn);
+                    if route.len() >= 2 {
+                        let range = if route.len() >= 4 {
+                            1..route.len() - 2
+                        } else {
+                            0..route.len() - 1
+                        };
+                        if let Some((index, _)) = range
+                            .map(|i| {
+                                (
+                                    i,
+                                    smart_grid::distance_to_segment(
+                                        point,
+                                        route[i],
+                                        route[i + 1],
+                                    ),
+                                )
+                            })
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                        {
+                            let (a, b) = (route[index], route[index + 1]);
+                            let horizontal = smart_grid::segment_orientation(a, b)
+                                .unwrap_or_else(|| (b[0] - a[0]).abs() >= (b[1] - a[1]).abs());
+                            let handle = smart_grid::SegmentHandle {
+                                index,
+                                start: a,
+                                end: b,
+                                midpoint: [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
+                                horizontal,
+                                pinned: false,
+                            };
+                            self.begin_pin_segment(id, handle, point);
+                            return;
+                        }
+                    }
+                }
+                crate::scene::Route::Curved | crate::scene::Route::Straight => {
+                    let mut pts: Vec<Point> = conn
+                        .points
+                        .iter()
+                        .map(|p| [conn.x + p[0], conn.y + p[1]])
+                        .collect();
+                    if pts.len() < 2 {
+                        let drawn = geometry::arrow_points(&self.store.document, conn);
+                        if drawn.len() >= 2 {
+                            pts = vec![drawn[0], drawn[drawn.len() - 1]];
+                        }
+                    }
+                    if pts.len() >= 2 {
+                        // Reuse existing interior bend vertex if close, else insert a new one.
+                        let existing = (1..pts.len() - 1).find(|&i| {
+                            (pts[i][0] - point[0]).hypot(pts[i][1] - point[1]) * zoom <= 14.0
+                        });
+                        let index = if let Some(i) = existing {
+                            i
+                        } else {
+                            let seg = (0..pts.len() - 1)
+                                .min_by(|&a, &b| {
+                                    let da = smart_grid::distance_to_segment(point, pts[a], pts[a + 1]);
+                                    let db = smart_grid::distance_to_segment(point, pts[b], pts[b + 1]);
+                                    da.total_cmp(&db)
+                                })
+                                .unwrap_or(0);
+                            pts.insert(seg + 1, point);
+                            seg + 1
+                        };
+                        let before = self.store.document.clone();
+                        let edited_ids: HashSet<String> = HashSet::from([id.clone()]);
+                        let before_key = self.alloc_snapshot_key();
+                        let active =
+                            ActiveEdit::for_edited(&before, before_key, &edited_ids, &self.selected);
+                        self.gesture = Some(Gesture::BendConnector {
+                            before,
+                            active,
+                            id,
+                            points0: pts,
+                            index,
+                            origin: point,
+                            moved: false,
+                        });
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
         if let Some(id) = self.unlocked_hit(point[0], point[1]) {
             if mods.shift {
                 let group = self.resolve_click(id.clone());
@@ -1689,6 +1809,43 @@ impl AppState {
                             self.begin_connector_label_edit(id, label_end, text);
                             return;
                         }
+                    }
+                }
+                let target = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id);
+                let Some(target) = target else {
+                    return;
+                };
+                if matches!(target.kind.as_str(), "image" | "scene")
+                    || (target.kind == "freehand" && !target.closed)
+                {
+                    return;
+                }
+                if target.kind == "shape"
+                    && let Some(shape) = target.shape.as_ref()
+                    && shape.label_at == crate::packs::format::LabelAt::None
+                {
+                    if let Some(ir) = crate::geometry::interior_rect(target) {
+                        let box_frac = [
+                            (ir[0] / target.w.max(1.0)).clamp(0.0, 1.0),
+                            (ir[1] / target.h.max(1.0)).clamp(0.0, 1.0),
+                            (ir[2] / target.w.max(1.0)).clamp(0.05, 1.0),
+                            (ir[3] / target.h.max(1.0)).clamp(0.05, 1.0),
+                        ];
+                        let mut next = self.store.document.clone();
+                        if let Some(el) = next.elements.iter_mut().find(|e| e.id == id)
+                            && let Some(s) = el.shape.as_mut()
+                        {
+                            s.label_at = crate::packs::format::LabelAt::Inside;
+                            s.label_box = Some(box_frac);
+                        }
+                        self.commit(next);
+                    } else {
+                        return;
                     }
                 }
                 let value = self
@@ -2099,11 +2256,17 @@ impl AppState {
                 {
                     *moved = true;
                 }
+                let eff_step = if mods.alt { 0.0 } else { *step };
                 if let Some(route) =
-                    smart_grid::dragged_route(route0, *segment, *horizontal, *origin, point, *step)
+                    smart_grid::dragged_route(route0, *segment, *horizontal, *origin, point, eff_step)
                 {
                     let axis = usize::from(*horizontal);
-                    *shift = route[*segment][axis] - route0[*segment][axis];
+                    let shifted_idx = if route0.len() >= 4 && *segment >= 1 && *segment + 2 < route0.len() {
+                        *segment
+                    } else {
+                        *segment + 1
+                    };
+                    *shift = route[shifted_idx][axis] - route0[*segment][axis];
                     if let Some(e) = self
                         .store
                         .document
@@ -2112,6 +2275,32 @@ impl AppState {
                         .find(|e| &e.id == id)
                     {
                         smart_grid::write_route(e, &route);
+                    }
+                }
+            }
+            Some(Gesture::BendConnector {
+                id,
+                points0,
+                index,
+                origin,
+                moved,
+                ..
+            }) => {
+                let zoom = self.store.document.viewport.zoom;
+                if (point[0] - origin[0]).hypot(point[1] - origin[1]) * zoom > 2.0 {
+                    *moved = true;
+                }
+                if *moved && *index < points0.len() {
+                    let mut pts = points0.clone();
+                    pts[*index] = point;
+                    if let Some(e) = self
+                        .store
+                        .document
+                        .elements
+                        .iter_mut()
+                        .find(|e| &e.id == id)
+                    {
+                        smart_grid::write_route(e, &pts);
                     }
                 }
             }
@@ -2303,15 +2492,66 @@ impl AppState {
                     )
                     .or_else(|| smart_grid::segment_shifted_route(&route0, segment, shift))
                     .unwrap_or_else(|| route0.clone());
+                    let pin_index = if route0.len() >= 4 && segment >= 1 && segment + 2 < route0.len() {
+                        segment
+                    } else {
+                        segment + 1
+                    };
                     let mut after = std::mem::replace(&mut self.store.document, before);
-                    if segment + 1 < route.len()
+                    if pin_index + 1 < route.len()
                         && let Some(e) = after.elements.iter_mut().find(|e| e.id == id.as_str())
                     {
                         smart_grid::write_route(e, &route);
-                        e.style.pinned_segment = Some([route[segment], route[segment + 1]]);
+                        if e.style.smart_grid {
+                            e.style.pinned_segment = Some([route[pin_index], route[pin_index + 1]]);
+                        }
+                    }
+                    let is_smart = after
+                        .elements
+                        .iter()
+                        .find(|e| e.id == id.as_str())
+                        .is_some_and(|e| e.style.smart_grid);
+                    if self.commit(after) {
+                        self.status = if is_smart {
+                            "Segment pinned to grid · Ctrl+Z undo".into()
+                        } else {
+                            "Elbow adjusted · Ctrl+Z undo".into()
+                        };
+                    }
+                }
+            }
+            Some(Gesture::BendConnector {
+                before,
+                id,
+                points0,
+                index,
+                moved,
+                ..
+            }) => {
+                if drag.cancelled() || !moved {
+                    self.store.document = before;
+                } else {
+                    let mut after = std::mem::replace(&mut self.store.document, before);
+                    if index < points0.len()
+                        && let Some(e) = after.elements.iter_mut().find(|e| e.id == id.as_str())
+                    {
+                        let mut pts = points0;
+                        pts[index] = point;
+                        // Collapse redundant vertex if dragged back onto straight line between neighbors.
+                        if index >= 1 && index + 1 < pts.len() {
+                            let d = smart_grid::distance_to_segment(
+                                pts[index],
+                                pts[index - 1],
+                                pts[index + 1],
+                            );
+                            if d * after.viewport.zoom < 4.0 && pts.len() > 2 {
+                                pts.remove(index);
+                            }
+                        }
+                        smart_grid::write_route(e, &pts);
                     }
                     if self.commit(after) {
-                        self.status = "Segment pinned to grid · Ctrl+Z undo".into();
+                        self.status = "Arrow bent · Ctrl+Z undo".into();
                     }
                 }
             }
@@ -3107,6 +3347,7 @@ impl AppState {
             | Gesture::Resize { before, .. }
             | Gesture::Rotate { before, .. }
             | Gesture::PinSegment { before, .. }
+            | Gesture::BendConnector { before, .. }
             | Gesture::ConnectorPoint { before, .. }
             | Gesture::DiagramNode { before, .. }
             | Gesture::SequenceMessage { before, .. }
@@ -3762,6 +4003,7 @@ impl AppState {
             | Some(Gesture::DiagramNode { active, .. })
             | Some(Gesture::SequenceMessage { active, .. })
             | Some(Gesture::PinSegment { active, .. })
+            | Some(Gesture::BendConnector { active, .. })
             | Some(Gesture::ShapeDrag { active, .. }) => Some(ActiveManipulation {
                 affected_set: &active.affected_set,
                 sel_bounds: &active.sel_bounds,
@@ -3791,6 +4033,7 @@ impl AppState {
             | Some(Gesture::DiagramNode { before, active, .. })
             | Some(Gesture::SequenceMessage { before, active, .. })
             | Some(Gesture::PinSegment { before, active, .. })
+            | Some(Gesture::BendConnector { before, active, .. })
             | Some(Gesture::ShapeDrag { before, active, .. }) => Some(ActiveEditView {
                 before,
                 before_key: active.before_key,
@@ -4002,8 +4245,14 @@ impl AppState {
         e.style.clearance = self.defaults.clearance;
         e.style.avoid_crossings = self.defaults.avoid_crossings;
         e.style.line_jump = self.defaults.line_jump;
-        e.style.arrow_start = self.defaults.arrow_start;
-        e.style.arrow_end = self.defaults.arrow_end;
+        e.style.flow = self.defaults.flow.clone();
+        if kind == "line" {
+            e.style.arrow_start = self.defaults.line_arrow_start;
+            e.style.arrow_end = self.defaults.line_arrow_end;
+        } else {
+            e.style.arrow_start = self.defaults.arrow_start;
+            e.style.arrow_end = self.defaults.arrow_end;
+        }
         // An explicit relationship choice wins; otherwise a connector started on a placed pack
         // shape takes that shape's default relationship (a state → transition, an actor →
         // association, a note → dependency).
@@ -4169,25 +4418,46 @@ fn attached_end(
         1.0
     };
     let radius = 12.0 / zoom;
-    if !alt && let Some(hit) = crate::ports::nearest(document, raw, radius, other) {
+    if !alt && let Some((hit, is_explicit)) = crate::ports::nearest_effective(document, raw, radius, other) {
         return ConnectorAttach {
             at: hit.point,
             id: Some(hit.target),
-            port: Some(hit.name),
+            port: is_explicit.then_some(hit.name),
             anchor: Some(crate::scene::Anchor::At(hit.at)),
         };
     }
     let id = document
         .bindable_near(raw[0], raw[1], radius)
         .filter(|id| Some(id.as_str()) != other);
-    let anchor = id
-        .as_deref()
-        .and_then(|id| anchor_at_impl(document, id, raw, false));
+    if let Some(ref tid) = id
+        && let Some(target) = document.elements.iter().find(|e| e.id == *tid)
+    {
+        if let Some(special) = anchor_at_impl(document, tid, raw, false) {
+            return ConnectorAttach {
+                at: raw,
+                id,
+                port: None,
+                anchor: Some(special),
+            };
+        }
+        // Alt-drag or border drop projects smoothly onto the exact perimeter as an explicit anchor;
+        // dropping deep inside the core leaves anchor=None ("Auto" dynamic side selection).
+        let (frac, world) = crate::ports::project_perimeter_anchor(target, raw);
+        let dist_to_edge = (raw[0] - world[0]).hypot(raw[1] - world[1]);
+        if alt || dist_to_edge <= radius.max(14.0 / zoom) {
+            return ConnectorAttach {
+                at: world,
+                id,
+                port: None,
+                anchor: Some(crate::scene::Anchor::At(frac)),
+            };
+        }
+    }
     ConnectorAttach {
         at: raw,
         id,
         port: None,
-        anchor,
+        anchor: None,
     }
 }
 
@@ -4216,6 +4486,7 @@ fn apply_connector_end(document: &mut Document, id: &str, end: bool, raw: Point,
             bindings.start_anchor = attach.anchor;
             bindings.start_port = attach.port;
         }
+        e.style.pinned_segment = None;
     }
 }
 

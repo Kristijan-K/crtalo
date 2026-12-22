@@ -1163,12 +1163,12 @@ impl AppState {
         Ok(elements)
     }
 
-    /// Inserts a bar chart at the centre of the view, selects it and opens its editor on the data.
+    /// Inserts a bar chart at the pointer, selects it and opens its editor on the data.
     pub fn insert_chart(&mut self) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let [x, y] = self.screen_to_world(self.canvas_size[0] * 0.5, self.canvas_size[1] * 0.5);
+        let [x, y] = self.cursor_world();
         let mut e = Element::new("chart", x, y);
         e.author = Some(Author::User);
         let id = e.id.clone();

@@ -182,7 +182,6 @@ pub fn expand_with_theme(
         let mut style = e.style.clone();
         style.corner_radius = 0.0;
         style.flow = None;
-        style.fill_angle = None;
         let multiplier = part.width.unwrap_or(1.0);
         match part.paint {
             Paint::Outline => {

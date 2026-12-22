@@ -302,6 +302,15 @@ struct HeadlessReplay {
     seconds: Cell<f32>,
 }
 
+/// A shape/stencil armed from the Elements/Shapes drawer for repeated click-to-place until Esc.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArmedStencil {
+    pub pack: String,
+    pub id: String,
+    pub name: String,
+    pub size: [f32; 2],
+}
+
 pub struct AppState {
     pub store: Store,
     /// The live camera the interactive editor drives: the pan, zoom and drag offsets that move
@@ -605,6 +614,8 @@ pub struct AppState {
     fit_pending: bool,
     /// A connector whose first click was made and whose second is awaited. See gesture.rs.
     pending_connector: Option<gesture::PendingConnector>,
+    /// A shape/stencil armed from the Elements drawer for click-to-place (stays armed until Esc).
+    pub armed_stencil: Option<ArmedStencil>,
     /// World-space neighbour-snap guide lines to draw while a selection is being dragged.
     pub snap_guides: Vec<[f32; 4]>,
     /// A fading laser trail: world point and when it was drawn. Never saved.
@@ -999,6 +1010,7 @@ impl AppState {
             fits_opened_drawings: fits,
             fit_pending,
             pending_connector: None,
+            armed_stencil: None,
             snap_guides: Vec::new(),
             laser_trail: Vec::new(),
             flow: Box::default(),
@@ -1021,6 +1033,9 @@ impl AppState {
             rx,
         };
         annotate::start(&mut state);
+        if !state.snapshot_only && !state.canvas_only && !cfg!(test) {
+            state.defaults.apply_saved(&state.settings.arrow_defaults);
+        }
         if let Some(path) = state.file.clone().filter(|_| !state.snapshot_only) {
             state.remember_recent(&path);
         }
@@ -1249,6 +1264,33 @@ impl AppState {
         Some(self.store.cache_key())
     }
 
+    pub fn cancel_armed_stencil(&mut self) -> bool {
+        self.armed_stencil.take().is_some()
+    }
+
+    pub fn has_placement_preview(&self) -> bool {
+        self.armed_stencil.is_some()
+            || self.tool.shape_kind().is_some()
+            || matches!(self.gesture, Some(Gesture::ShapeDrop { .. }))
+    }
+
+    pub fn shape_drop_preview(&self) -> Option<(&str, &str, [f32; 2])> {
+        match &self.gesture {
+            Some(Gesture::ShapeDrop { pack, id, at }) => Some((pack.as_str(), id.as_str(), *at)),
+            _ => None,
+        }
+    }
+
+    pub fn placement_cursor(&self) -> Option<rune::Cursor> {
+        if let Some(c) = self.pan_cursor() {
+            return Some(c);
+        }
+        if self.armed_stencil.is_some() || self.tool.shape_kind().is_some() {
+            return Some(rune::Cursor::Crosshair);
+        }
+        None
+    }
+
     /// Whether the overlays and chrome are free of anything that places itself from the live
     /// viewport or the live document, so a deferred view rebuilds them exactly where they already
     /// are. Rune's debug `live_only` self-check re-runs the view and compares the tree.
@@ -1259,6 +1301,7 @@ impl AppState {
             && self.popover.is_none()
             && self.context_menu.is_none()
             && !self.connector_pending()
+            && !self.has_placement_preview()
             && self.laser_trail.is_empty()
             // The floating bars and the chart tooltip place themselves with `world_to_screen`,
             // so a deferred view would leave them behind; they are hidden while moving or panning.

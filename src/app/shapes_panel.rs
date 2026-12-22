@@ -817,8 +817,32 @@ impl AppState {
         if self.shapes_panel.replace_mode {
             self.replace_selection_with_stencil(pack, id);
         } else {
-            self.insert_stencil_at_view_centre(pack, id);
+            self.arm_stencil(pack, id);
         }
+    }
+
+    /// Arms a stencil for repeated click-to-place on the canvas until Esc.
+    pub fn arm_stencil(&mut self, pack: &str, id: &str) {
+        self.ensure_shapes_registry();
+        let meta = {
+            let reg = self.shapes_registry.borrow();
+            let reg = reg.as_ref().expect("registry loaded");
+            reg.shape(pack, id)
+                .filter(|(_, s)| s.kind != ShapeType::Component)
+                .map(|(_, s)| (s.name.clone(), s.size))
+        };
+        let Some((name, size)) = meta else {
+            self.insert_stencil_at_view_centre(pack, id);
+            return;
+        };
+        self.armed_stencil = Some(super::ArmedStencil {
+            pack: pack.to_owned(),
+            id: id.to_owned(),
+            name: name.clone(),
+            size,
+        });
+        self.popover = None;
+        self.status = format!("Click on canvas to place {name} · Esc to stop");
     }
 
     /// Inserts a Mermaid `sequenceDiagram` starter block at the cursor world position.

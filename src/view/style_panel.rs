@@ -47,6 +47,7 @@ const AREA_KINDS: &[&str] = &[
     "code",
     "markdown",
     "shape",
+    "uml_class",
     "ui_button",
     "ui_input",
     "ui_card",
@@ -61,6 +62,7 @@ const RADIUS_KINDS: &[&str] = &[
     "table",
     "code",
     "markdown",
+    "uml_class",
     "ui_button",
     "ui_input",
     "ui_card",
@@ -1219,22 +1221,27 @@ struct Wanted {
 fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
     if !kinds.is_empty() {
         let freehand = kinds.iter().any(|k| k == "freehand");
-        let hand_area = kinds.iter().any(|k| {
-            AREA_KINDS.contains(&k.as_str()) && !matches!(k.as_str(), "lane" | "database")
-        });
+        let closed_freehand = s
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| s.selected.contains(&e.id) && e.kind == "freehand" && e.closed);
+        let hand_area = kinds.iter().any(|k| AREA_KINDS.contains(&k.as_str()) && k != "lane");
         let textured_area = kinds
             .iter()
             .any(|k| AREA_KINDS.contains(&k.as_str()) && k != "lane");
         let connector = applies(kinds, LINE_KINDS);
+        let area = applies(kinds, AREA_KINDS) || closed_freehand;
         return Some(Wanted {
-            fill: applies(kinds, AREA_KINDS),
+            fill: area,
             brush: freehand,
             smooth: freehand,
             hand: freehand || hand_area,
-            fill_style: textured_area,
+            fill_style: textured_area || closed_freehand,
             text: applies(kinds, TEXT_KINDS),
-            label: applies(kinds, AREA_KINDS),
-            dash: textured_area || connector,
+            label: area,
+            dash: textured_area || connector || closed_freehand,
             arrows: connector,
             connector,
             radius: applies(kinds, RADIUS_KINDS),
@@ -2364,11 +2371,11 @@ mod tests {
         assert_eq!(style.line_jump, LineJump::Bridge);
         assert_eq!(style.corner_radius, 8.0);
         assert!(
-            !rt.state.defaults.smart_grid,
-            "a Select-tool edit stays on the selection, not the next connector"
+            rt.state.defaults.smart_grid,
+            "editing a selected connector remembers the last arrow type in defaults"
         );
-        assert_eq!(rt.state.defaults.route, Route::Straight);
-        assert_eq!(rt.state.defaults.line_jump, LineJump::None);
+        assert_eq!(rt.state.defaults.route, Route::Elbow);
+        assert_eq!(rt.state.defaults.line_jump, LineJump::Bridge);
     }
 
     #[test]

@@ -228,7 +228,7 @@ impl AppState {
         }
     }
 
-    /// Inserts a timeline at the centre of the view, selects it and opens its source to edit.
+    /// Inserts a timeline at the pointer, selects it and opens its source to edit.
     pub fn insert_timeline(&mut self) {
         self.insert_timeline_with_counts(3, 2);
     }
@@ -243,7 +243,7 @@ impl AppState {
         {
             return;
         }
-        let [x, y] = self.screen_to_world(self.canvas_size[0] * 0.5, self.canvas_size[1] * 0.5);
+        let [x, y] = self.cursor_world();
         let mut e = crate::scene::Element::new("timeline", x, y);
         if (lanes, tracks) != (3, 2) {
             let mut source = String::from("timeline\n");
@@ -340,12 +340,33 @@ impl AppState {
         {
             return;
         }
-        let [x, y] = self.cursor_world();
+        let [mut x, mut y] = self.cursor_world();
         let mut e = self.defaults.element("table", x, y);
         e.w = (columns as f32 * 120.0).max(360.0);
         e.h = (rows as f32 * 34.0).max(160.0);
+        // If a single container shape with usable interior space is selected, fit the table
+        // cleanly inside its interior rect and adopt it as a child.
+        let mut host_id = None;
+        if let [sel_id] = self.selected.as_slice()
+            && let Some(host) = self.store.document.elements.iter().find(|h| h.id == *sel_id)
+            && let Some(ir) = crate::geometry::interior_rect(host)
+        {
+            let pad = 8.0_f32.min(ir[2] * 0.06).min(ir[3] * 0.06);
+            let avail_w = (ir[2] - 2.0 * pad).max(40.0);
+            let avail_h = (ir[3] - 2.0 * pad).max(24.0);
+            if e.w > avail_w {
+                e.w = avail_w;
+            }
+            if e.h > avail_h {
+                e.h = avail_h;
+            }
+            x = host.x + ir[0] + ir[2] * 0.5;
+            y = host.y + ir[1] + ir[3] * 0.5;
+            host_id = Some(host.id.clone());
+        }
         e.x = x - e.w / 2.0;
         e.y = y - e.h / 2.0;
+        e.parent = host_id;
         let mut cells = vec![vec![String::new(); columns]; rows];
         for (i, header) in cells[0].iter_mut().enumerate() {
             *header = format!("Column {}", i + 1);
@@ -355,19 +376,21 @@ impl AppState {
         let id = e.id.clone();
         let mut next = self.store.document.clone();
         next.elements.push(e);
-        crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
+        if next.elements.last().is_some_and(|el| el.parent.is_none()) {
+            crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
+        }
         if self.commit(next) {
             self.selected = vec![id];
             self.tool = Tool::Select;
         }
     }
 
-    /// Inserts a Markdown note in the middle of the window and opens its source for editing.
+    /// Inserts a Markdown note at the pointer and opens its source for editing.
     pub fn insert_markdown(&mut self) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let [x, y] = self.screen_to_world(self.canvas_size[0] / 2.0, self.canvas_size[1] / 2.0);
+        let [x, y] = self.cursor_world();
         let source = "# Title\n\nWrite **markdown** here.".to_owned();
         let mut e = self.defaults.element("markdown", x, y);
         e.markdown = Some(crate::scene::MarkdownData {
@@ -639,11 +662,26 @@ impl AppState {
     }
 
     pub fn delete_selected(&mut self) {
+        self.delete_selected_inner(true);
+    }
+
+    /// Deletes only the selected outer container elements, detaching any contained children so
+    /// they stay on the canvas (bound to `Shift+Delete` / `Shift+Backspace`).
+    pub fn delete_selected_shell_only(&mut self) {
+        self.delete_selected_inner(false);
+    }
+
+    fn delete_selected_inner(&mut self, include_descendants: bool) {
         if self.selected.is_empty() || self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
         let mut next = self.store.document.clone();
-        let marks = super::annotate::with_marks(&self.store.document, &self.selected);
+        let base = if include_descendants {
+            super::selection::with_descendants(&self.store.document, &self.selected)
+        } else {
+            self.selected.clone()
+        };
+        let marks = super::annotate::with_marks(&self.store.document, &base);
         let ids = super::annotate::with_pins(&self.store.document, &marks);
         let deleted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
         if let Err(error) = crate::chart_source::check_unlinks(&self.store.document, &deleted) {
@@ -652,6 +690,11 @@ impl AppState {
         }
         next.elements.retain(|e| !ids.contains(&e.id));
         for e in &mut next.elements {
+            if let Some(parent) = e.parent.as_deref()
+                && deleted.contains(parent)
+            {
+                e.parent = None;
+            }
             if let Err(error) = crate::scene::detach_deleted(&self.store.document, e, &deleted) {
                 self.error = Some(error);
                 return;

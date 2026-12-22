@@ -2729,6 +2729,217 @@ fn contains(e: &Element, p: Point, margin: f32) -> bool {
     }
 }
 
+/// Whether world point `p` falls inside `e`'s unrotated outline (inverse-rotated by `-e.rotation`).
+/// Uses exact geometry for ellipses, diamonds, pack shape outlines, and closed freehand shapes.
+pub fn point_inside_shape_outline(e: &Element, p: Point) -> bool {
+    if e.w <= 0.0 || e.h <= 0.0 {
+        return false;
+    }
+    let c = centre(e);
+    let local = if e.rotation == 0.0 {
+        p
+    } else {
+        rotate(p, c, -e.rotation)
+    };
+    if (e.kind == "shape" || (e.kind == "frame" && e.shape.is_some()))
+        && let Some((rings, rule)) = crate::shape::outline_rings(e)
+    {
+        let q = [local[0] - e.x, local[1] - e.y];
+        let sum: i32 = rings.iter().map(|ring| winding(q, ring)).sum();
+        return match rule {
+            crate::packs::format::FillRule::NonZero => sum != 0,
+            crate::packs::format::FillRule::EvenOdd => sum % 2 != 0,
+        };
+    }
+    if e.kind == "freehand" && e.closed {
+        let poly = outline(e, 1.5);
+        if poly.len() >= 3 {
+            return winding(local, &poly) != 0;
+        }
+        return false;
+    }
+    let (rx, ry) = (e.w / 2.0, e.h / 2.0);
+    match e.kind.as_str() {
+        "ellipse" => {
+            let dx = (local[0] - c[0]) / rx;
+            let dy = (local[1] - c[1]) / ry;
+            dx * dx + dy * dy <= 1.001
+        }
+        "diamond" => (local[0] - c[0]).abs() / rx + (local[1] - c[1]).abs() / ry <= 1.001,
+        _ => {
+            local[0] >= e.x
+                && local[0] <= e.x + e.w
+                && local[1] >= e.y
+                && local[1] <= e.y + e.h
+        }
+    }
+}
+
+/// Computes the largest axis-aligned rectangle `[x, y, w, h]` inside a boolean grid
+/// using the classic histogram-stack algorithm. Returns cell coordinates `(c0, r0, c1, r1)`
+/// inclusive-exclusive.
+fn largest_grid_rect(grid: &[bool], cols: usize, rows: usize) -> Option<(usize, usize, usize, usize)> {
+    let mut heights = vec![0usize; cols];
+    let mut best_area = 0usize;
+    let mut best = None;
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(cols);
+    for r in 0..rows {
+        for c in 0..cols {
+            heights[c] = if grid[r * cols + c] { heights[c] + 1 } else { 0 };
+        }
+        stack.clear();
+        for c in 0..=cols {
+            let h = if c < cols { heights[c] } else { 0 };
+            let mut start = c;
+            while let Some(&(prev_c, prev_h)) = stack.last() {
+                if prev_h <= h {
+                    break;
+                }
+                stack.pop();
+                let area = prev_h * (c - prev_c);
+                if area > best_area {
+                    best_area = area;
+                    best = Some((prev_c, r + 1 - prev_h, c, r + 1));
+                }
+                start = prev_c;
+            }
+            stack.push((start, h));
+        }
+    }
+    best
+}
+
+/// Canonical safe interior rectangle `[x, y, w, h]` in element-local (unrotated, top-left origin)
+/// coordinates for shapes that enclose usable rectangular space for text, tables, or child items.
+/// Returns `None` for connectors, bare text, images, thin bars, stick figures, or shapes too small.
+pub fn interior_rect(e: &Element) -> Option<[f32; 4]> {
+    if e.hidden || !e.w.is_finite() || !e.h.is_finite() || e.w < 44.0 || e.h < 24.0 {
+        return None;
+    }
+    let (w, h) = (e.w, e.h);
+    let pad = 6.0_f32.min(w * 0.08).min(h * 0.08);
+    let raw = match e.kind.as_str() {
+        "rect" | "sticky" | "frame" | "ui_card" | "ui_modal" | "ui_navbar" | "ui_button"
+        | "ui_input" => {
+            if e.shape.is_some() {
+                shape_interior_rect(e)?
+            } else {
+                [pad, pad, (w - 2.0 * pad).max(0.0), (h - 2.0 * pad).max(0.0)]
+            }
+        }
+        "lane" => {
+            let vertical = e
+                .lane
+                .as_ref()
+                .is_some_and(|l| l.orientation == crate::scene::LaneOrientation::Vertical);
+            if vertical {
+                let top = h.min(40.0) + pad;
+                [pad, top, (w - 2.0 * pad).max(0.0), (h - top - pad).max(0.0)]
+            } else {
+                let left = w.min(112.0) + pad;
+                [
+                    left,
+                    pad,
+                    (w - left - pad).max(0.0),
+                    (h - 2.0 * pad).max(0.0),
+                ]
+            }
+        }
+        "ellipse" => [0.15 * w, 0.15 * h, 0.70 * w, 0.70 * h],
+        "diamond" => [0.25 * w, 0.25 * h, 0.50 * w, 0.50 * h],
+        "database" => {
+            let cap = (h / 5.0).clamp(1.0, 18.0);
+            let top = cap * 1.35;
+            let bot = cap * 0.65;
+            [pad, top, (w - 2.0 * pad).max(0.0), (h - top - bot).max(0.0)]
+        }
+        "shape" => shape_interior_rect(e)?,
+        "freehand" if e.closed => {
+            let poly = outline(e, 2.0);
+            if poly.len() < 3 {
+                return None;
+            }
+            const N: usize = 16;
+            let mut grid = [false; N * N];
+            for r in 0..N {
+                let fy = (r as f32 + 0.5) / N as f32;
+                for c in 0..N {
+                    let fx = (c as f32 + 0.5) / N as f32;
+                    let pt = [e.x + fx * w, e.y + fy * h];
+                    grid[r * N + c] = winding(pt, &poly) != 0;
+                }
+            }
+            let (c0, r0, c1, r1) = largest_grid_rect(&grid, N, N)?;
+            let frac_area = ((c1 - c0) * (r1 - r0)) as f32 / (N * N) as f32;
+            if frac_area < 0.22 {
+                return None;
+            }
+            [
+                (c0 as f32 / N as f32) * w,
+                (r0 as f32 / N as f32) * h,
+                ((c1 - c0) as f32 / N as f32) * w,
+                ((r1 - r0) as f32 / N as f32) * h,
+            ]
+        }
+        _ => return None,
+    };
+    if raw[2] < 32.0 || raw[3] < 18.0 {
+        return None;
+    }
+    Some(raw)
+}
+
+fn shape_interior_rect(e: &Element) -> Option<[f32; 4]> {
+    let shape = e.shape.as_ref()?;
+    let (w, h) = (e.w, e.h);
+    // If the shape defines a top header label_box (e.g. network/boundary, uml/package,
+    // uml/system-boundary), reserve the body below the header strip for contained elements.
+    if let Some([bx, by, bw, bh]) = shape.label_box
+        && shape.label_at == crate::packs::format::LabelAt::Inside
+        && by <= 0.16
+        && by + bh <= 0.40
+        && bw >= 0.45
+    {
+        let pad = 6.0_f32.min(w * 0.06).min(h * 0.06);
+        let top = (by + bh) * h + pad * 0.5;
+        let rect = [
+            (bx * w).max(pad),
+            top,
+            (w - 2.0 * (bx * w).max(pad)).max(0.0),
+            (h - top - pad).max(0.0),
+        ];
+        if rect[2] >= 32.0 && rect[3] >= 18.0 {
+            return Some(rect);
+        }
+    }
+    let (rings, rule) = crate::shape::outline_rings(e)?;
+    const N: usize = 16;
+    let mut grid = [false; N * N];
+    for r in 0..N {
+        let fy = (r as f32 + 0.5) / N as f32;
+        for c in 0..N {
+            let fx = (c as f32 + 0.5) / N as f32;
+            let q = [fx * w, fy * h];
+            let sum: i32 = rings.iter().map(|ring| winding(q, ring)).sum();
+            grid[r * N + c] = match rule {
+                crate::packs::format::FillRule::NonZero => sum != 0,
+                crate::packs::format::FillRule::EvenOdd => sum % 2 != 0,
+            };
+        }
+    }
+    let (c0, r0, c1, r1) = largest_grid_rect(&grid, N, N)?;
+    let frac_area = ((c1 - c0) * (r1 - r0)) as f32 / (N * N) as f32;
+    if frac_area < 0.22 {
+        return None;
+    }
+    Some([
+        (c0 as f32 / N as f32) * w,
+        (r0 as f32 / N as f32) * h,
+        ((c1 - c0) as f32 / N as f32) * w,
+        ((r1 - r0) as f32 / N as f32) * h,
+    ])
+}
+
 /// The smallest distance from a point to a closed ring of points.
 fn ring_distance(p: Point, ring: &[Point]) -> f32 {
     if ring.len() < 2 {

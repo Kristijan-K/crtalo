@@ -141,16 +141,14 @@ fn label_place(
         if let Some(placed) = typeset::place_on_line_text(target, content, middle) {
             return ([0.0, 0.0], placed, theme.label(target));
         }
+    } else if let Some(shape) = target.shape.as_ref() {
+        return shape_label_place(target, shape, content, theme);
     } else if target.kind == "frame" {
         let placed = render::frame_title_place(target, content);
         return (origin, placed, render::frame_title_color(target, theme));
     } else if target.kind == "lane" {
         let placed = render::lane_title_place(target, content);
         return (origin, placed, render::lane_title_color(target, theme));
-    } else if target.kind == "shape"
-        && let Some(shape) = target.shape.as_ref()
-    {
-        return shape_label_place(target, shape, content, theme);
     } else if let Some(placed) = typeset::place_text(target, content) {
         return (origin, placed, theme.label(target));
     }

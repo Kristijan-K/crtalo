@@ -149,6 +149,52 @@ pub struct Settings {
     /// stays small in every state and async future that carries it.
     #[serde(default)]
     pub voice: Box<VoiceSettings>,
+    /// Last-used connector/arrow defaults remembered across sessions.
+    #[serde(default)]
+    pub arrow_defaults: SavedArrowDefaults,
+}
+
+/// Persisted connector & arrow style defaults, remembered across tool switches and restarts.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SavedArrowDefaults {
+    pub route: crate::scene::Route,
+    pub smart_grid: bool,
+    pub corner_radius: f32,
+    pub dash: crate::scene::Dash,
+    pub line_jump: crate::scene::LineJump,
+    pub avoid_crossings: bool,
+    pub grid_step: f32,
+    pub line_spacing: f32,
+    pub clearance: f32,
+    pub stroke_width: f32,
+    pub arrow_start: Option<crate::scene::Arrowhead>,
+    pub arrow_end: Option<crate::scene::Arrowhead>,
+    pub relation: Option<crate::scene::Relation>,
+    pub line_arrow_start: Option<crate::scene::Arrowhead>,
+    pub line_arrow_end: Option<crate::scene::Arrowhead>,
+}
+
+impl Default for SavedArrowDefaults {
+    fn default() -> Self {
+        Self {
+            route: crate::scene::Route::Straight,
+            smart_grid: false,
+            corner_radius: crate::scene::DEFAULT_ELBOW_CORNER_RADIUS,
+            dash: crate::scene::Dash::Solid,
+            line_jump: crate::scene::LineJump::None,
+            avoid_crossings: true,
+            grid_step: crate::scene::DEFAULT_GRID_STEP,
+            line_spacing: crate::scene::DEFAULT_LINE_SPACING,
+            clearance: crate::scene::DEFAULT_CLEARANCE,
+            stroke_width: 1.5,
+            arrow_start: None,
+            arrow_end: None,
+            relation: None,
+            line_arrow_start: None,
+            line_arrow_end: None,
+        }
+    }
 }
 
 /// Voice settings for narrated videos, remembered per machine.
@@ -256,6 +302,7 @@ impl Default for Settings {
             project_scan_enabled: true,
             project_scan_roots: default_scan_roots(),
             voice: Box::default(),
+            arrow_defaults: SavedArrowDefaults::default(),
         }
     }
 }

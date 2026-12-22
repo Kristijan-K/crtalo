@@ -3,7 +3,7 @@ use super::text::{self, Placed, Type};
 use super::{Local, Theme, shapes};
 use crate::assets::Picture;
 use crate::geometry::{self, FRAME_TITLE, TITLE_BAR};
-use crate::scene::{Align, Dash, Element, Font, LaneOrientation, MarkdownData};
+use crate::scene::{Align, Dash, Element, FillStyle, Font, LaneOrientation, MarkdownData};
 use rune::tok::{Family, TextStyle};
 use rune::{Color, El, LineCap, Shape, canvas, el, rich, text as label};
 use rune_kit::syntax::{self, SyntaxTheme};
@@ -43,10 +43,17 @@ pub fn elevation(local: &Local, e: &Element) -> Option<El> {
 
 pub fn sticky(local: &Local, e: &Element, theme: &Theme) -> El {
     let z = local.zoom;
-    let mut note = card(local, e)
-        .fill(theme.fill(e))
-        .shadow(2.0 * z, 8.0 * z, Color::BLACK.alpha(0.16))
-        .shadow(0.5 * z, 1.5 * z, Color::BLACK.alpha(0.12));
+    let fill = if e.style.fill_style == FillStyle::None {
+        Color::TRANSPARENT
+    } else {
+        theme.fill(e)
+    };
+    let mut note = card(local, e).fill(fill);
+    if fill.a > 0.01 {
+        note = note
+            .shadow(2.0 * z, 8.0 * z, Color::BLACK.alpha(0.16))
+            .shadow(0.5 * z, 1.5 * z, Color::BLACK.alpha(0.12));
+    }
     let ink = theme.color(&e.style.stroke);
     if let Some(lw) = shapes::line_width(e, z).filter(|_| ink.a > 0.0) {
         note = note.border(lw, ink);
@@ -68,7 +75,12 @@ pub fn sticky(local: &Local, e: &Element, theme: &Theme) -> El {
 
 pub fn frame(local: &Local, e: &Element, theme: &Theme) -> El {
     let z = local.zoom;
-    let mut out = card(local, e).fill(theme.fill(e));
+    let fill = if e.style.fill_style == FillStyle::None {
+        Color::TRANSPARENT
+    } else {
+        theme.fill(e)
+    };
+    let mut out = card(local, e).fill(fill);
     let mut ink = theme.color(&e.style.stroke);
     if e.style.stroke == "auto" {
         ink = ink.alpha(0.35);
@@ -216,8 +228,13 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     let (w, h) = (e.w * z, e.h * z);
     let line = theme.table_rule(e);
     let header = theme.table_header(e);
+    let body_fill = if e.style.fill_style == FillStyle::None {
+        Color::TRANSPARENT
+    } else {
+        theme.panel
+    };
     let mut out = card(local, e)
-        .fill(theme.panel)
+        .fill(body_fill)
         .clip_rounded(e.style.corner_radius * z);
     let header_rows = usize::from(table.header && !table.rows.is_empty());
     if header_rows > 0 && header.a > 0.0 {
@@ -546,7 +563,9 @@ pub fn markdown(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     let md = e.markdown.as_ref()?;
     let dark = markdown_dark(e, theme);
     let look = code_theme_for(theme, Some(dark));
-    let card_fill = if e.style.fill == "auto" {
+    let card_fill = if e.style.fill_style == FillStyle::None {
+        Color::TRANSPARENT
+    } else if e.style.fill == "auto" {
         look.card
     } else {
         theme.color(&e.style.fill)
@@ -674,7 +693,9 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
         Some(name) => name == "dark",
         None => theme.dark,
     };
-    let card_fill = if e.style.fill == "auto" {
+    let card_fill = if e.style.fill_style == FillStyle::None {
+        Color::TRANSPARENT
+    } else if e.style.fill == "auto" {
         code_theme_for(theme, Some(app_dark)).card
     } else {
         theme.color(&e.style.fill)

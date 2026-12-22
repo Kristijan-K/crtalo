@@ -492,6 +492,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             let needs_redraw_base = panned
                 || ended_pan
                 || s.connector_pending()
+                || s.has_placement_preview()
                 || s.chart_tooltip_shown()
                 || !s.laser_trail.is_empty();
             let hint_was_shown = !needs_redraw_base && s.segment_hint_shown();
@@ -568,8 +569,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             s.paste_files(files, at);
         });
 
-    // Space held shows a hand over the canvas, closed while a pan drag holds it.
-    if let Some(cursor) = s.pan_cursor() {
+    // Space held shows a hand over the canvas; armed shape tools / stencils show a crosshair.
+    if let Some(cursor) = s.placement_cursor() {
         root = root.cursor(cursor);
     }
     // The canvas follows its paper, which need not match the app's theme.

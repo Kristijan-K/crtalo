@@ -284,7 +284,9 @@ impl Theme {
 
     /// Header background fill for a table element.
     pub fn table_header(&self, e: &Element) -> Color {
-        if e.style.fill == "auto" {
+        if e.style.fill_style == FillStyle::None {
+            Color::TRANSPARENT
+        } else if e.style.fill == "auto" {
             self.wash
         } else {
             self.color(&e.style.fill)
@@ -315,7 +317,9 @@ impl Theme {
 
     /// Header band fill for a swimlane element.
     pub fn lane_band(&self, e: &Element) -> Color {
-        if e.style.fill == "auto" {
+        if e.style.fill_style == FillStyle::None {
+            Color::TRANSPARENT
+        } else if e.style.fill == "auto" {
             self.wash
         } else {
             self.color(&e.style.fill)
