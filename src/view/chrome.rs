@@ -219,13 +219,6 @@ pub(super) fn chrome(
                                 .on_press(|s: &mut AppState| s.layers_panel = !s.layers_panel),
                         )
                         .child(
-                            chrome_button(p, "Projects", s.projects_panel.open)
-                                .key("projects-toggle")
-                                .label("Crtalo projects explorer")
-                                .help("Projects — folders holding .crtalo/drawings, with their drawings")
-                                .on_press(|s: &mut AppState| s.toggle_projects_panel()),
-                        )
-                        .child(
                             chrome_button(p, "Map", minimap_shown)
                                 .key("minimap-toggle")
                                 .help(shortcut_label("Minimap (Alt+M)"))
@@ -303,7 +296,7 @@ fn nav_divider(p: &Palette) -> El {
 
 pub(super) fn status(mut root: El, s: &AppState, w: f32, minimap_shown: bool, p: &Palette) -> El {
     let right = if minimap_shown { 236.0 } else { 20.0 };
-    let nav_reserve = (390.0 * p.scale).round().max(310.0);
+    let nav_reserve = (330.0 * p.scale).round().max(270.0);
     let max_w = (w - right - nav_reserve).max(100.0);
     let gap = p.sp(8.0).max(4.0);
     let status = if s.room_working_jobs() > 0 {

@@ -275,7 +275,7 @@ impl AppState {
         }
         if self.modal == Modal::Files
             && let Some(dialog) = &mut self.files
-            && dialog.external_mode
+            && dialog.view == super::files::FilesView::External
         {
             let text = content.text().trim();
             if !text.is_empty() {

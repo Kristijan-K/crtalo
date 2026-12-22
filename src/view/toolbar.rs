@@ -1309,6 +1309,7 @@ fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>,
 pub(super) fn file_menu(
     p: &Palette,
     scenes: bool,
+    has_file: bool,
     previews: &[Preview],
     thumbs: Option<&Assets>,
     w: f32,
@@ -1327,16 +1328,10 @@ pub(super) fn file_menu(
                 s.new_document();
             }),
         )
-        .child(item("menu-open", "Open", "Ctrl+O").on_press(
+        .child(item("menu-open", "Open…", "Ctrl+O").on_press(
             |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;
                 s.open_file(tx);
-            },
-        ))
-        .child(item("menu-open-external", "Open external…", "").on_press(
-            |s: &mut AppState, tx: &mut rune::Tx| {
-                s.popover = None;
-                s.open_external_dialog(tx);
             },
         ))
         .child(
@@ -1377,7 +1372,7 @@ pub(super) fn file_menu(
         }
         body = body.child(el().h(1.0).fill(p.border));
     }
-    let body = body
+    let mut body = body
         .child(
             item("menu-save", "Save", "Ctrl+S").on_press(|s: &mut AppState| {
                 s.popover = None;
@@ -1389,7 +1384,16 @@ pub(super) fn file_menu(
                 s.popover = None;
                 s.save_as(tx);
             },
-        ))
+        ));
+    if has_file {
+        body = body.child(
+            item("menu-reveal", "Reveal in file manager", "").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.reveal_current_drawing();
+            }),
+        );
+    }
+    let body = body
         .child(item("menu-merge", "Merge drawing…", "").on_press(
             |s: &mut AppState, tx: &mut rune::Tx| {
                 s.popover = None;

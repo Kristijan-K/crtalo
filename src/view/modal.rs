@@ -1431,17 +1431,30 @@ fn files_section(s: &AppState, p: &Palette) -> El {
     section = section
         .child(roots_row)
         .child(
-            row().w_full().gap(8.0).child(
-                button(p, "Scan now", false)
-                    .key("settings-project-scan-now")
-                    .help("Scan the folders above for projects now; the Projects panel (bottom left) lists what is found")
-                    .grow(1.0)
-                    .h(34.0)
-                    .on_press(|s: &mut AppState| {
-                        s.scan_projects_now();
-                        s.status = "Scanning home folders for projects…".into();
-                    }),
-            ),
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    button(p, "Scan now", false)
+                        .key("settings-project-scan-now")
+                        .help("Scan the folders above for projects now; Open (Ctrl+O) → Projects lists what is found")
+                        .grow(1.0)
+                        .h(34.0)
+                        .on_press(|s: &mut AppState| {
+                            s.scan_projects_now();
+                            s.status = "Scanning home folders for projects…".into();
+                        }),
+                )
+                .child(
+                    button(p, "Open projects…", false)
+                        .key("settings-open-projects")
+                        .help("Close Settings and open the Projects view in the Open dialog")
+                        .h(34.0)
+                        .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
+                            s.modal = Modal::None;
+                            s.open_projects_dialog(tx);
+                        }),
+                ),
         );
     section
 }

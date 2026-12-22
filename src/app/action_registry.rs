@@ -149,6 +149,8 @@ pub enum UiAction {
     SettingsAppearance,
     ExportCurrentScene,
     Share,
+    OpenProjects,
+    RevealInFileManager,
     OpenExternal,
     LiveConnections,
     StopAllLiveLinks,
@@ -255,6 +257,22 @@ pub fn extension_actions() -> Vec<Action> {
             "stop all live links persistent pause kill switch",
             None,
             ActionKind::Ui(UiAction::StopAllLiveLinks),
+        ),
+        Action::plain(
+            "file.open_projects",
+            "Open projects",
+            "File",
+            "browse search favorite reveal indexed crtalo projects",
+            None,
+            ActionKind::Ui(UiAction::OpenProjects),
+        ),
+        Action::plain(
+            "file.reveal_in_file_manager",
+            "Reveal in file manager",
+            "File",
+            "show open containing folder explorer finder xdg-open",
+            None,
+            ActionKind::Ui(UiAction::RevealInFileManager),
         ),
         Action::plain(
             "collab.open_external",
@@ -1799,6 +1817,7 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
         | UiAction::CloseImage
         | UiAction::New
         | UiAction::Open
+        | UiAction::OpenProjects
         | UiAction::OpenExternal
         | UiAction::MergeDrawing
         | UiAction::CompareDrawing
@@ -1816,6 +1835,15 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
         | UiAction::ShowQuickStart => {
             if busy_modal {
                 Err("Close the current dialog first".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::RevealInFileManager => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if s.file.is_none() {
+                Err("Save this drawing first to reveal it in the file manager".into())
             } else {
                 Ok(())
             }
@@ -2291,6 +2319,8 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         }
         UiAction::CloseImage => s.close_image(s.active_image()),
         UiAction::Open => s.open_file(tx),
+        UiAction::OpenProjects => s.open_projects_dialog(tx),
+        UiAction::RevealInFileManager => s.reveal_current_drawing(),
         UiAction::OpenExternal => s.open_external_dialog(tx),
         UiAction::Share => s.start_share(tx),
         UiAction::MergeDrawing => s.merge_drawing(tx, false),

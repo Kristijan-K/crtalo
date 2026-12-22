@@ -2,10 +2,10 @@
 //! runs in `projects.json` beside the recent list. A project is registered when a drawing in it
 //! is opened or saved (in the editor or by the headless service), when the Open dialog navigates
 //! into it, and by a background scan of the configured home roots. Removing a project here only
-//! drops it from the list; its files stay where they are. See `view/projects_panel.rs`.
-use super::files::{self, Preview, RecentItem};
-use super::{AppState, document};
-use rune::TextEdit;
+//! drops it from the list; its files stay where they are. Surfaced inside `view/files.rs`.
+use super::AppState;
+use super::document;
+use super::files;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -94,23 +94,11 @@ struct ProjectMeta {
     titles: Vec<String>,
 }
 
-/// The Projects explorer's window state. The rows are rebuilt only on open, refresh, search or
-/// sort changes and index edits, never per view frame.
+/// Shared project index runtime state: cached per-project metadata and background scan status.
+/// Surfaced inside `FilesDialog` (`app/files.rs`, `view/files.rs`) and Settings.
 #[derive(Default)]
 pub struct ProjectsPanel {
-    pub open: bool,
-    pub query: TextEdit,
     pub sort: ProjectSort,
-    /// The project whose drawings grid is showing; None lists the projects.
-    pub selected: Option<PathBuf>,
-    pub rows: Vec<ProjectRow>,
-    /// The selected project's drawing previews, and the folder they were built for.
-    pub previews: Vec<Preview>,
-    pub previews_for: Option<PathBuf>,
-    pub thumbs: Option<crate::assets::Assets>,
-    pub thumbs_seen: u64,
-    thumbs_dark: bool,
-    thumb_cancel: Option<Arc<AtomicBool>>,
     /// Per-project cached count, newest mtime, and drawing titles for in-memory filtering.
     meta_cache: HashMap<PathBuf, ProjectMeta>,
     /// Metadata precomputed by the background scan thread, drained on poll when the scan finishes.
@@ -118,17 +106,6 @@ pub struct ProjectsPanel {
     /// True while a background scan runs; the poll watches it fall to reload the index.
     pub scanning: Arc<AtomicBool>,
     scan_running_seen: bool,
-    /// The query the current rows were filtered by; the poll rebuilds when it changes, so
-    /// search narrows live as the person types.
-    rows_query: String,
-}
-
-impl Drop for ProjectsPanel {
-    fn drop(&mut self) {
-        if let Some(cancel) = self.thumb_cancel.take() {
-            cancel.store(true, Ordering::Release);
-        }
-    }
 }
 
 /// The persistent index. `removed` tombstones keep a removed project out of later scans until
@@ -471,6 +448,27 @@ pub fn register_drawing_file(path: &Path) {
     }
 }
 
+/// Opens a folder (or a file's containing folder) in the OS file manager.
+pub fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
+    let target = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = std::process::Command::new("explorer");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command.arg(target).stdin(std::process::Stdio::null());
+    crate::process::hide_console(&mut command);
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Cannot open the folder: {e}"))
+}
+
 impl AppState {
     /// The window's own index path: beside the recent list, under the same conditions.
     pub(super) fn save_projects_index(&self) {
@@ -479,7 +477,7 @@ impl AppState {
         }
     }
 
-    fn reload_projects_index(&mut self) {
+    pub(super) fn reload_projects_index(&mut self) {
         if let Some(path) = &self.projects_path {
             self.projects = ProjectIndex::load(path);
         }
@@ -490,9 +488,7 @@ impl AppState {
     pub(super) fn register_project_root(&mut self, root: &Path) {
         if self.projects.register(root, files::now_secs()) {
             self.save_projects_index();
-            if self.projects_panel.open {
-                self.rebuild_project_rows();
-            }
+            self.refresh_dialog_projects();
         }
     }
 
@@ -503,40 +499,15 @@ impl AppState {
         }
     }
 
-    pub fn toggle_projects_panel(&mut self) {
-        if self.projects_panel.open {
-            self.close_projects_panel();
-        } else {
-            self.open_projects_panel();
-        }
-    }
-
-    pub fn open_projects_panel(&mut self) {
-        self.reload_projects_index();
+    /// Clears cached project metadata so the next row build reads fresh counts and titles.
+    pub(super) fn clear_project_meta_cache(&mut self) {
         self.projects_panel.meta_cache.clear();
-        let current = self.file.as_deref().and_then(project_root_for);
-        if self.projects_panel.selected.is_none() {
-            self.projects_panel.selected = current;
-        }
-        self.rebuild_project_rows();
-        if let Some(root) = self.projects_panel.selected.clone() {
-            self.build_project_previews(&root);
-        }
-        self.projects_panel.open = true;
     }
 
-    pub fn close_projects_panel(&mut self) {
-        if let Some(cancel) = self.projects_panel.thumb_cancel.take() {
-            cancel.store(true, Ordering::Release);
-        }
-        self.projects_panel.open = false;
-    }
-
-    /// Rebuilds the explorer's rows from the index using cached per-project metadata so search
+    /// Builds filtered and sorted project rows using cached per-project metadata so search
     /// keystrokes, sort toggles, and favorite changes filter purely in memory.
-    pub fn rebuild_project_rows(&mut self) {
-        let query = self.projects_panel.query.text.trim().to_lowercase();
-        self.projects_panel.rows_query = self.projects_panel.query.text.clone();
+    pub fn build_project_rows(&mut self, query: &str, sort: ProjectSort) -> Vec<ProjectRow> {
+        let query = query.trim().to_lowercase();
         let mut rows: Vec<ProjectRow> = Vec::new();
         for record in &self.projects.projects {
             let meta = self
@@ -566,7 +537,6 @@ impl AppState {
             }
             rows.push(row);
         }
-        let sort = self.projects_panel.sort;
         rows.sort_by(|a, b| {
             b.favorite
                 .cmp(&a.favorite)
@@ -577,96 +547,56 @@ impl AppState {
                 })
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
-        self.projects_panel.rows = rows;
+        rows
     }
 
-    /// Shows a project's drawings grid in the panel, with background thumbnails.
-    pub fn projects_open_project(&mut self, root: PathBuf) {
-        self.projects_panel.selected = Some(root.clone());
-        self.build_project_previews(&root);
-    }
-
-    pub fn projects_back(&mut self) {
-        self.projects_panel.selected = None;
-        self.projects_panel.previews.clear();
-        self.projects_panel.previews_for = None;
-    }
-
-    fn build_project_previews(&mut self, root: &Path) {
-        if let Some(cancel) = self.projects_panel.thumb_cancel.take() {
-            cancel.store(true, Ordering::Release);
-        }
-        let drawings = drawings_folder(root);
-        let all_files = drawing_files_with_mtime(&drawings);
-        let count = all_files.len();
-        let modified = all_files
-            .first()
-            .map(|(_, at)| *at)
-            .unwrap_or_else(|| modified_secs(&drawings));
-        let mut titles = Vec::new();
-        let items: Vec<RecentItem> = all_files
-            .into_iter()
-            .take(48)
-            .map(|(path, at)| {
-                let title = files::file_title(&path);
-                if let Some(t) = title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-                    titles.push(t.to_string());
-                }
-                RecentItem { at, title, path }
-            })
-            .collect();
-        self.projects_panel.meta_cache.insert(
-            root.to_path_buf(),
-            ProjectMeta {
-                count,
-                modified,
-                titles,
-            },
-        );
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.projects_panel.thumb_cancel = Some(cancel.clone());
-        self.projects_panel.previews = self.preview_list_with_cancel(items.iter(), cancel, false);
-        self.projects_panel.thumbs = self.thumbs_dir().map(|dir| self.assets.for_folder(dir));
-        self.projects_panel.thumbs_seen = 0;
-        self.projects_panel.thumbs_dark = self.dark.get();
-        self.projects_panel.previews_for = Some(root.to_path_buf());
-    }
-
-    pub fn projects_toggle_favorite(&mut self, root: &Path) {
-        let favorite = self
-            .projects
+    /// Whether a project is currently starred.
+    pub fn is_project_favorite(&self, root: &Path) -> bool {
+        self.projects
             .projects
             .iter()
             .find(|p| p.root == root)
-            .is_some_and(|p| !p.favorite);
+            .is_some_and(|p| p.favorite)
+    }
+
+    pub fn projects_toggle_favorite(&mut self, root: &Path) {
+        let favorite = !self.is_project_favorite(root);
         self.projects.set_favorite(root, favorite);
         self.save_projects_index();
-        self.rebuild_project_rows();
+        self.refresh_dialog_projects();
     }
 
     /// Removes the project from the index only. Its folder and drawings are left untouched.
     pub fn projects_remove(&mut self, root: &Path) {
         self.projects.remove(root);
         self.save_projects_index();
-        if self.projects_panel.selected.as_deref() == Some(root) {
-            self.projects_back();
-        }
-        self.rebuild_project_rows();
+        self.refresh_dialog_projects();
     }
 
-    /// Opens the project folder in the file manager.
-    pub fn projects_reveal(&mut self, root: &Path) {
-        let mut command = std::process::Command::new("xdg-open");
-        command.arg(root).stdin(std::process::Stdio::null());
-        crate::process::hide_console(&mut command);
-        match command.spawn() {
-            Ok(_) => self.status = format!("Opened {}", root.display()),
-            Err(e) => self.error = Some(format!("Cannot open the folder: {e}")),
+    /// Opens a folder (or a file's containing folder) in the OS file manager.
+    pub fn projects_reveal(&mut self, path: &Path) {
+        let target = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        match reveal_in_file_manager(target) {
+            Ok(()) => self.status = format!("Opened {}", target.display()),
+            Err(e) => self.error = Some(e),
         }
+    }
+
+    /// Reveals the active saved drawing's folder in the OS file manager.
+    pub fn reveal_current_drawing(&mut self) {
+        let Some(file) = self.file.clone() else {
+            self.error = Some("Save this drawing first to reveal it in the file manager.".into());
+            return;
+        };
+        self.projects_reveal(&file);
     }
 
     /// Starts a background scan of the configured roots (unless one is already running) and
-    /// turns the panel's scanning flag on. The poll reloads the index when it finishes.
+    /// turns the scanning flag on. The poll reloads the index when it finishes.
     pub fn scan_projects_now(&mut self) {
         let flag = self.projects_panel.scanning.clone();
         if flag.swap(true, Ordering::AcqRel) {
@@ -696,7 +626,7 @@ impl AppState {
                 }
                 index.merge(&found);
                 let _ = index.save(&index_path);
-                // Precompute metadata off the UI thread so rebuild_project_rows never stalls.
+                // Precompute metadata off the UI thread so build_project_rows never stalls.
                 let mut meta_map = HashMap::with_capacity(index.projects.len());
                 for record in &index.projects {
                     meta_map.insert(record.root.clone(), load_project_meta(&record.root));
@@ -710,7 +640,7 @@ impl AppState {
     }
 
     /// Poll hook beside `files_poll`: starts the one background scan a launch owes (when enabled),
-    /// reloads the index when a scan finishes, and reports thumbnail progress in the grid.
+    /// and reloads the index when a scan finishes.
     pub(super) fn projects_poll(&mut self) -> bool {
         let mut changed = false;
         // Only a window with a persisted index auto-scans: without one (tests, snapshots)
@@ -735,28 +665,8 @@ impl AppState {
             {
                 self.projects_panel.meta_cache = meta_map;
             }
-            if self.projects_panel.open {
-                self.rebuild_project_rows();
-            }
+            self.refresh_dialog_projects();
             changed = true;
-        }
-        if self.projects_panel.open {
-            if self.projects_panel.query.text != self.projects_panel.rows_query {
-                self.rebuild_project_rows();
-                changed = true;
-            }
-            if let Some(root) = self.projects_panel.selected.clone()
-                && self.projects_panel.thumbs_dark != self.dark.get()
-            {
-                self.build_project_previews(&root);
-                changed = true;
-            }
-            let progress = Self::preview_progress(
-                &self.projects_panel.previews,
-                self.projects_panel.thumbs.as_ref(),
-            );
-            changed |= progress != self.projects_panel.thumbs_seen;
-            self.projects_panel.thumbs_seen = progress;
         }
         changed
     }
@@ -953,28 +863,19 @@ mod tests {
         s.projects.register(&alpha, 10);
         s.projects.register(&beta, 20);
         s.projects.set_favorite(&beta, true);
-        s.rebuild_project_rows();
-        let names: Vec<_> = s
-            .projects_panel
-            .rows
-            .iter()
-            .map(|r| r.name.as_str())
-            .collect();
+        let rows = s.build_project_rows("", ProjectSort::Recent);
+        let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["beta", "alpha"], "favorites first");
-        assert_eq!(s.projects_panel.rows[1].count, 1);
+        assert_eq!(rows[1].count, 1);
         // Search by drawing title.
-        s.projects_panel.query = TextEdit::new("harbour");
-        s.rebuild_project_rows();
-        assert_eq!(s.projects_panel.rows.len(), 1);
-        assert_eq!(s.projects_panel.rows[0].name, "alpha");
+        let rows = s.build_project_rows("harbour", ProjectSort::Recent);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "alpha");
         // Search by path.
-        s.projects_panel.query = TextEdit::new("beta");
-        s.rebuild_project_rows();
-        assert_eq!(s.projects_panel.rows.len(), 1);
-        s.projects_panel.sort = ProjectSort::MostDrawings;
-        s.projects_panel.query = TextEdit::new("");
-        s.rebuild_project_rows();
-        assert_eq!(s.projects_panel.rows[0].name, "beta");
+        let rows = s.build_project_rows("beta", ProjectSort::Recent);
+        assert_eq!(rows.len(), 1);
+        let rows = s.build_project_rows("", ProjectSort::MostDrawings);
+        assert_eq!(rows[0].name, "beta");
         std::fs::remove_dir_all(base).unwrap();
     }
 }

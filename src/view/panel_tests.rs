@@ -5005,14 +5005,26 @@ fn the_projects_explorer_lists_projects_favorites_grids_and_removes_without_dele
     let mut s = state();
     s.projects.register(&alpha, 10);
     s.projects.register(&beta, 20);
-    s.open_projects_panel();
     let mut rt = rt_sized(s, 1400.0, 900.0);
-    assert!(has(&rt, "projects-panel"), "the explorer shows");
-    assert!(has(&rt, "projects-toggle"), "the chrome button shows");
-    assert_eq!(rt.state.projects_panel.rows.len(), 2);
+    assert!(
+        !has(&rt, "projects-toggle"),
+        "the bottom-left Projects button is removed"
+    );
+    assert!(
+        !has(&rt, "projects-panel"),
+        "the floating Projects drawer is removed"
+    );
+
+    // Trigger Ctrl+O on an untitled drawing with indexed projects: opens straight to Projects.
+    rt.key(key(rune::Key::Command('o')));
+    rt.frame(0.02);
+    assert!(has(&rt, "files-dialog"), "the Open dialog shows");
+    assert!(has(&rt, "files-projects-pane"), "lands on Projects view");
+    assert!(has(&rt, "files-nav-projects"), "sidebar has single Projects entry");
+    assert_eq!(rt.state.files.as_ref().unwrap().project_rows.len(), 2);
 
     // Favorite the first row: it stays listed and is marked.
-    let first_root = rt.state.projects_panel.rows[0].root.clone();
+    let first_root = rt.state.files.as_ref().unwrap().project_rows[0].root.clone();
     click(&mut rt, "projects-fav-0");
     assert!(
         rt.state
@@ -5024,11 +5036,13 @@ fn the_projects_explorer_lists_projects_favorites_grids_and_removes_without_dele
         "the star toggles the favorite"
     );
 
-    // Open it: the drawings grid appears.
-    click(&mut rt, "projects-open-0");
+    // Click the project row: the drawings grid appears with Reveal and Browse folder.
+    click(&mut rt, "projects-row-0");
     assert!(has(&rt, "projects-grid"), "the thumbnail grid shows");
     assert!(has(&rt, "projects-drawing-0"));
     assert!(has(&rt, "projects-back"));
+    assert!(has(&rt, "project-reveal"));
+    assert!(has(&rt, "project-browse-folder"));
     click(&mut rt, "projects-back");
     assert!(has(&rt, "projects-list"), "back to the project list");
 
@@ -5040,7 +5054,7 @@ fn the_projects_explorer_lists_projects_favorites_grids_and_removes_without_dele
         .collect();
     click(&mut rt, "projects-remove-0");
     assert_eq!(
-        rt.state.projects_panel.rows.len(),
+        rt.state.files.as_ref().unwrap().project_rows.len(),
         1,
         "one project remains listed"
     );
