@@ -12,7 +12,7 @@ Pick a tool with a single key (full list in [Keyboard shortcuts](keyboard-shortc
 
 **Stroke smoothing** decides whether a freehand pen stroke is path-smoothed. Its switch in Settings → Drawing & input, and in the Pen brush flyout, sets the default for new strokes. The style panel's SMOOTHING row changes the selected freehand strokes in one undo step; off keeps the recorded points and sharp corners.
 
-**Hold to shape** is off by default. Turn it on with `Alt+Shift+G`, the Command Palette's "Toggle hold to shape", or the Pen brush flyout. After a pen stroke has been held still for about 420 ms, a dimmed ghost of the line, rectangle or ellipse it would become appears before release. Holding **Shift** at release converts it at once, even when the setting is off; holding **Alt** at release keeps the stroke freehand.
+**Hold to shape** is off by default. Turn it on with `Alt+Shift+G`, the Command Palette's "Toggle hold to shape", or the Pen brush flyout. After a pen stroke has been held still for about 420 ms, a dimmed ghost of the line, rectangle, triangle, circle, oval or diamond it would become appears before release (triangles commit as closed `freehand` polygons compatible with boolean operations; snapped lines stay plain and straight). Holding **Shift** at release converts it at once, even when the setting is off; holding **Alt** at release keeps the stroke freehand.
 
 The **style panel** sets stroke, fill, width, opacity, dash and fill style for new and selected elements. It has palettes, a recent-colours row and a hex field. **Handwriting calibration** (`Settings → Drawing & input`) measures your own handwriting from six strokes. Choose the **Mine** hand to draw with it.
 

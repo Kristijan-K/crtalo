@@ -1084,7 +1084,7 @@ fn smart_snap_row(s: &AppState, p: &Palette) -> El {
 }
 
 /// The hold-to-shape switch: whether pausing at the end of a pen stroke turns a recognised
-/// line, rectangle or ellipse into that shape on release (see `AppState::set_hold_to_shape`).
+/// line, rectangle, triangle, circle, oval or diamond into that shape on release (see `AppState::set_hold_to_shape`).
 /// Off by default, so a held stroke stays freehand exactly as drawn; turning it on saves at
 /// once. This is separate from smart snap above.
 fn hold_to_shape_row(s: &AppState, p: &Palette) -> El {
@@ -1101,7 +1101,7 @@ fn hold_to_shape_row(s: &AppState, p: &Palette) -> El {
                 .child(text("Hold to shape").font(p.font_body()).color(p.ink))
                 .child(super::muted_wrap(
                     p,
-                    "Off by default. When on, pausing for 420 ms at the end of a pen stroke turns a recognised line, rectangle or ellipse into that shape on release (hold Alt to keep freehand). Shift at release snaps immediately even when off. Alt+Shift+G toggles. Saves at once.",
+                    "Off by default. When on, pausing for 420 ms at the end of a pen stroke turns a recognised line, rectangle, triangle, circle, oval or diamond into that shape on release (hold Alt to keep freehand). Shift at release snaps immediately even when off. Alt+Shift+G toggles. Saves at once.",
                 )),
         )
         .child(

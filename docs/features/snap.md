@@ -71,7 +71,7 @@ segments ride a live shape instead of forcing view rebuilds.
   pen stroke only turns the stroke into a recognised shape when **Hold to shape** is opted
   in under Settings → Drawing & input or the Pen brush flyout (off by default; the choice
   persists as `"hold_to_shape"`, toggled by **Alt+Shift+G**). Hold **Shift** at release to
-  snap a recognised line, rectangle or ellipse immediately without waiting, or hold **Alt**
+  snap a recognised line, rectangle, triangle, circle, oval or diamond immediately without waiting, or hold **Alt**
   at release to keep a held stroke freehand when the setting is on; conversion then returns
   to the Pen tool.
 - There is no script or MCP surface for this: it is editor pointer behaviour only. Headless

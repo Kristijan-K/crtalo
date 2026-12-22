@@ -574,7 +574,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Pick a hand: Clean, Careful, Sketch, Loose, or your own Mine.",
             "Set WIDTH and OPACITY for new strokes or the current selection.",
             "Stroke smoothing, in Settings or the Pen brush flyout, sets whether new strokes are path-smoothed.",
-            "Hold to shape (Alt+Shift+G) previews a line, rectangle, or ellipse after a still hold; Shift at release converts it, and Alt keeps it freehand.",
+            "Hold to shape (Alt+Shift+G) previews a line, rectangle, triangle, circle, oval, or diamond after a still hold; Shift at release converts it, and Alt keeps it freehand.",
         ],
         video: None,
     },

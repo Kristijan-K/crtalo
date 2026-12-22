@@ -245,7 +245,7 @@ Draw with three brushes and four hands, including your own.
 3. Pick a hand: Clean, Careful, Sketch, Loose, or your own Mine.
 4. Set WIDTH and OPACITY for new strokes or the current selection.
 5. Stroke smoothing, in Settings or the Pen brush flyout, sets whether new strokes are path-smoothed.
-6. Hold to shape (Alt+Shift+G) previews a line, rectangle, or ellipse after a still hold; Shift at release converts it, and Alt keeps it freehand.
+6. Hold to shape (Alt+Shift+G) previews a line, rectangle, triangle, circle, oval, or diamond after a still hold; Shift at release converts it, and Alt keeps it freehand.
 
 **Keywords:** pen, ink, brush, pencil, marker, hand, clean, careful, sketch, loose, draw, stroke, smoothing, hold to shape, Alt+Shift+G, shape
 

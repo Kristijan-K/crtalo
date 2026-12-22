@@ -71,6 +71,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Narrated export camera and timing checks.** Fixed cameras are refused before checking the voice engine or contacting a speech server, and extended video lengths are reported in `notes`.
 - **Diagram live preview overlap.** Provisional layouts render under a fresh preview id so old nodes do not linger during editing.
 - **Dashed connectors in SVG export.** Connector bodies honour their dash style instead of exporting solid.
+- **Hold-to-shape recognition and plain snapped lines.** Hold-to-shape (`Alt+Shift+G` or **Shift** at release) now recognises **lines, rectangles, triangles, circles, ovals and diamonds** with live ghost previews (`triangle` commits as a closed `freehand` polygon that works with boolean ops; near-square ellipses snap to circles; elongated ovals are no longer misclassified as rectangles). Snapped pen lines always commit as plain straight lines without inheriting arrowheads, elbow routing, smart grid or UML relations from `arrow_defaults` (`8185ca19`).
 - **Stroke opacity updates and vector shape zoom caching.** Opacity edits on freehand strokes repaint immediately, and shape outlines keep wrapper zoom and origin in their ink cache key.
 
 ### Upgrade notes

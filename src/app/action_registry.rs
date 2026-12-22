@@ -1150,7 +1150,7 @@ pub fn builtin_actions() -> Vec<Action> {
             "view.hold-to-shape",
             "Toggle hold to shape",
             "Drawing",
-            "hold shape recognize snap line rect ellipse pen",
+            "hold shape recognize snap line rect ellipse circle oval triangle diamond pen",
             Some("Alt+Shift+G"),
             C(Command::ToggleHoldToShape),
         ),
