@@ -152,9 +152,9 @@ fi
 if ! $is_dev && ! $has_size_flag; then
     CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-z}" \
     CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}" \
-        "$rune_dir/scripts/web-build.sh" crtalo --out target/web --no-html "${extra_flags[@]}" "$@"
+        "$rune_dir/scripts/web-build.sh" crtalo --out target/web --no-html ${extra_flags[@]+"${extra_flags[@]}"} "$@"
 else
-    "$rune_dir/scripts/web-build.sh" crtalo --out target/web --no-html "${extra_flags[@]}" "$@"
+    "$rune_dir/scripts/web-build.sh" crtalo --out target/web --no-html ${extra_flags[@]+"${extra_flags[@]}"} "$@"
 fi
 cp web/index.html web/boot.js target/web/
 echo "Copied web/index.html -> target/web/index.html"
