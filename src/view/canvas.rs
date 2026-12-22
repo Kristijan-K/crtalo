@@ -646,6 +646,32 @@ fn gesture_preview(
                         .collect();
                     ghost = ghost.stroke(ring, ghost_width, ghost_color);
                 }
+                "diamond" => {
+                    let [x0, y0, x1, y1] = candidate.bounds;
+                    let x1 = x1.max(x0 + 12.0);
+                    let y1 = y1.max(y0 + 12.0);
+                    let cx = (x0 + x1) * 0.5;
+                    let cy = (y0 + y1) * 0.5;
+                    let ring = vec![
+                        to_screen(viewport, cx, y0),
+                        to_screen(viewport, x1, cy),
+                        to_screen(viewport, cx, y1),
+                        to_screen(viewport, x0, cy),
+                        to_screen(viewport, cx, y0),
+                    ];
+                    ghost = ghost.stroke(ring, ghost_width, ghost_color);
+                }
+                "triangle" => {
+                    if let Some(verts) = candidate.polygon.as_ref().filter(|v| v.len() == 3) {
+                        let ring = vec![
+                            to_screen(viewport, verts[0][0], verts[0][1]),
+                            to_screen(viewport, verts[1][0], verts[1][1]),
+                            to_screen(viewport, verts[2][0], verts[2][1]),
+                            to_screen(viewport, verts[0][0], verts[0][1]),
+                        ];
+                        ghost = ghost.stroke(ring, ghost_width, ghost_color);
+                    }
+                }
                 _ => {
                     let [x0, y0, x1, y1] = candidate.bounds;
                     let x1 = x1.max(x0 + 12.0);

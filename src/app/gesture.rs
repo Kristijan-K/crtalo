@@ -649,11 +649,13 @@ pub(super) enum StrokeSource {
 
 /// The shape a held pen stroke would become on release, when hold-to-shape is opted in
 /// (or when Shift is held at release): the recognised kind, its world bounds `[left, top,
-/// right, bottom]`, and for `"line"` its exact `[start, end]` endpoints.
+/// right, bottom]`, for `"line"` its exact `[start, end]` endpoints, and for `"triangle"`
+/// its three world-space corner vertices.
 pub struct HoldShapeCandidate {
     pub kind: &'static str,
     pub bounds: [f32; 4],
     pub line: Option<[Point; 2]>,
+    pub polygon: Option<Vec<Point>>,
 }
 
 /// A pen stroke as it happened.
@@ -864,28 +866,101 @@ impl Pen {
     }
 }
 
-/// A rough geometric read of a hand-drawn closed or open stroke, for hold-to-snap.
-fn recognize_shape(points: &[Point]) -> Option<&'static str> {
+/// Result of recognising a hand-drawn pen stroke for hold-to-shape.
+struct RecognizedShape {
+    kind: &'static str,
+    bounds: [f32; 4],
+    line: Option<[Point; 2]>,
+    polygon: Option<Vec<Point>>,
+}
+
+/// Shortest Euclidean distance from `p` to the line segment `[a, b]`.
+fn dist_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let abx = b[0] - a[0];
+    let aby = b[1] - a[1];
+    let len2 = abx * abx + aby * aby;
+    let t = if len2 < 1e-6 {
+        0.0
+    } else {
+        (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2).clamp(0.0, 1.0)
+    };
+    let px = a[0] + t * abx;
+    let py = a[1] + t * aby;
+    (p[0] - px).hypot(p[1] - py)
+}
+
+/// Mean Euclidean distance from `pts` to the nearest edge of a closed polygon.
+fn mean_dist_to_polygon(pts: &[[f32; 2]], verts: &[[f32; 2]]) -> f32 {
+    if pts.is_empty() || verts.len() < 3 {
+        return f32::INFINITY;
+    }
+    let n = verts.len();
+    let sum: f32 = pts
+        .iter()
+        .map(|&p| {
+            (0..n)
+                .map(|i| dist_to_segment(p, verts[i], verts[(i + 1) % n]))
+                .fold(f32::INFINITY, f32::min)
+        })
+        .sum();
+    sum / pts.len() as f32
+}
+
+/// Find the 3 extreme corner indices of a closed stroke (farthest from centroid, farthest from
+/// that corner, and maximizing triangle area with the first two).
+fn triangle_corner_indices(pts: &[[f32; 2]]) -> [usize; 3] {
+    let cx = pts.iter().map(|p| p[0]).sum::<f32>() / pts.len() as f32;
+    let cy = pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32;
+    let a = pts
+        .iter()
+        .enumerate()
+        .max_by(|(_, p), (_, q)| {
+            (p[0] - cx)
+                .hypot(p[1] - cy)
+                .total_cmp(&(q[0] - cx).hypot(q[1] - cy))
+        })
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let pa = pts[a];
+    let b = pts
+        .iter()
+        .enumerate()
+        .max_by(|(_, p), (_, q)| {
+            (p[0] - pa[0])
+                .hypot(p[1] - pa[1])
+                .total_cmp(&(q[0] - pa[0]).hypot(q[1] - pa[1]))
+        })
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let pb = pts[b];
+    let abx = pb[0] - pa[0];
+    let aby = pb[1] - pa[1];
+    let c = pts
+        .iter()
+        .enumerate()
+        .max_by(|(_, p), (_, q)| {
+            let ap = (abx * (p[1] - pa[1]) - aby * (p[0] - pa[0])).abs();
+            let aq = (abx * (q[1] - pa[1]) - aby * (q[0] - pa[0])).abs();
+            ap.total_cmp(&aq)
+        })
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    [a, b, c]
+}
+
+/// A rough geometric read of a hand-drawn open or closed stroke, for hold-to-shape.
+/// Recognises lines, rectangles, ellipses (snapping near-square ellipses to circles),
+/// diamonds, and triangles.
+fn recognize_shape(points: &[Point]) -> Option<RecognizedShape> {
     if points.len() < 6 {
         return None;
     }
-    let (mut left, mut top, mut right, mut bottom) = (
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    );
-    for p in points {
-        left = left.min(p[0]);
-        top = top.min(p[1]);
-        right = right.max(p[0]);
-        bottom = bottom.max(p[1]);
-    }
+    let (left, top, right, bottom) = bounds_of(points);
     let (w, h) = (right - left, bottom - top);
     let diag = w.hypot(h).max(1.0);
     let first = points[0];
     let last = points[points.len() - 1];
-    let closed = (first[0] - last[0]).hypot(first[1] - last[1]) < 0.18 * diag;
+    let closed = (first[0] - last[0]).hypot(first[1] - last[1]) < 0.22 * diag;
     if !closed {
         let len = geometry::path_length(points);
         if len < 1.0 {
@@ -897,24 +972,78 @@ fn recognize_shape(points: &[Point]) -> Option<&'static str> {
             .iter()
             .map(|p| ((p[0] - first[0]) * dy - (p[1] - first[1]) * dx).abs() / line_len)
             .fold(0.0, f32::max);
-        return (max_dev / len < 0.07).then_some("line");
+        return (max_dev / len < 0.08).then(|| RecognizedShape {
+            kind: "line",
+            bounds: [left, top, right, bottom],
+            line: Some([first, last]),
+            polygon: None,
+        });
     }
-    let centre = [(left + right) / 2.0, (top + bottom) / 2.0];
-    let radii: Vec<f32> = points
-        .iter()
-        .map(|p| (p[0] - centre[0]).hypot(p[1] - centre[1]))
-        .collect();
-    let mean = radii.iter().sum::<f32>() / radii.len() as f32;
-    if mean < 1.0 {
+    // Reject collapsed/flat back-and-forth strokes as closed shapes.
+    if w.min(h) < 0.12 * diag || diag < 12.0 {
         return None;
     }
-    let variance = radii.iter().map(|r| (r - mean).powi(2)).sum::<f32>() / radii.len() as f32;
-    if variance.sqrt() / mean < 0.22 {
-        return Some("ellipse");
+    let cx = (left + right) * 0.5;
+    let cy = (top + bottom) * 0.5;
+    let rx = (w * 0.5).max(1.0);
+    let ry = (h * 0.5).max(1.0);
+    // Map stroke points into normalised [-1, 1] x [-1, 1] bbox space so elongated ovals,
+    // wide rectangles, and tall diamonds all score identically to their square counterparts.
+    let norm: Vec<[f32; 2]> = points
+        .iter()
+        .map(|p| [(p[0] - cx) / rx, (p[1] - cy) / ry])
+        .collect();
+
+    let stroke_area = shoelace(&norm).abs();
+    if stroke_area < 0.35 {
+        return None;
     }
-    let hull_area = shoelace(points).abs();
-    let box_area = (w * h).max(1.0);
-    (hull_area / box_area > 0.72).then_some("rect")
+
+    let ellipse_err: f32 = norm
+        .iter()
+        .map(|p| (p[0].hypot(p[1]) - 1.0).abs())
+        .sum::<f32>()
+        / norm.len() as f32;
+    let rect_verts = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+    let rect_err = mean_dist_to_polygon(&norm, &rect_verts);
+    let diamond_verts = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
+    let diamond_err = mean_dist_to_polygon(&norm, &diamond_verts);
+    let [ia, ib, ic] = triangle_corner_indices(&norm);
+    let tri_norm = [norm[ia], norm[ib], norm[ic]];
+    let tri_area = shoelace(&tri_norm).abs();
+    let tri_err = if tri_area > 0.72 * stroke_area {
+        mean_dist_to_polygon(&norm, &tri_norm)
+    } else {
+        f32::INFINITY
+    };
+
+    let candidates = [
+        ("ellipse", ellipse_err),
+        ("rect", rect_err),
+        ("diamond", diamond_err),
+        ("triangle", tri_err),
+    ];
+    let (kind, best_err) = candidates
+        .into_iter()
+        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    if best_err > 0.20 {
+        return None;
+    }
+
+    let bounds = if kind == "ellipse" && w.max(h) / w.min(h).max(1.0) <= 1.25 {
+        // Near-square ellipse snaps to a true circle.
+        let half = (w + h) * 0.25;
+        [cx - half, cy - half, cx + half, cy + half]
+    } else {
+        [left, top, right, bottom]
+    };
+    let polygon = (kind == "triangle").then(|| vec![points[ia], points[ib], points[ic]]);
+    Some(RecognizedShape {
+        kind,
+        bounds,
+        line: None,
+        polygon,
+    })
 }
 
 fn shoelace(points: &[Point]) -> f32 {
@@ -3549,24 +3678,60 @@ impl AppState {
             .then(|| recognize_shape(&pen.points))
             .flatten();
         let mut next = self.store.document.clone();
-        let id = match recognized {
-            Some(kind) => {
-                let (x0, y0, x1, y1) = bounds_of(&pen.points);
+        let id = match &recognized {
+            Some(shape) if shape.kind == "triangle" => {
+                let verts = shape.polygon.as_deref().unwrap_or(&[]);
+                let [x0, y0, x1, y1] = shape.bounds;
                 let mut e = self
                     .defaults
-                    .element(kind, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                    .element("freehand", (x0 + x1) * 0.5, (y0 + y1) * 0.5);
                 e.x = x0;
                 e.y = y0;
                 e.w = (x1 - x0).max(12.0);
                 e.h = (y1 - y0).max(12.0);
-                if kind == "line" {
-                    e.points = vec![
-                        [pen.points[0][0] - x0, pen.points[0][1] - y0],
-                        [
-                            pen.points[pen.points.len() - 1][0] - x0,
-                            pen.points[pen.points.len() - 1][1] - y0,
-                        ],
-                    ];
+                e.closed = true;
+                let mut d = String::new();
+                for (i, p) in verts.iter().enumerate() {
+                    if i > 0 {
+                        d.push(' ');
+                    }
+                    d.push(if i == 0 { 'M' } else { 'L' });
+                    d.push_str(&format!("{:.2} {:.2}", p[0] - x0, p[1] - y0));
+                }
+                d.push_str(" Z");
+                e.d = Some(d);
+                e.points.clear();
+                e.brush = None;
+                e.hand = (self.defaults.shape.hand != crate::scene::Hand::Clean)
+                    .then_some(self.defaults.shape.hand);
+                e.style.fill = self.defaults.fill.clone();
+                e.style.stroke_width = self.defaults.shape.width;
+                e.author = Some(Author::User);
+                let id = e.id.clone();
+                next.elements.push(e);
+                id
+            }
+            Some(shape) => {
+                let [x0, y0, x1, y1] = shape.bounds;
+                let mut e = self
+                    .defaults
+                    .element(shape.kind, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                e.x = x0;
+                e.y = y0;
+                e.w = (x1 - x0).max(12.0);
+                e.h = (y1 - y0).max(12.0);
+                if shape.kind == "line" {
+                    let [a, b] = shape.line.unwrap_or([pen.points[0], pen.points[pen.points.len() - 1]]);
+                    e.points = vec![[a[0] - x0, a[1] - y0], [b[0] - x0, b[1] - y0]];
+                    // A snapped pen stroke is always a plain straight line, never inheriting
+                    // arrowheads, elbow routing, smart grid, or a UML relation from arrow defaults.
+                    e.style.route = crate::scene::Route::Straight;
+                    e.style.smart_grid = false;
+                    e.style.avoid_crossings = false;
+                    e.style.arrow_start = None;
+                    e.style.arrow_end = None;
+                    e.connector = None;
+                    e.label = None;
                 }
                 e.author = Some(Author::User);
                 let id = e.id.clone();
@@ -3854,7 +4019,7 @@ impl AppState {
     /// The shape the pen stroke in progress would become on release, for the canvas to
     /// preview before the pointer lifts. `None` unless Shift is held (without Alt) or
     /// hold-to-shape is opted in (without Alt) and the pointer has been held still for
-    /// [`HOLD_MS`], and the stroke recognises as a line, rectangle or ellipse.
+    /// [`HOLD_MS`], and the stroke recognises as a line, rectangle, ellipse, diamond or triangle.
     pub fn hold_shape_candidate(&self) -> Option<HoldShapeCandidate> {
         let Some(Gesture::Stroke(pen)) = &self.gesture else {
             return None;
@@ -3864,13 +4029,12 @@ impl AppState {
         if !active {
             return None;
         }
-        let kind = recognize_shape(&pen.points)?;
-        let (x0, y0, x1, y1) = bounds_of(&pen.points);
-        let line = (kind == "line").then(|| [pen.points[0], pen.points[pen.points.len() - 1]]);
+        let shape = recognize_shape(&pen.points)?;
         Some(HoldShapeCandidate {
-            kind,
-            bounds: [x0, y0, x1, y1],
-            line,
+            kind: shape.kind,
+            bounds: shape.bounds,
+            line: shape.line,
+            polygon: shape.polygon,
         })
     }
 
@@ -6075,6 +6239,156 @@ mod stylus_and_modifier_tests {
         ));
         assert!(s.drain_stylus_events(&mut tx));
         assert_eq!(s.store.document.elements[1].kind, "freehand");
+    }
+
+    fn sample_polyline(corners: &[[f32; 2]], per_edge: usize) -> Vec<Point> {
+        let mut pts = Vec::new();
+        for i in 0..corners.len() {
+            let a = corners[i];
+            let b = corners[(i + 1) % corners.len()];
+            for k in 0..per_edge {
+                let t = k as f32 / per_edge as f32;
+                pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        pts.push(corners[0]);
+        pts
+    }
+
+    #[test]
+    fn recognize_shape_handles_line_rect_triangle_circle_oval_and_diamond() {
+        // Line
+        let line: Vec<Point> = (0..10).map(|i| [10.0 + i as f32 * 20.0, 50.0 + i as f32 * 5.0]).collect();
+        let r = recognize_shape(&line).expect("line recognized");
+        assert_eq!(r.kind, "line");
+        assert!(r.line.is_some());
+
+        // Rectangle (wide)
+        let rect = sample_polyline(&[[0.0, 0.0], [200.0, 0.0], [200.0, 100.0], [0.0, 100.0]], 10);
+        assert_eq!(recognize_shape(&rect).expect("rect recognized").kind, "rect");
+
+        // Triangle (upright)
+        let tri = sample_polyline(&[[100.0, 0.0], [200.0, 160.0], [0.0, 160.0]], 12);
+        let r = recognize_shape(&tri).expect("triangle recognized");
+        assert_eq!(r.kind, "triangle");
+        assert_eq!(r.polygon.as_ref().map(Vec::len), Some(3));
+
+        // Triangle (right-angled)
+        let right_tri = sample_polyline(&[[0.0, 0.0], [180.0, 0.0], [0.0, 120.0]], 12);
+        assert_eq!(
+            recognize_shape(&right_tri).expect("right triangle recognized").kind,
+            "triangle"
+        );
+
+        // Circle (slightly imperfect aspect ratio snaps to square bounds)
+        let circle: Vec<Point> = (0..=40)
+            .map(|i| {
+                let a = i as f32 / 40.0 * std::f32::consts::TAU;
+                [100.0 + 55.0 * a.cos(), 100.0 + 48.0 * a.sin()]
+            })
+            .collect();
+        let r = recognize_shape(&circle).expect("circle recognized");
+        assert_eq!(r.kind, "ellipse");
+        let [x0, y0, x1, y1] = r.bounds;
+        assert!(((x1 - x0) - (y1 - y0)).abs() < 0.01, "circle should snap to square bounds");
+
+        // Oval (2.5:1 elongated ellipse must be ellipse, not rect)
+        let oval: Vec<Point> = (0..=40)
+            .map(|i| {
+                let a = i as f32 / 40.0 * std::f32::consts::TAU;
+                [200.0 + 125.0 * a.cos(), 100.0 + 50.0 * a.sin()]
+            })
+            .collect();
+        let r = recognize_shape(&oval).expect("oval recognized");
+        assert_eq!(r.kind, "ellipse");
+        let [x0, y0, x1, y1] = r.bounds;
+        assert!((x1 - x0) > (y1 - y0) * 2.0, "oval should keep elongated bounds");
+
+        // Diamond
+        let diamond = sample_polyline(&[[100.0, 0.0], [180.0, 80.0], [100.0, 160.0], [20.0, 80.0]], 10);
+        assert_eq!(
+            recognize_shape(&diamond).expect("diamond recognized").kind,
+            "diamond"
+        );
+    }
+
+    #[test]
+    fn hold_to_shape_line_ignores_arrow_and_relation_defaults() {
+        let mut s = state();
+        s.defaults.route = crate::scene::Route::Elbow;
+        s.defaults.smart_grid = true;
+        s.defaults.avoid_crossings = true;
+        s.defaults.arrow_start = Some(Arrowhead::DiamondOpen);
+        s.defaults.arrow_end = Some(Arrowhead::OneOrMany);
+        s.defaults.line_arrow_start = Some(Arrowhead::Arrow);
+        s.defaults.line_arrow_end = Some(Arrowhead::Triangle);
+        s.defaults.relation = Some(crate::scene::Relation::Aggregation);
+
+        let pen = Pen {
+            source: StrokeSource::Pointer,
+            started: Instant::now(),
+            start_x_time_ms: None,
+            start_screen: [0.0, 0.0],
+            points: (0..10).map(|i| [i as f32 * 20.0, i as f32 * 5.0]).collect(),
+            time_ms: (0..10).map(|i| i as u32 * 10).collect(),
+            pressure: Vec::new(),
+            tilt: Vec::new(),
+            last_pressure: None,
+            last_tilt: None,
+            highlighter: false,
+            smooth: true,
+            shift_held: true,
+            alt_held: false,
+        };
+        let shift = Mods {
+            shift: true,
+            ..Default::default()
+        };
+        s.finish_stroke(pen, shift);
+        let e = &s.store.document.elements[0];
+        assert_eq!(e.kind, "line");
+        assert_eq!(e.style.route, crate::scene::Route::Straight);
+        assert!(!e.style.smart_grid);
+        assert!(!e.style.avoid_crossings);
+        assert_eq!(e.style.arrow_start, None);
+        assert_eq!(e.style.arrow_end, None);
+        assert!(e.connector.is_none());
+        assert!(e.label.is_none());
+    }
+
+    #[test]
+    fn hold_to_shape_commits_triangle_as_closed_freehand_polygon() {
+        let mut s = state();
+        let pts = sample_polyline(&[[100.0, 0.0], [200.0, 160.0], [0.0, 160.0]], 10);
+        let n = pts.len();
+        let pen = Pen {
+            source: StrokeSource::Pointer,
+            started: Instant::now(),
+            start_x_time_ms: None,
+            start_screen: [0.0, 0.0],
+            points: pts,
+            time_ms: (0..n).map(|i| i as u32 * 10).collect(),
+            pressure: Vec::new(),
+            tilt: Vec::new(),
+            last_pressure: None,
+            last_tilt: None,
+            highlighter: false,
+            smooth: true,
+            shift_held: true,
+            alt_held: false,
+        };
+        let shift = Mods {
+            shift: true,
+            ..Default::default()
+        };
+        s.finish_stroke(pen, shift);
+        let e = &s.store.document.elements[0];
+        assert_eq!(e.kind, "freehand");
+        assert!(e.closed);
+        assert!(e.d.as_deref().is_some_and(|d| d.starts_with('M') && d.ends_with('Z')));
+        assert!(e.points.is_empty());
+        assert!(e.brush.is_none());
+        assert!(crate::boolean_ops::is_operand(e));
     }
 
     #[test]
