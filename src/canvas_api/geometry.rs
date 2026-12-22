@@ -262,6 +262,12 @@ pub fn lines(document: &Document, e: &Element) -> Vec<Vec<Point>> {
             [e.x, e.y + e.h / 2.0],
             [e.x + e.w / 2.0, e.y],
         ]],
+        "triangle" => vec![vec![
+            [e.x + e.w / 2.0, e.y],
+            [e.x + e.w, e.y + e.h],
+            [e.x, e.y + e.h],
+            [e.x + e.w / 2.0, e.y],
+        ]],
         _ => vec![vec![
             [e.x, e.y],
             [e.x + e.w, e.y],

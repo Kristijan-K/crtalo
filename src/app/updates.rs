@@ -267,6 +267,37 @@ pub fn pending_restart(installed: &Manifest, version: &str, commit: &str) -> boo
     installed.version != version || installed.commit != commit
 }
 
+/// Whether restarting `launcher` can actually start a different binary than the one running now.
+/// When the launcher binary was replaced directly without updating `install.json`, the running
+/// executable and `launcher` are the same file on disk, so restarting would loop on the same build.
+pub fn restart_changes_binary(launcher: &Path) -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return true;
+    };
+    !same_binary(&exe, launcher)
+}
+
+fn same_binary(running: &Path, launcher: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (Ok(a), Ok(b)) = (std::fs::metadata(running), std::fs::metadata(launcher)) else {
+            return false;
+        };
+        a.dev() == b.dev() && a.ino() == b.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let (Ok(a), Ok(b)) = (
+            std::fs::canonicalize(running),
+            std::fs::canonicalize(launcher),
+        ) else {
+            return false;
+        };
+        a == b
+    }
+}
+
 /// The program to start for a launcher. On Windows the `.com` shim beside the exe is preferred when
 /// it exists, so a console opens for the command-line output instead of a window.
 pub fn command_path(
@@ -510,10 +541,10 @@ impl UpdateState {
                 self.manifest_error = Some(e);
             }
         }
-        self.restart_needed = self
-            .manifest
-            .as_ref()
-            .is_some_and(|m| pending_restart(m, version::VERSION, version::COMMIT));
+        self.restart_needed = self.manifest.as_ref().is_some_and(|m| {
+            pending_restart(m, version::VERSION, version::COMMIT)
+                && restart_changes_binary(&m.launcher)
+        });
     }
 
     /// Looks at the manifest's modification time, at most every LOOK_EVERY. The manifest is read only
@@ -1121,6 +1152,24 @@ mod tests {
         assert!(!pending_restart(&same, "0.4.0", "a1b2c3d"));
         assert!(pending_restart(&same, "0.3.2", "a1b2c3d"));
         assert!(pending_restart(&same, "0.4.0", "ffffff0"));
+    }
+
+    #[test]
+    fn restarting_into_the_exact_same_binary_is_suppressed() {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-same-binary-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let launcher = dir.join("crtalo");
+        let other = dir.join("crtalo-other");
+        fs::write(&launcher, b"bin").unwrap();
+        fs::write(&other, b"bin").unwrap();
+        assert!(same_binary(&launcher, &launcher));
+        assert!(!same_binary(&launcher, &other));
+        assert!(!same_binary(&dir.join("missing"), &launcher));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -39,6 +39,7 @@ const AREA_KINDS: &[&str] = &[
     "rect",
     "ellipse",
     "diamond",
+    "triangle",
     "sticky",
     "frame",
     "lane",
@@ -1321,6 +1322,7 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
         Tool::Rect
         | Tool::Ellipse
         | Tool::Diamond
+        | Tool::Triangle
         | Tool::Sticky
         | Tool::Frame
         | Tool::Code

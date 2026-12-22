@@ -1130,6 +1130,7 @@ fn hand_shape_parts(
         }
         "ellipse" => ink::outline::Shape::Ellipse,
         "diamond" => ink::outline::Shape::Diamond,
+        "triangle" => ink::outline::Shape::Triangle,
         _ => {
             return super::shapes::boxed(local, e, theme)
                 .into_iter()
@@ -1232,6 +1233,7 @@ fn is_prewarmable_ink(e: &Element) -> bool {
         "rect"
             | "ellipse"
             | "diamond"
+            | "triangle"
             | "ui_button"
             | "ui_input"
             | "ui_card"

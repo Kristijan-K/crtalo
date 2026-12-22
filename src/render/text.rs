@@ -355,6 +355,7 @@ pub fn greek_in_box(e: &Element, color: Color, zoom: f32) -> Option<El> {
         }
         "ellipse" => (e.w * 0.16, e.h * 0.16),
         "diamond" => (e.w * 0.24, e.h * 0.24),
+        "triangle" => (e.w * 0.26, e.h * 0.26),
         _ => ((e.w * 0.1).min(8.0), (e.h * 0.1).min(4.0)),
     };
     let avail_w = (e.w - pad_x * 2.0).max(0.0);
@@ -566,6 +567,7 @@ fn room(kind: &str, w: f32, h: f32, height: f32) -> f32 {
     match kind {
         "ellipse" => w * (1.0 - share * share).sqrt() - 4.0,
         "diamond" => w * (1.0 - share) - 2.0,
+        "triangle" => w * (0.66 - share * 0.5).max(0.0) - 4.0,
         _ => w - (w * 0.1).min(8.0) * 2.0,
     }
 }
@@ -899,10 +901,18 @@ pub fn place_text(e: &Element, content: &str) -> Option<Placed> {
     let inner = h - (h * 0.1).min(4.0) * 2.0;
     let (wrapped, look, width) = fit(content, look, fixed, inner, |t| room(&e.kind, w, h, t))?;
     let height = wrapped.lines.len() as f32 * look.size * LINE;
+    let y = if e.kind == "triangle" {
+        let pad = (h * 0.1).min(4.0);
+        let max_y = (h - height - pad).max(0.0);
+        let min_y = (h * 0.25).min(max_y);
+        (h * 0.66 - height / 2.0).clamp(min_y, max_y)
+    } else {
+        (h - height) / 2.0
+    };
     Some(Placed {
         lines: wrapped.lines,
         look,
-        at: [(w - width) / 2.0, (h - height) / 2.0],
+        at: [(w - width) / 2.0, y],
         width,
         align,
     })
@@ -970,7 +980,7 @@ mod tests {
 
     #[test]
     fn labels_stay_inside_their_shape() {
-        for kind in ["rect", "ellipse", "diamond", "ui_button", "sticky"] {
+        for kind in ["rect", "ellipse", "diamond", "triangle", "ui_button", "sticky"] {
             let mut e = Element::new(kind, 0.0, 0.0);
             (e.w, e.h) = (150.0, 70.0);
             e.label = Some("Payment authorisation service with a long name".into());

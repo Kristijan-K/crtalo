@@ -25,6 +25,12 @@ pub(super) fn outline_points(e: &Element) -> Vec<Point> {
             p(0.0, e.h / 2.0),
             p(e.w / 2.0, 0.0),
         ],
+        "triangle" => vec![
+            p(e.w / 2.0, 0.0),
+            p(e.w, e.h),
+            p(0.0, e.h),
+            p(e.w / 2.0, 0.0),
+        ],
         "text" => vec![p(0.0, e.h), p(e.w, e.h)],
         _ => vec![
             p(0.0, 0.0),
@@ -138,7 +144,7 @@ pub(super) fn regions(e: &Element) -> Vec<Vec<Point>> {
         }
         return ink::fill::region(&e.points, e.d.as_deref());
     }
-    if !matches!(e.kind.as_str(), "rect" | "ellipse" | "diamond") {
+    if !matches!(e.kind.as_str(), "rect" | "ellipse" | "diamond" | "triangle") {
         return Vec::new();
     }
     let mut local = e.clone();

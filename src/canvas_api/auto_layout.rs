@@ -1696,6 +1696,7 @@ pub fn is_layout_box(kind: &str) -> bool {
             "rect"
                 | "ellipse"
                 | "diamond"
+                | "triangle"
                 | "shape"
                 | "sticky"
                 | "text"

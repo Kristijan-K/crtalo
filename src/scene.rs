@@ -144,6 +144,7 @@ pub const KINDS: &[&str] = &[
     "rect",
     "ellipse",
     "diamond",
+    "triangle",
     "line",
     "arrow",
     "text",
@@ -1489,6 +1490,7 @@ impl Element {
     pub fn new(kind: &str, x: f32, y: f32) -> Self {
         let (w, h) = match kind {
             "ellipse" => (120.0, 120.0),
+            "triangle" => (140.0, 120.0),
             "text" => (160.0, 36.0),
             "ui_button" => (144.0, 44.0),
             "ui_input" => (216.0, 46.0),
@@ -2070,7 +2072,8 @@ fn valid_stencil(stencil: &StencilRef) -> bool {
 pub(crate) fn supports_ports(kind: &str) -> bool {
     matches!(
         kind,
-        "shape" | "image" | "rect" | "ellipse" | "diamond" | "database" | "sticky" | "frame"
+        "shape" | "image" | "rect" | "ellipse" | "diamond" | "triangle" | "database" | "sticky"
+        | "frame"
     ) || kind.starts_with("uml_")
 }
 

@@ -788,7 +788,10 @@ fn endpoint_options(
         let inset_y = circle.min(h * 0.5 - 1e-3).max(0.0);
         // Curved or pointed shapes only have safe automatic ports at side
         // midpoints; rectangular boxes can spread connectors along each side.
-        let curved = matches!(target.kind.as_str(), "ellipse" | "diamond" | "database");
+        let curved = matches!(
+            target.kind.as_str(),
+            "ellipse" | "diamond" | "triangle" | "database"
+        );
         let axis_positions = |lo: f64, hi: f64, center: f64, inset: f64| -> Vec<f64> {
             let mut out = vec![center];
             if curved {

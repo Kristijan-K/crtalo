@@ -49,6 +49,7 @@ const BOX_KINDS: &[&str] = &[
     "rect",
     "ellipse",
     "diamond",
+    "triangle",
     "database",
     "erd_table",
     "sticky",

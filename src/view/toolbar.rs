@@ -217,6 +217,13 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             LineCap::Round,
             color,
         ),
+        "triangle" => shape().stroke_with(
+            vec![[12.0, 4.5], [19.5, 19.0], [4.5, 19.0]],
+            true,
+            STROKE,
+            LineCap::Round,
+            color,
+        ),
         "line" => shape().stroke(vec![[5.0, 19.0], [19.0, 5.0]], STROKE, color),
         "arrow" => shape()
             .stroke(vec![[5.0, 19.0], [18.0, 6.0]], STROKE, color)
@@ -511,8 +518,10 @@ fn primary_visible(mode: ToolbarMode, key: &str) -> bool {
 
 fn button_size_for(w: f32) -> f32 {
     if (1200.0..1280.0).contains(&w) {
+        26.0
+    } else if (1280.0..1360.0).contains(&w) {
         28.0
-    } else if w < 1410.0 {
+    } else if w < 1460.0 {
         32.0
     } else {
         34.0
@@ -662,6 +671,13 @@ const PRIMARY_TOOLS: &[ToolSpec] = &[
         MoreAction::Tool(Tool::Diamond),
     ),
     (
+        "tool-triangle",
+        "triangle",
+        "Triangle",
+        "U",
+        MoreAction::Tool(Tool::Triangle),
+    ),
+    (
         "tool-line",
         "line",
         "Line",
@@ -794,7 +810,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
         if !primary_visible(layout.mode, item.0) {
             continue;
         }
-        if i == 5 || i == 10 {
+        if i == 5 || i == 11 {
             bar = bar.child(divider(p));
         }
         if item.0 == "tool-pen" {

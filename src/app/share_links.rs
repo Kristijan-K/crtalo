@@ -46,6 +46,7 @@ pub enum LinkOp {
         view_only: bool,
         lifetime: Lifetime,
         max_guests: u32,
+        enable_web: bool,
     },
     Ticket(String),
     Pause(String),
@@ -138,6 +139,7 @@ impl LinkBackend for ServiceBackend {
                 view_only,
                 lifetime,
                 max_guests,
+                enable_web,
             } => {
                 let body = json!({
                     "drawing": drawing.to_string_lossy(),
@@ -148,7 +150,19 @@ impl LinkBackend for ServiceBackend {
                 });
                 let made = self.api.expect("POST", "/share/links", Some(&body))?;
                 let id = made["id"].as_str().unwrap_or_default().to_owned();
-                self.ticket(&id).map(Some)
+                if *enable_web {
+                    let reply = self
+                        .api
+                        .expect("POST", &path(&id, "/web"), Some(&json!({})))?;
+                    Ok(Some(
+                        reply["web_url"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_default(),
+                    ))
+                } else {
+                    self.ticket(&id).map(Some)
+                }
             }
             LinkOp::Ticket(id) => self.ticket(id).map(Some),
             LinkOp::Pause(id) => done(self.api.expect(
@@ -569,6 +583,7 @@ pub struct ShareLinks {
     pub view_only: bool,
     pub lifetime: Lifetime,
     pub max_guests: u32,
+    pub enable_web: bool,
     /// The open drawing's link state, followed by `AppState::follow_drawing`.
     pub watch: Watch,
     /// Reads a drawing's links from the records on disk, before the service is asked.
@@ -632,6 +647,7 @@ impl ShareLinks {
             view_only: false,
             lifetime: Lifetime::default(),
             max_guests: DEFAULT_MAX_GUESTS,
+            enable_web: false,
             watch: Watch::default(),
             local: Arc::new(|path| local_rows(&LinkStore::default_store(), path)),
             service: Arc::new(service_command),
@@ -761,6 +777,9 @@ fn execute(
 
 fn done_text(op: &LinkOp) -> String {
     match op {
+        LinkOp::Create {
+            enable_web: true, ..
+        } => "Web browser link created and copied".into(),
         LinkOp::Create { .. } => "Persistent link created and copied".into(),
         LinkOp::Ticket(_) => "Link copied".into(),
         LinkOp::Pause(_) => "Link paused".into(),
@@ -905,9 +924,17 @@ impl AppState {
         self.share_links.view_only = false;
         self.share_links.lifetime = Lifetime::default();
         self.share_links.max_guests = DEFAULT_MAX_GUESTS;
+        self.share_links.enable_web = false;
         self.share_links.service_need = None;
         self.share_links.error = None;
         self.modal = Modal::PersistentLink;
+    }
+
+    /// Opens the persistent link form pre-configured for a view-only web browser link.
+    pub fn open_web_link_form(&mut self) {
+        self.open_persistent_form();
+        self.share_links.view_only = true;
+        self.share_links.enable_web = true;
     }
 
     /// Opens File → Live connections and refreshes its list at once.
@@ -939,6 +966,7 @@ impl AppState {
             view_only: self.share_links.view_only,
             lifetime: self.share_links.lifetime,
             max_guests: self.share_links.max_guests,
+            enable_web: self.share_links.enable_web,
         };
         self.share_links_run(op);
     }
@@ -1586,6 +1614,7 @@ mod runtime_tests {
                 view_only: true,
                 lifetime: Lifetime::ThirtyDays,
                 max_guests: DEFAULT_MAX_GUESTS,
+                enable_web: false,
             }]
         );
         assert_eq!(
@@ -1885,6 +1914,7 @@ mod owner_tests {
                     view_only,
                     lifetime,
                     max_guests,
+                    ..
                 } => {
                     let access = access_of(*view_only);
                     let record = self.handle.block_on(self.host.create(
@@ -2469,6 +2499,7 @@ mod service_button_tests {
                 view_only: false,
                 lifetime: Lifetime::default(),
                 max_guests: DEFAULT_MAX_GUESTS,
+                enable_web: false,
             });
         });
         assert!(settled(&mut rt, |s| s.share_links.service_need == Some(false)));

@@ -1279,7 +1279,7 @@ pub fn plan_schema() -> Value {
                 "title": {"type":"string"},
                 "elements": {"type":"array","minItems":1,"maxItems":500,"items":object(&["id","kind","x","y","w","h"], json!({
                     "id": {"type":"string"},
-                    "kind": choice(&["rect","ellipse","diamond","arrow","line","text","freehand","sticky","frame","ui_button","ui_input","ui_card","ui_modal","ui_navbar"]),
+                    "kind": choice(&["rect","ellipse","diamond","triangle","arrow","line","text","freehand","sticky","frame","ui_button","ui_input","ui_card","ui_modal","ui_navbar"]),
                     "x": number(), "y": number(), "w": number(), "h": number(),
                     "label": {"type":"string"},
                     "rotation": number(), "group": {"type":"string"}, "closed": {"type":"boolean"},

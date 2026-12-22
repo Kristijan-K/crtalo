@@ -26,6 +26,7 @@ fn row_label(kind: &str, label: Option<&str>, number: usize) -> String {
                     "rect" => "Box".to_owned(),
                     "ellipse" => "Ellipse".to_owned(),
                     "diamond" => "Diamond".to_owned(),
+                    "triangle" => "Triangle".to_owned(),
                     "line" => "Line".to_owned(),
                     "arrow" => "Arrow".to_owned(),
                     "text" => "Text".to_owned(),

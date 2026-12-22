@@ -478,7 +478,8 @@ fn can_enclose(e: &Element) -> bool {
         && e.w > 1.0
         && e.h > 1.0
         && match e.kind.as_str() {
-            "frame" | "lane" | "rect" | "ellipse" | "diamond" | "sticky" | "database"
+            "frame" | "lane" | "rect" | "ellipse" | "diamond" | "triangle" | "sticky"
+            | "database"
             | "ui_card" | "ui_modal" | "ui_navbar" => true,
             "shape" => geometry::interior_rect(e).is_some(),
             "freehand" => e.closed && geometry::interior_rect(e).is_some(),

@@ -437,6 +437,7 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&i
     let kind = match e.kind.as_str() {
         "ellipse" => Some(ink::outline::Shape::Ellipse),
         "diamond" => Some(ink::outline::Shape::Diamond),
+        "triangle" => Some(ink::outline::Shape::Triangle),
         "rect" | "ui_button" | "ui_input" | "ui_card" | "ui_modal" | "ui_navbar" => {
             Some(ink::outline::Shape::Rect)
         }
@@ -913,8 +914,8 @@ fn element_svg(
             }
         }
         "line" | "arrow" => connector(out, index, e, theme),
-        "ellipse" | "diamond" | "rect" | "ui_button" | "ui_input" | "ui_card" | "ui_modal"
-        | "ui_navbar" => {
+        "ellipse" | "diamond" | "triangle" | "rect" | "ui_button" | "ui_input" | "ui_card"
+        | "ui_modal" | "ui_navbar" => {
             shadow::element(out, e);
             outline_element(out, e, theme, mine);
             label_text(out, e, theme);

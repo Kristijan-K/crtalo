@@ -19,6 +19,7 @@ pub enum Tool {
     Rect,
     Ellipse,
     Diamond,
+    Triangle,
     Line,
     Arrow,
     Text,
@@ -47,6 +48,7 @@ impl Tool {
             Tool::Rect => Some("rect"),
             Tool::Ellipse => Some("ellipse"),
             Tool::Diamond => Some("diamond"),
+            Tool::Triangle => Some("triangle"),
             Tool::Sticky => Some("sticky"),
             Tool::Frame => Some("frame"),
             Tool::Code => Some("code"),
@@ -248,24 +250,24 @@ impl Defaults {
     /// table's rule).
     pub fn element(&self, kind: &str, x: f32, y: f32) -> Element {
         let mut e = Element::new(kind, x, y);
-        let is_box = matches!(kind, "rect" | "ellipse" | "diamond");
+        let is_box = matches!(kind, "rect" | "ellipse" | "diamond" | "triangle");
         if is_box {
             e.style.fill = self.fill.clone();
             e.hand = (self.shape.hand != Hand::Clean).then_some(self.shape.hand);
         }
         if matches!(
             kind,
-            "rect" | "ellipse" | "diamond" | "line" | "arrow" | "text" | "freehand"
+            "rect" | "ellipse" | "diamond" | "triangle" | "line" | "arrow" | "text" | "freehand"
         ) {
             e.style.stroke = self.stroke.clone();
         }
         e.style.stroke_width = match kind {
-            "rect" | "ellipse" | "diamond" => self.shape.width,
+            "rect" | "ellipse" | "diamond" | "triangle" => self.shape.width,
             "line" | "arrow" => self.connector.width,
             _ => self.width,
         };
         e.style.opacity = self.opacity;
-        if matches!(kind, "rect" | "ellipse" | "diamond" | "freehand") {
+        if matches!(kind, "rect" | "ellipse" | "diamond" | "triangle" | "freehand") {
             e.style.fill_style = self.fill_style;
         }
         if matches!(kind, "line" | "arrow") {
@@ -323,7 +325,7 @@ impl Defaults {
     pub fn width_for(&self, tool: Tool) -> f32 {
         match tool {
             Tool::Highlighter => self.highlight.width,
-            Tool::Rect | Tool::Ellipse | Tool::Diamond => self.shape.width,
+            Tool::Rect | Tool::Ellipse | Tool::Diamond | Tool::Triangle => self.shape.width,
             Tool::Line | Tool::Arrow => self.connector.width,
             _ => self.width,
         }
@@ -333,7 +335,7 @@ impl Defaults {
     pub fn set_width_for(&mut self, tool: Tool, width: f32) {
         match tool {
             Tool::Highlighter => self.highlight.width = width,
-            Tool::Rect | Tool::Ellipse | Tool::Diamond => self.shape.width = width,
+            Tool::Rect | Tool::Ellipse | Tool::Diamond | Tool::Triangle => self.shape.width = width,
             Tool::Line | Tool::Arrow => self.connector.width = width,
             _ => self.width = width,
         }
@@ -342,7 +344,7 @@ impl Defaults {
     /// The hand `tool` draws with. Only boxes have their own; the rest use the pen's.
     pub fn hand_for(&self, tool: Tool) -> Hand {
         match tool {
-            Tool::Rect | Tool::Ellipse | Tool::Diamond => self.shape.hand,
+            Tool::Rect | Tool::Ellipse | Tool::Diamond | Tool::Triangle => self.shape.hand,
             _ => self.hand,
         }
     }
@@ -350,7 +352,7 @@ impl Defaults {
     /// Remembers `hand` for `tool`'s family. See `hand_for`.
     pub fn set_hand_for(&mut self, tool: Tool, hand: Hand) {
         match tool {
-            Tool::Rect | Tool::Ellipse | Tool::Diamond => self.shape.hand = hand,
+            Tool::Rect | Tool::Ellipse | Tool::Diamond | Tool::Triangle => self.shape.hand = hand,
             _ => self.hand = hand,
         }
     }
@@ -817,7 +819,7 @@ mod default_element_tests {
             stroke: "#123456".into(),
             ..Defaults::default()
         };
-        for kind in ["rect", "ellipse", "diamond"] {
+        for kind in ["rect", "ellipse", "diamond", "triangle"] {
             let e = d.element(kind, 10.0, 20.0);
             assert_eq!(e.style.stroke, "#123456", "{kind} stroke");
             assert_eq!(e.style.fill, d.fill, "{kind} fill");
@@ -844,7 +846,7 @@ mod default_element_tests {
             hand: Hand::Loose,
             ..Defaults::default()
         };
-        for kind in ["rect", "ellipse", "diamond"] {
+        for kind in ["rect", "ellipse", "diamond", "triangle"] {
             let e = d.element(kind, 0.0, 0.0);
             assert_eq!(e.style.stroke_width, 1.5, "{kind} width");
             assert_eq!(e.hand, None, "{kind} keeps its own, clean hand");

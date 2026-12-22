@@ -8,7 +8,7 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
-## [Unreleased]
+## [0.17.0] - 2026-12-22
 
 ### Highlights
 
@@ -71,8 +71,9 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Narrated export camera and timing checks.** Fixed cameras are refused before checking the voice engine or contacting a speech server, and extended video lengths are reported in `notes`.
 - **Diagram live preview overlap.** Provisional layouts render under a fresh preview id so old nodes do not linger during editing.
 - **Dashed connectors in SVG export.** Connector bodies honour their dash style instead of exporting solid.
-- **Hold-to-shape recognition and plain snapped lines.** Hold-to-shape (`Alt+Shift+G` or **Shift** at release) now recognises **lines, rectangles, triangles, circles, ovals and diamonds** with live ghost previews (`triangle` commits as a closed `freehand` polygon that works with boolean ops; near-square ellipses snap to circles; elongated ovals are no longer misclassified as rectangles). Snapped pen lines always commit as plain straight lines without inheriting arrowheads, elbow routing, smart grid or UML relations from `arrow_defaults` (`8185ca19`).
+- **Hold-to-shape recognition, native triangle shape, and freeform cleanup.** Added **`triangle`** as a built-in shape (toolbar button, `U` shortcut, ports, labels, hand-drawn outlines, exports, replay, and boolean ops). Hold-to-shape (`Alt+Shift+G` or **Shift** at release) now fits **lines, rectangles, native triangles (preserving orientation), circles, ovals, and diamonds** against fitted side/radial geometry so hand-drawn rectangles no longer collapse into ovals, and gently tidies unrecognised closed or open freeform shapes instead of doing nothing. Snapped pen lines always commit as plain straight lines without inheriting arrowheads, elbow routing, smart grid or UML relations from `arrow_defaults`.
 - **Stroke opacity updates and vector shape zoom caching.** Opacity edits on freehand strokes repaint immediately, and shape outlines keep wrapper zoom and origin in their ink cache key.
+- **Avoid permanent "Update installed · Restart" loop.** Suppressed the restart pill when the running executable is already the same file on disk as `manifest.launcher` (e.g. after overwriting the launcher binary directly without updating `install.json`).
 
 ### Upgrade notes
 

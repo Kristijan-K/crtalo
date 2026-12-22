@@ -83,7 +83,7 @@ where
         e.kind.starts_with("ui_")
             || matches!(e.kind.as_str(), "arrow" | "frame" | "sticky")
             || (e.kind == "line" && bound)
-            || (matches!(e.kind.as_str(), "rect" | "ellipse" | "diamond") && labelled)
+            || (matches!(e.kind.as_str(), "rect" | "ellipse" | "diamond" | "triangle") && labelled)
     });
     let drawing = !diagram;
     if drawing {
@@ -92,7 +92,10 @@ where
         }
         use crate::scene::{Brush, FillStyle, Hand, Stage};
         for (e, specified) in elements.iter_mut().zip(closed_specified) {
-            if !matches!(e.kind.as_str(), "freehand" | "rect" | "ellipse" | "diamond") {
+            if !matches!(
+                e.kind.as_str(),
+                "freehand" | "rect" | "ellipse" | "diamond" | "triangle"
+            ) {
                 continue;
             }
             let sketch = construction(e);

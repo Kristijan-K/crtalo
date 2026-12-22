@@ -132,6 +132,11 @@ pub fn outline(e: &Element, tolerance: f32) -> Vec<Point> {
                 [e.x, c[1]],
             ]
         }
+        "triangle" => vec![
+            [e.x + e.w / 2.0, e.y],
+            [e.x + e.w, e.y + e.h],
+            [e.x, e.y + e.h],
+        ],
         "shape" | "frame" if e.shape.is_some() => crate::shape::outline_rings(e)
             .and_then(|(rings, _)| {
                 rings.first().map(|ring| {
@@ -1118,6 +1123,23 @@ pub fn edge(e: &Element, towards: Point) -> Point {
                 return turned(e, p);
             }
         }
+    }
+    if e.kind == "triangle" {
+        let (u, v) = (dx / hw, dy / hh);
+        let mut t = f32::INFINITY;
+        if v > 1e-6 {
+            t = t.min(1.0 / v);
+        }
+        let d_right = 2.0 * u - v;
+        if d_right > 1e-6 {
+            t = t.min(1.0 / d_right);
+        }
+        let d_left = -2.0 * u - v;
+        if d_left > 1e-6 {
+            t = t.min(1.0 / d_left);
+        }
+        let scale = if t.is_finite() { t } else { 1.0 };
+        return turned(e, [c[0] + dx * scale, c[1] + dy * scale]);
     }
     let (nx, ny) = (dx.abs() / hw, dy.abs() / hh);
     let scale = match e.kind.as_str() {
@@ -2211,7 +2233,7 @@ fn painted(e: &Element, strokes: &[Vec<Point>], memo: bool) -> [f32; 4] {
         "sticky" | "code" | "markdown" | "table" | "ui_card" | "ui_modal" => 14.0,
         // A timeline paints exactly its box: its lines and labels are kept inside it.
         kind if crate::source_element::is_source(kind) => 0.0,
-        "diamond" => width,
+        "diamond" | "triangle" => width,
         "text" => e.style.font_size.unwrap_or(14.0),
         _ => 1.0,
     };
@@ -2284,6 +2306,7 @@ fn painted(e: &Element, strokes: &[Vec<Point>], memo: bool) -> [f32; 4] {
             "rect"
                 | "ellipse"
                 | "diamond"
+                | "triangle"
                 | "ui_button"
                 | "ui_input"
                 | "ui_card"
@@ -2725,6 +2748,10 @@ fn contains(e: &Element, p: Point, margin: f32) -> bool {
     match e.kind.as_str() {
         "ellipse" => nx * nx + ny * ny <= 1.0,
         "diamond" => nx + ny <= 1.0,
+        "triangle" => {
+            let sy = (local[1] - c[1]) / hh;
+            sy >= -1.0 && sy <= 1.0 && nx <= (sy + 1.0) * 0.5
+        }
         _ => nx <= 1.0 && ny <= 1.0,
     }
 }
@@ -2766,6 +2793,11 @@ pub fn point_inside_shape_outline(e: &Element, p: Point) -> bool {
             dx * dx + dy * dy <= 1.001
         }
         "diamond" => (local[0] - c[0]).abs() / rx + (local[1] - c[1]).abs() / ry <= 1.001,
+        "triangle" => {
+            let nx = (local[0] - c[0]).abs() / rx;
+            let sy = (local[1] - c[1]) / ry;
+            sy >= -1.001 && sy <= 1.001 && nx <= (sy + 1.0) * 0.5 + 0.001
+        }
         _ => {
             local[0] >= e.x
                 && local[0] <= e.x + e.w
@@ -2847,6 +2879,7 @@ pub fn interior_rect(e: &Element) -> Option<[f32; 4]> {
         }
         "ellipse" => [0.15 * w, 0.15 * h, 0.70 * w, 0.70 * h],
         "diamond" => [0.25 * w, 0.25 * h, 0.50 * w, 0.50 * h],
+        "triangle" => [0.25 * w, 0.50 * h, 0.50 * w, 0.50 * h],
         "database" => {
             let cap = (h / 5.0).clamp(1.0, 18.0);
             let top = cap * 1.35;

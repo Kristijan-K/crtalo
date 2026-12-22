@@ -672,6 +672,18 @@ fn gesture_preview(
                         ghost = ghost.stroke(ring, ghost_width, ghost_color);
                     }
                 }
+                "freeform" => {
+                    if let Some(verts) = candidate.polygon.as_ref().filter(|v| v.len() >= 2) {
+                        let mut ring: Vec<[f32; 2]> = verts
+                            .iter()
+                            .map(|p| to_screen(viewport, p[0], p[1]))
+                            .collect();
+                        if candidate.closed && ring.len() >= 3 {
+                            ring.push(ring[0]);
+                        }
+                        ghost = ghost.stroke(ring, ghost_width, ghost_color);
+                    }
+                }
                 _ => {
                     let [x0, y0, x1, y1] = candidate.bounds;
                     let x1 = x1.max(x0 + 12.0);
@@ -794,6 +806,7 @@ fn placement_preview(
         let size = match kind {
             "ellipse" => [140.0, 100.0],
             "diamond" => [140.0, 100.0],
+            "triangle" => [140.0, 120.0],
             "sticky" => [180.0, 180.0],
             "frame" => [320.0, 220.0],
             _ => [160.0, 80.0],

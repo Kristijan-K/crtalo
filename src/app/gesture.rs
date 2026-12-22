@@ -649,13 +649,14 @@ pub(super) enum StrokeSource {
 
 /// The shape a held pen stroke would become on release, when hold-to-shape is opted in
 /// (or when Shift is held at release): the recognised kind, its world bounds `[left, top,
-/// right, bottom]`, for `"line"` its exact `[start, end]` endpoints, and for `"triangle"`
-/// its three world-space corner vertices.
+/// right, bottom]`, for `"line"` its exact `[start, end]` endpoints, and for `"triangle"` /
+/// `"freeform"` its world-space outline preview vertices.
 pub struct HoldShapeCandidate {
     pub kind: &'static str,
     pub bounds: [f32; 4],
     pub line: Option<[Point; 2]>,
     pub polygon: Option<Vec<Point>>,
+    pub closed: bool,
 }
 
 /// A pen stroke as it happened.
@@ -870,8 +871,11 @@ impl Pen {
 struct RecognizedShape {
     kind: &'static str,
     bounds: [f32; 4],
+    rotation: f32,
     line: Option<[Point; 2]>,
     polygon: Option<Vec<Point>>,
+    svg_d: Option<String>,
+    closed: bool,
 }
 
 /// Shortest Euclidean distance from `p` to the line segment `[a, b]`.
@@ -889,21 +893,156 @@ fn dist_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     (p[0] - px).hypot(p[1] - py)
 }
 
-/// Mean Euclidean distance from `pts` to the nearest edge of a closed polygon.
-fn mean_dist_to_polygon(pts: &[[f32; 2]], verts: &[[f32; 2]]) -> f32 {
-    if pts.is_empty() || verts.len() < 3 {
-        return f32::INFINITY;
+/// Resamples a closed loop to `n` evenly spaced points by arc length.
+fn resample_closed(pts: &[[f32; 2]], n: usize) -> Vec<[f32; 2]> {
+    if pts.len() < 2 || n == 0 {
+        return pts.to_vec();
     }
-    let n = verts.len();
-    let sum: f32 = pts
+    let mut loop_pts = Vec::with_capacity(pts.len() + 1);
+    loop_pts.extend_from_slice(pts);
+    let first = pts[0];
+    let last = pts[pts.len() - 1];
+    if (first[0] - last[0]).hypot(first[1] - last[1]) > 1e-5 {
+        loop_pts.push(first);
+    }
+    let mut dists = Vec::with_capacity(loop_pts.len());
+    dists.push(0.0_f32);
+    for w in loop_pts.windows(2) {
+        let prev = *dists.last().unwrap_or(&0.0);
+        dists.push(prev + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+    }
+    let total = *dists.last().unwrap_or(&0.0);
+    if total < 1e-5 {
+        return pts.iter().copied().take(n).collect();
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut j = 0usize;
+    let last_seg = dists.len().saturating_sub(2);
+    for k in 0..n {
+        let target = total * (k as f32) / (n as f32);
+        while j < last_seg && dists[j + 1] < target {
+            j += 1;
+        }
+        let seg = dists[j + 1] - dists[j];
+        let t = if seg > 1e-6 {
+            ((target - dists[j]) / seg).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let a = loop_pts[j];
+        let b = loop_pts[j + 1];
+        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+    out
+}
+
+/// Mean and 95th-percentile normalized distances from `pts` to the nearest edge of a closed polygon.
+fn poly_fit_errors(pts: &[[f32; 2]], verts: &[[f32; 2]], scale: f32) -> (f32, f32) {
+    if pts.is_empty() || verts.len() < 3 {
+        return (f32::INFINITY, f32::INFINITY);
+    }
+    let m = verts.len();
+    let inv = 1.0 / scale.max(1e-4);
+    let mut ds: Vec<f32> = pts
         .iter()
         .map(|&p| {
-            (0..n)
-                .map(|i| dist_to_segment(p, verts[i], verts[(i + 1) % n]))
+            (0..m)
+                .map(|i| dist_to_segment(p, verts[i], verts[(i + 1) % m]))
                 .fold(f32::INFINITY, f32::min)
+                * inv
         })
-        .sum();
-    sum / pts.len() as f32
+        .collect();
+    let mean = ds.iter().sum::<f32>() / ds.len() as f32;
+    ds.sort_by(f32::total_cmp);
+    let p95 = ds[((ds.len() - 1) * 95) / 100];
+    (mean, p95)
+}
+
+fn median_f32(values: &mut [f32], fallback: f32) -> f32 {
+    if values.is_empty() {
+        return fallback;
+    }
+    values.sort_by(f32::total_cmp);
+    values[values.len() / 2]
+}
+
+/// Fits an axis-aligned rectangle `[x0, y0, x1, y1]` to `pts` via iterative nearest-side medians,
+/// so edge wobble, rounded corners or overshoot hooks do not inflate its error relative to an ellipse.
+fn fit_axis_rect(pts: &[[f32; 2]]) -> [f32; 4] {
+    let (mut x0, mut y0, mut x1, mut y1) = bounds_of(pts);
+    let (mut left, mut right, mut top, mut bot) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..6 {
+        left.clear();
+        right.clear();
+        top.clear();
+        bot.clear();
+        for &[x, y] in pts {
+            let dl = (x - x0).abs();
+            let dr = (x - x1).abs();
+            let dt = (y - y0).abs();
+            let db = (y - y1).abs();
+            let m = dl.min(dr).min(dt).min(db);
+            if (m - dl).abs() < 1e-6 {
+                left.push(x);
+            } else if (m - dr).abs() < 1e-6 {
+                right.push(x);
+            } else if (m - dt).abs() < 1e-6 {
+                top.push(y);
+            } else {
+                bot.push(y);
+            }
+        }
+        let nx0 = median_f32(&mut left, x0);
+        let nx1 = median_f32(&mut right, x1);
+        let ny0 = median_f32(&mut top, y0);
+        let ny1 = median_f32(&mut bot, y1);
+        if nx1 - nx0 > 0.2 {
+            x0 = nx0;
+            x1 = nx1;
+        }
+        if ny1 - ny0 > 0.2 {
+            y0 = ny0;
+            y1 = ny1;
+        }
+    }
+    [x0, y0, x1, y1]
+}
+
+/// Fits an axis-aligned ellipse `(cx, cy, rx, ry)` to normalized closed stroke points and returns
+/// `(mean_err, p95_err, [cx, cy, rx, ry])`.
+fn fit_ellipse_norm(pts: &[[f32; 2]], stroke_area: f32) -> (f32, f32, [f32; 4]) {
+    let n = pts.len() as f32;
+    let cx = pts.iter().map(|p| p[0]).sum::<f32>() / n;
+    let cy = pts.iter().map(|p| p[1]).sum::<f32>() / n;
+    let mut rx = (2.0 * pts.iter().map(|p| (p[0] - cx).powi(2)).sum::<f32>() / n)
+        .sqrt()
+        .max(0.1);
+    let mut ry = (2.0 * pts.iter().map(|p| (p[1] - cy).powi(2)).sum::<f32>() / n)
+        .sqrt()
+        .max(0.1);
+    let mut rs = Vec::with_capacity(pts.len());
+    for _ in 0..3 {
+        rs.clear();
+        rs.extend(pts.iter().map(|p| ((p[0] - cx) / rx).hypot((p[1] - cy) / ry)));
+        let med_r = median_f32(&mut rs, 1.0);
+        if med_r > 0.1 {
+            rx *= med_r;
+            ry *= med_r;
+        }
+    }
+    let area = std::f32::consts::PI * rx * ry;
+    let ratio = stroke_area / area.max(1e-4);
+    if !(0.76..=1.22).contains(&ratio) {
+        return (f32::INFINITY, f32::INFINITY, [cx, cy, rx, ry]);
+    }
+    let mut ds: Vec<f32> = pts
+        .iter()
+        .map(|p| (((p[0] - cx) / rx).hypot((p[1] - cy) / ry) - 1.0).abs())
+        .collect();
+    let mean = ds.iter().sum::<f32>() / n;
+    ds.sort_by(f32::total_cmp);
+    let p95 = ds[((ds.len() - 1) * 95) / 100];
+    (mean, p95, [cx, cy, rx, ry])
 }
 
 /// Find the 3 extreme corner indices of a closed stroke (farthest from centroid, farthest from
@@ -948,102 +1087,519 @@ fn triangle_corner_indices(pts: &[[f32; 2]]) -> [usize; 3] {
     [a, b, c]
 }
 
-/// A rough geometric read of a hand-drawn open or closed stroke, for hold-to-shape.
+/// Converts 3 world-space triangle corners into a native `"triangle"` element's `[x0, y0, x1, y1]`
+/// unrotated box, clockwise rotation in degrees, and exact 3 preview vertices.
+fn triangle_box_and_rotation(verts: [Point; 3], raw_bounds: [f32; 4]) -> ([f32; 4], f32, Vec<Point>) {
+    // Pick the apex whose two adjacent edges are closest in length (most isosceles).
+    let apex_idx = (0..3)
+        .min_by(|&i, &j| {
+            let diff = |idx: usize| {
+                let p = verts[idx];
+                let a = verts[(idx + 1) % 3];
+                let b = verts[(idx + 2) % 3];
+                let l1 = (p[0] - a[0]).hypot(p[1] - a[1]);
+                let l2 = (p[0] - b[0]).hypot(p[1] - b[1]);
+                (l1 - l2).abs() / (l1 + l2).max(1.0)
+            };
+            diff(i).total_cmp(&diff(j))
+        })
+        .unwrap_or(0);
+    let apex = verts[apex_idx];
+    let ba = verts[(apex_idx + 1) % 3];
+    let bb = verts[(apex_idx + 2) % 3];
+    let mid = [(ba[0] + bb[0]) * 0.5, (ba[1] + bb[1]) * 0.5];
+    let vx = apex[0] - mid[0];
+    let vy = apex[1] - mid[1];
+    let raw_deg = vx.atan2(-vy).to_degrees();
+    let snapped = (raw_deg / 90.0).round() * 90.0;
+    let deg = if (raw_deg - snapped).abs() <= 15.0 {
+        if (snapped - -180.0).abs() < 0.01 {
+            180.0
+        } else {
+            snapped
+        }
+    } else {
+        raw_deg
+    };
+    let bounds = if deg.abs() < 0.01 || (deg.abs() - 180.0).abs() < 0.01 {
+        raw_bounds
+    } else {
+        let pivot = [
+            (raw_bounds[0] + raw_bounds[2]) * 0.5,
+            (raw_bounds[1] + raw_bounds[3]) * 0.5,
+        ];
+        let local: Vec<Point> = verts
+            .iter()
+            .map(|&p| geometry::rotate(p, pivot, -deg))
+            .collect();
+        let (lx0, ly0, lx1, ly1) = bounds_of(&local);
+        let lc = [(lx0 + lx1) * 0.5, (ly0 + ly1) * 0.5];
+        let wc = geometry::rotate(lc, pivot, deg);
+        let tw = (lx1 - lx0).max(12.0);
+        let th = (ly1 - ly0).max(12.0);
+        [
+            wc[0] - tw * 0.5,
+            wc[1] - th * 0.5,
+            wc[0] + tw * 0.5,
+            wc[1] + th * 0.5,
+        ]
+    };
+    let [x0, y0, x1, y1] = bounds;
+    let x1 = x1.max(x0 + 12.0);
+    let y1 = y1.max(y0 + 12.0);
+    let c = [(x0 + x1) * 0.5, (y0 + y1) * 0.5];
+    let preview = vec![
+        geometry::rotate([c[0], y0], c, deg),
+        geometry::rotate([x1, y1], c, deg),
+        geometry::rotate([x0, y1], c, deg),
+    ];
+    (bounds, deg, preview)
+}
+
+fn turn_angle_deg(a: Point, b: Point, c: Point) -> f32 {
+    let v1x = b[0] - a[0];
+    let v1y = b[1] - a[1];
+    let v2x = c[0] - b[0];
+    let v2y = c[1] - b[1];
+    let l1 = v1x.hypot(v1y);
+    let l2 = v2x.hypot(v2y);
+    if l1 < 1e-5 || l2 < 1e-5 {
+        return 0.0;
+    }
+    ((v1x * v2x + v1y * v2y) / (l1 * l2))
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
+}
+
+fn sample_quad(a: Point, ctrl: Point, b: Point, steps: usize, out: &mut Vec<Point>) {
+    for k in 1..=steps {
+        let t = k as f32 / steps as f32;
+        let u = 1.0 - t;
+        out.push([
+            u * u * a[0] + 2.0 * u * t * ctrl[0] + t * t * b[0],
+            u * u * a[1] + 2.0 * u * t * ctrl[1] + t * t * b[1],
+        ]);
+    }
+}
+
+/// Slightly fixes a hand-drawn closed freeform stroke: closes the loop cleanly, removes hand
+/// tremor via Douglas-Peucker simplification, preserves sharp polygon corners with straight
+/// segments and smooths gentle curved runs with quadratic Beziers.
+fn tidy_freeform_closed(points: &[Point], diag: f32) -> Option<RecognizedShape> {
+    let tol = (0.025 * diag).clamp(2.5, 14.0);
+    let mut ring = points.to_vec();
+    if ring.len() > 3 {
+        let first = ring[0];
+        let last = ring[ring.len() - 1];
+        if (first[0] - last[0]).hypot(first[1] - last[1]) < tol {
+            ring.pop();
+        }
+    }
+    let mut verts = crate::ink::brush::simplify_ring(&ring, tol);
+    let min_dist = (0.035 * diag).clamp(3.0, 18.0);
+    let mut changed = true;
+    while changed && verts.len() > 3 {
+        changed = false;
+        let m = verts.len();
+        for i in 0..m {
+            let a = verts[(i + m - 1) % m];
+            let b = verts[i];
+            let c = verts[(i + 1) % m];
+            if (b[0] - a[0]).hypot(b[1] - a[1]) < min_dist || dist_to_segment(b, a, c) < 0.7 * tol {
+                verts.remove(i);
+                changed = true;
+                break;
+            }
+        }
+    }
+    if verts.len() < 3 {
+        return None;
+    }
+    let m = verts.len();
+    let sharp: Vec<bool> = if m <= 6 {
+        vec![true; m]
+    } else {
+        (0..m)
+            .map(|i| turn_angle_deg(verts[(i + m - 1) % m], verts[i], verts[(i + 1) % m]) >= 38.0)
+            .collect()
+    };
+    let mid = |i: usize| -> Point {
+        let a = verts[i % m];
+        let b = verts[(i + 1) % m];
+        [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+    };
+
+    // Build sampled preview points first so bounds enclose any curved sections too.
+    let start = if sharp[0] { verts[0] } else { mid(m - 1) };
+    let mut preview = vec![start];
+    let mut cur = start;
+    for i in 0..m {
+        if sharp[i] {
+            if i > 0 {
+                preview.push(verts[i]);
+                cur = verts[i];
+            }
+            if !sharp[(i + 1) % m] {
+                let mi = mid(i);
+                preview.push(mi);
+                cur = mi;
+            }
+        } else {
+            let mi = mid(i);
+            sample_quad(cur, verts[i], mi, 6, &mut preview);
+            cur = mi;
+        }
+    }
+    let (x0, y0, x1, y1) = bounds_of(&preview);
+    let mut d = format!("M{:.2} {:.2}", start[0] - x0, start[1] - y0);
+    for i in 0..m {
+        if sharp[i] {
+            if i > 0 {
+                d.push_str(&format!(" L{:.2} {:.2}", verts[i][0] - x0, verts[i][1] - y0));
+            }
+            if !sharp[(i + 1) % m] {
+                let mi = mid(i);
+                d.push_str(&format!(" L{:.2} {:.2}", mi[0] - x0, mi[1] - y0));
+            }
+        } else {
+            let mi = mid(i);
+            d.push_str(&format!(
+                " Q{:.2} {:.2} {:.2} {:.2}",
+                verts[i][0] - x0,
+                verts[i][1] - y0,
+                mi[0] - x0,
+                mi[1] - y0,
+            ));
+        }
+    }
+    d.push_str(" Z");
+    Some(RecognizedShape {
+        kind: "freeform",
+        bounds: [x0, y0, x1, y1],
+        rotation: 0.0,
+        line: None,
+        polygon: Some(preview),
+        svg_d: Some(d),
+        closed: true,
+    })
+}
+
+/// Slightly fixes an open non-line freeform stroke by removing tremor and smoothing gentle bends
+/// while keeping crisp corners intact.
+fn tidy_freeform_open(points: &[Point], diag: f32) -> Option<RecognizedShape> {
+    let tol = (0.022 * diag).clamp(2.0, 12.0);
+    let mut verts = crate::ink::brush::simplify_open(points, tol);
+    let min_dist = (0.03 * diag).clamp(2.5, 16.0);
+    let mut i = 1;
+    while i + 1 < verts.len() {
+        let a = verts[i - 1];
+        let b = verts[i];
+        let c = verts[i + 1];
+        if (b[0] - a[0]).hypot(b[1] - a[1]) < min_dist || dist_to_segment(b, a, c) < 0.7 * tol {
+            verts.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    if verts.len() < 2 {
+        return None;
+    }
+    let m = verts.len();
+    let mut sharp = vec![true; m];
+    for idx in 1..m - 1 {
+        sharp[idx] = turn_angle_deg(verts[idx - 1], verts[idx], verts[idx + 1]) >= 38.0;
+    }
+    let mid = |idx: usize| -> Point {
+        let a = verts[idx];
+        let b = verts[idx + 1];
+        [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+    };
+
+    let start = verts[0];
+    let mut preview = vec![start];
+    let mut cur = start;
+    if m > 2 && !sharp[1] {
+        let m0 = mid(0);
+        preview.push(m0);
+        cur = m0;
+    }
+    for idx in 1..m - 1 {
+        if sharp[idx] {
+            preview.push(verts[idx]);
+            cur = verts[idx];
+            if idx + 1 < m - 1 && !sharp[idx + 1] {
+                let mi = mid(idx);
+                preview.push(mi);
+                cur = mi;
+            }
+        } else {
+            let end = if idx + 1 == m - 1 {
+                verts[m - 1]
+            } else {
+                mid(idx)
+            };
+            sample_quad(cur, verts[idx], end, 6, &mut preview);
+            cur = end;
+        }
+    }
+    if preview.last().copied() != Some(verts[m - 1]) {
+        preview.push(verts[m - 1]);
+    }
+    let (x0, y0, x1, y1) = bounds_of(&preview);
+    let mut d = format!("M{:.2} {:.2}", start[0] - x0, start[1] - y0);
+    if m > 2 && !sharp[1] {
+        let m0 = mid(0);
+        d.push_str(&format!(" L{:.2} {:.2}", m0[0] - x0, m0[1] - y0));
+    }
+    let mut reached_end = false;
+    for idx in 1..m - 1 {
+        if sharp[idx] {
+            d.push_str(&format!(
+                " L{:.2} {:.2}",
+                verts[idx][0] - x0,
+                verts[idx][1] - y0
+            ));
+            if idx + 1 < m - 1 && !sharp[idx + 1] {
+                let mi = mid(idx);
+                d.push_str(&format!(" L{:.2} {:.2}", mi[0] - x0, mi[1] - y0));
+            }
+        } else {
+            let end = if idx + 1 == m - 1 {
+                reached_end = true;
+                verts[m - 1]
+            } else {
+                mid(idx)
+            };
+            d.push_str(&format!(
+                " Q{:.2} {:.2} {:.2} {:.2}",
+                verts[idx][0] - x0,
+                verts[idx][1] - y0,
+                end[0] - x0,
+                end[1] - y0,
+            ));
+        }
+    }
+    if !reached_end {
+        d.push_str(&format!(
+            " L{:.2} {:.2}",
+            verts[m - 1][0] - x0,
+            verts[m - 1][1] - y0
+        ));
+    }
+    Some(RecognizedShape {
+        kind: "freeform",
+        bounds: [x0, y0, x1, y1],
+        rotation: 0.0,
+        line: None,
+        polygon: Some(preview),
+        svg_d: Some(d),
+        closed: false,
+    })
+}
+
+/// A geometric read of a hand-drawn open or closed stroke, for hold-to-shape.
 /// Recognises lines, rectangles, ellipses (snapping near-square ellipses to circles),
-/// diamonds, and triangles.
+/// diamonds, and native triangles, and gently cleans up unrecognised freeform shapes.
 fn recognize_shape(points: &[Point]) -> Option<RecognizedShape> {
     if points.len() < 6 {
         return None;
     }
     let (left, top, right, bottom) = bounds_of(points);
     let (w, h) = (right - left, bottom - top);
-    let diag = w.hypot(h).max(1.0);
+    let diag = w.hypot(h);
+    if diag < 12.0 {
+        return None;
+    }
     let first = points[0];
     let last = points[points.len() - 1];
-    let closed = (first[0] - last[0]).hypot(first[1] - last[1]) < 0.22 * diag;
+    let closed = (first[0] - last[0]).hypot(first[1] - last[1]) < 0.25 * diag
+        && w.min(h) >= 0.12 * diag;
     if !closed {
         let len = geometry::path_length(points);
         if len < 1.0 {
             return None;
         }
-        let (dx, dy) = (last[0] - first[0], last[1] - first[1]);
-        let line_len = dx.hypot(dy).max(0.001);
+        let line_len = (last[0] - first[0]).hypot(last[1] - first[1]);
         let max_dev = points
             .iter()
-            .map(|p| ((p[0] - first[0]) * dy - (p[1] - first[1]) * dx).abs() / line_len)
-            .fold(0.0, f32::max);
-        return (max_dev / len < 0.08).then(|| RecognizedShape {
-            kind: "line",
-            bounds: [left, top, right, bottom],
-            line: Some([first, last]),
-            polygon: None,
-        });
+            .map(|&p| dist_to_segment(p, first, last))
+            .fold(0.0_f32, f32::max);
+        if max_dev / len < 0.08 && line_len / len > 0.90 {
+            return Some(RecognizedShape {
+                kind: "line",
+                bounds: [left, top, right, bottom],
+                rotation: 0.0,
+                line: Some([first, last]),
+                polygon: None,
+                svg_d: None,
+                closed: false,
+            });
+        }
+        return tidy_freeform_open(points, diag);
     }
-    // Reject collapsed/flat back-and-forth strokes as closed shapes.
-    if w.min(h) < 0.12 * diag || diag < 12.0 {
-        return None;
-    }
+
     let cx = (left + right) * 0.5;
     let cy = (top + bottom) * 0.5;
     let rx = (w * 0.5).max(1.0);
     let ry = (h * 0.5).max(1.0);
-    // Map stroke points into normalised [-1, 1] x [-1, 1] bbox space so elongated ovals,
-    // wide rectangles, and tall diamonds all score identically to their square counterparts.
-    let norm: Vec<[f32; 2]> = points
+    // Normalise into [-1, 1]^2 first, then arc-length resample evenly so elongated ovals and
+    // uneven hand speed have zero sampling bias.
+    let norm_raw: Vec<[f32; 2]> = points
         .iter()
         .map(|p| [(p[0] - cx) / rx, (p[1] - cy) / ry])
         .collect();
-
+    let norm = resample_closed(&norm_raw, 64);
     let stroke_area = shoelace(&norm).abs();
-    if stroke_area < 0.35 {
+    if stroke_area < 0.20 {
         return None;
     }
 
-    let ellipse_err: f32 = norm
-        .iter()
-        .map(|p| (p[0].hypot(p[1]) - 1.0).abs())
-        .sum::<f32>()
-        / norm.len() as f32;
-    let rect_verts = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
-    let rect_err = mean_dist_to_polygon(&norm, &rect_verts);
-    let diamond_verts = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
-    let diamond_err = mean_dist_to_polygon(&norm, &diamond_verts);
+    // 1. Fitted axis-aligned rectangle.
+    let rect_box = fit_axis_rect(&norm);
+    let rect_w = rect_box[2] - rect_box[0];
+    let rect_h = rect_box[3] - rect_box[1];
+    let rect_ratio = stroke_area / (rect_w * rect_h).max(1e-4);
+    let (rect_err, rect_p95) = if (0.76..=1.22).contains(&rect_ratio) {
+        let verts = [
+            [rect_box[0], rect_box[1]],
+            [rect_box[2], rect_box[1]],
+            [rect_box[2], rect_box[3]],
+            [rect_box[0], rect_box[3]],
+        ];
+        poly_fit_errors(&norm, &verts, (rect_w + rect_h) * 0.25)
+    } else {
+        (f32::INFINITY, f32::INFINITY)
+    };
+
+    // 2. Fitted axis-aligned ellipse.
+    let (ellipse_err, ellipse_p95, ell_fit) = fit_ellipse_norm(&norm, stroke_area);
+
+    // 3. Fitted axis-aligned diamond (axis-aligned square in u = x+y, v = x-y space).
+    let uv: Vec<[f32; 2]> = norm.iter().map(|p| [p[0] + p[1], p[0] - p[1]]).collect();
+    let uv_box = fit_axis_rect(&uv);
+    let u_span = uv_box[2] - uv_box[0];
+    let v_span = uv_box[3] - uv_box[1];
+    let uv_asp = u_span.max(v_span) / u_span.min(v_span).max(1e-4);
+    let dia_ratio = stroke_area / (0.5 * u_span * v_span).max(1e-4);
+    let (diamond_err, diamond_p95) = if uv_asp <= 1.55 && (0.76..=1.22).contains(&dia_ratio) {
+        let uv_verts = [
+            [uv_box[0], uv_box[1]],
+            [uv_box[2], uv_box[1]],
+            [uv_box[2], uv_box[3]],
+            [uv_box[0], uv_box[3]],
+        ];
+        poly_fit_errors(&uv, &uv_verts, (u_span + v_span) * 0.25)
+    } else {
+        (f32::INFINITY, f32::INFINITY)
+    };
+
+    // 4. Fitted triangle (bounded both below and above on area so concave L/T shapes do not match).
     let [ia, ib, ic] = triangle_corner_indices(&norm);
     let tri_norm = [norm[ia], norm[ib], norm[ic]];
     let tri_area = shoelace(&tri_norm).abs();
-    let tri_err = if tri_area > 0.72 * stroke_area {
-        mean_dist_to_polygon(&norm, &tri_norm)
+    let tri_ratio = tri_area / stroke_area.max(1e-4);
+    let (tri_err, tri_p95) = if (0.75..=1.22).contains(&tri_ratio) {
+        let (tx0, ty0, tx1, ty1) = bounds_of(&tri_norm);
+        poly_fit_errors(&norm, &tri_norm, ((tx1 - tx0) + (ty1 - ty0)) * 0.25)
     } else {
-        f32::INFINITY
+        (f32::INFINITY, f32::INFINITY)
     };
 
-    let candidates = [
-        ("ellipse", ellipse_err),
-        ("rect", rect_err),
-        ("diamond", diamond_err),
-        ("triangle", tri_err),
-    ];
-    let (kind, best_err) = candidates
-        .into_iter()
-        .min_by(|a, b| a.1.total_cmp(&b.1))?;
-    if best_err > 0.20 {
-        return None;
+    let best = [
+        ("rect", rect_err, rect_p95),
+        ("ellipse", ellipse_err, ellipse_p95),
+        ("diamond", diamond_err, diamond_p95),
+        ("triangle", tri_err, tri_p95),
+    ]
+    .into_iter()
+    .filter(|&(_, mean, p95)| mean <= 0.145 && p95 <= 0.32)
+    .min_by(|a, b| a.1.total_cmp(&b.1));
+
+    let Some((kind, _, _)) = best else {
+        return tidy_freeform_closed(points, diag);
+    };
+
+    match kind {
+        "rect" => {
+            let bounds = [
+                (cx + rect_box[0] * rx).clamp(left, right),
+                (cy + rect_box[1] * ry).clamp(top, bottom),
+                (cx + rect_box[2] * rx).clamp(left, right),
+                (cy + rect_box[3] * ry).clamp(top, bottom),
+            ];
+            Some(RecognizedShape {
+                kind: "rect",
+                bounds,
+                rotation: 0.0,
+                line: None,
+                polygon: None,
+                svg_d: None,
+                closed: true,
+            })
+        }
+        "ellipse" => {
+            let [ecx, ecy, erx, ery] = ell_fit;
+            let world_cx = (cx + ecx * rx).clamp(left, right);
+            let world_cy = (cy + ecy * ry).clamp(top, bottom);
+            let world_rx = (erx * rx).clamp(6.0, w * 0.55);
+            let world_ry = (ery * ry).clamp(6.0, h * 0.55);
+            let bounds = if world_rx.max(world_ry) / world_rx.min(world_ry).max(1.0) <= 1.25 {
+                // Near-square ellipse snaps to a true circle.
+                let half = (world_rx + world_ry) * 0.5;
+                [
+                    world_cx - half,
+                    world_cy - half,
+                    world_cx + half,
+                    world_cy + half,
+                ]
+            } else {
+                [
+                    world_cx - world_rx,
+                    world_cy - world_ry,
+                    world_cx + world_rx,
+                    world_cy + world_ry,
+                ]
+            };
+            Some(RecognizedShape {
+                kind: "ellipse",
+                bounds,
+                rotation: 0.0,
+                line: None,
+                polygon: None,
+                svg_d: None,
+                closed: true,
+            })
+        }
+        "diamond" => Some(RecognizedShape {
+            kind: "diamond",
+            bounds: [left, top, right, bottom],
+            rotation: 0.0,
+            line: None,
+            polygon: None,
+            svg_d: None,
+            closed: true,
+        }),
+        "triangle" => {
+            let world_verts = [
+                [cx + tri_norm[0][0] * rx, cy + tri_norm[0][1] * ry],
+                [cx + tri_norm[1][0] * rx, cy + tri_norm[1][1] * ry],
+                [cx + tri_norm[2][0] * rx, cy + tri_norm[2][1] * ry],
+            ];
+            let (bounds, rotation, preview) =
+                triangle_box_and_rotation(world_verts, [left, top, right, bottom]);
+            Some(RecognizedShape {
+                kind: "triangle",
+                bounds,
+                rotation,
+                line: None,
+                polygon: Some(preview),
+                svg_d: None,
+                closed: true,
+            })
+        }
+        _ => tidy_freeform_closed(points, diag),
     }
-
-    let bounds = if kind == "ellipse" && w.max(h) / w.min(h).max(1.0) <= 1.25 {
-        // Near-square ellipse snaps to a true circle.
-        let half = (w + h) * 0.25;
-        [cx - half, cy - half, cx + half, cy + half]
-    } else {
-        [left, top, right, bottom]
-    };
-    let polygon = (kind == "triangle").then(|| vec![points[ia], points[ib], points[ic]]);
-    Some(RecognizedShape {
-        kind,
-        bounds,
-        line: None,
-        polygon,
-    })
 }
 
 fn shoelace(points: &[Point]) -> f32 {
@@ -3679,33 +4235,37 @@ impl AppState {
             .flatten();
         let mut next = self.store.document.clone();
         let id = match &recognized {
-            Some(shape) if shape.kind == "triangle" => {
-                let verts = shape.polygon.as_deref().unwrap_or(&[]);
+            Some(shape) if shape.kind == "freeform" => {
                 let [x0, y0, x1, y1] = shape.bounds;
                 let mut e = self
                     .defaults
                     .element("freehand", (x0 + x1) * 0.5, (y0 + y1) * 0.5);
                 e.x = x0;
                 e.y = y0;
-                e.w = (x1 - x0).max(12.0);
-                e.h = (y1 - y0).max(12.0);
-                e.closed = true;
-                let mut d = String::new();
-                for (i, p) in verts.iter().enumerate() {
-                    if i > 0 {
-                        d.push(' ');
-                    }
-                    d.push(if i == 0 { 'M' } else { 'L' });
-                    d.push_str(&format!("{:.2} {:.2}", p[0] - x0, p[1] - y0));
-                }
-                d.push_str(" Z");
-                e.d = Some(d);
+                e.w = (x1 - x0).max(if shape.closed { 12.0 } else { 1.0 });
+                e.h = (y1 - y0).max(if shape.closed { 12.0 } else { 1.0 });
+                e.closed = shape.closed;
+                e.d = shape.svg_d.clone();
                 e.points.clear();
-                e.brush = None;
-                e.hand = (self.defaults.shape.hand != crate::scene::Hand::Clean)
-                    .then_some(self.defaults.shape.hand);
-                e.style.fill = self.defaults.fill.clone();
-                e.style.stroke_width = self.defaults.shape.width;
+                if shape.closed {
+                    e.brush = None;
+                    e.hand = (self.defaults.shape.hand != crate::scene::Hand::Clean)
+                        .then_some(self.defaults.shape.hand);
+                    e.style.fill = self.defaults.fill.clone();
+                    e.style.stroke_width = self.defaults.shape.width;
+                } else {
+                    let (colour, width) = self.defaults.freehand_look(was_highlighter);
+                    e.style.stroke = colour;
+                    e.style.stroke_width = width;
+                    e.style.opacity = self.defaults.opacity;
+                    e.brush = Some(if was_highlighter {
+                        Brush::Highlighter
+                    } else {
+                        self.defaults.brush
+                    });
+                    e.hand = (self.defaults.hand != crate::scene::Hand::Clean)
+                        .then_some(self.defaults.hand);
+                }
                 e.author = Some(Author::User);
                 let id = e.id.clone();
                 next.elements.push(e);
@@ -3720,8 +4280,11 @@ impl AppState {
                 e.y = y0;
                 e.w = (x1 - x0).max(12.0);
                 e.h = (y1 - y0).max(12.0);
+                e.rotation = shape.rotation;
                 if shape.kind == "line" {
-                    let [a, b] = shape.line.unwrap_or([pen.points[0], pen.points[pen.points.len() - 1]]);
+                    let [a, b] = shape
+                        .line
+                        .unwrap_or([pen.points[0], pen.points[pen.points.len() - 1]]);
                     e.points = vec![[a[0] - x0, a[1] - y0], [b[0] - x0, b[1] - y0]];
                     // A snapped pen stroke is always a plain straight line, never inheriting
                     // arrowheads, elbow routing, smart grid, or a UML relation from arrow defaults.
@@ -4035,6 +4598,7 @@ impl AppState {
             bounds: shape.bounds,
             line: shape.line,
             polygon: shape.polygon,
+            closed: shape.closed,
         })
     }
 
@@ -6357,38 +6921,187 @@ mod stylus_and_modifier_tests {
     }
 
     #[test]
-    fn hold_to_shape_commits_triangle_as_closed_freehand_polygon() {
+    fn hold_to_shape_commits_native_triangle_shape_with_orientation() {
         let mut s = state();
-        let pts = sample_polyline(&[[100.0, 0.0], [200.0, 160.0], [0.0, 160.0]], 10);
-        let n = pts.len();
-        let pen = Pen {
-            source: StrokeSource::Pointer,
-            started: Instant::now(),
-            start_x_time_ms: None,
-            start_screen: [0.0, 0.0],
-            points: pts,
-            time_ms: (0..n).map(|i| i as u32 * 10).collect(),
-            pressure: Vec::new(),
-            tilt: Vec::new(),
-            last_pressure: None,
-            last_tilt: None,
-            highlighter: false,
-            smooth: true,
-            shift_held: true,
-            alt_held: false,
-        };
         let shift = Mods {
             shift: true,
             ..Default::default()
         };
-        s.finish_stroke(pen, shift);
+        let make_pen = |pts: Vec<Point>| {
+            let n = pts.len();
+            Pen {
+                source: StrokeSource::Pointer,
+                started: Instant::now(),
+                start_x_time_ms: None,
+                start_screen: [0.0, 0.0],
+                points: pts,
+                time_ms: (0..n).map(|i| i as u32 * 10).collect(),
+                pressure: Vec::new(),
+                tilt: Vec::new(),
+                last_pressure: None,
+                last_tilt: None,
+                highlighter: false,
+                smooth: true,
+                shift_held: true,
+                alt_held: false,
+            }
+        };
+
+        // Upright triangle -> native "triangle" at 0 degrees.
+        let up = sample_polyline(&[[100.0, 0.0], [200.0, 160.0], [0.0, 160.0]], 10);
+        s.finish_stroke(make_pen(up), shift);
+        let e = &s.store.document.elements[0];
+        assert_eq!(e.kind, "triangle");
+        assert!(e.rotation.abs() < 0.01);
+        assert!(crate::boolean_ops::is_operand(e));
+
+        // Upside-down triangle -> native "triangle" rotated 180 degrees.
+        let down = sample_polyline(&[[0.0, 0.0], [200.0, 0.0], [100.0, 160.0]], 10);
+        s.finish_stroke(make_pen(down), shift);
+        let e2 = &s.store.document.elements[1];
+        assert_eq!(e2.kind, "triangle");
+        assert!((e2.rotation.abs() - 180.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn hand_drawn_messy_rectangles_recognize_as_rect_not_ellipse() {
+        // Wobbly rectangle with ~10% hand tremor on each edge.
+        let mut wobbly = Vec::new();
+        let corners = [[0.0_f32, 0.0], [200.0, 0.0], [200.0, 100.0], [0.0, 100.0]];
+        for i in 0..4 {
+            let a = corners[i];
+            let b = corners[(i + 1) % 4];
+            let nx = -(b[1] - a[1]);
+            let ny = b[0] - a[0];
+            let l = nx.hypot(ny).max(1.0);
+            for k in 0..16 {
+                let t = k as f32 / 16.0;
+                let w = 10.0 * (t * std::f32::consts::PI * 2.5 + i as f32 * 1.7).sin();
+                wobbly.push([
+                    a[0] + (b[0] - a[0]) * t + w * nx / l,
+                    a[1] + (b[1] - a[1]) * t + w * ny / l,
+                ]);
+            }
+        }
+        wobbly.push(wobbly[0]);
+        assert_eq!(
+            recognize_shape(&wobbly).expect("wobbly rect").kind,
+            "rect"
+        );
+
+        // Rectangle with overshoot hook at closing corner.
+        let mut overshoot = sample_polyline(&corners, 12);
+        overshoot.push([0.0, -18.0]);
+        overshoot.push([15.0, -12.0]);
+        assert_eq!(
+            recognize_shape(&overshoot).expect("overshoot rect").kind,
+            "rect"
+        );
+
+        // Slightly tilted (8 deg) hand-drawn rectangle.
+        let rad = 8.0_f32.to_radians();
+        let (s, c) = rad.sin_cos();
+        let tilted: Vec<Point> = sample_polyline(
+            &[[-100.0, -50.0], [100.0, -50.0], [100.0, 50.0], [-100.0, 50.0]],
+            12,
+        )
+        .into_iter()
+        .map(|[x, y]| [x * c - y * s, x * s + y * c])
+        .collect();
+        assert_eq!(
+            recognize_shape(&tilted).expect("tilted rect").kind,
+            "rect"
+        );
+
+        // Slightly imperfect trapezoid/box drawn by hand.
+        let rough = vec![
+            [10.0, 5.0],
+            [6.0, 35.0],
+            [2.0, 65.0],
+            [8.0, 92.0],
+            [50.0, 95.0],
+            [110.0, 98.0],
+            [165.0, 94.0],
+            [172.0, 70.0],
+            [160.0, 35.0],
+            [152.0, 8.0],
+            [100.0, 4.0],
+            [50.0, 6.0],
+            [12.0, 5.0],
+        ];
+        assert_eq!(recognize_shape(&rough).expect("rough rect").kind, "rect");
+    }
+
+    #[test]
+    fn hold_to_shape_slightly_fixes_closed_and_open_freeform_shapes() {
+        let mut s = state();
+        let shift = Mods {
+            shift: true,
+            ..Default::default()
+        };
+        let make_pen = |pts: Vec<Point>| {
+            let n = pts.len();
+            Pen {
+                source: StrokeSource::Pointer,
+                started: Instant::now(),
+                start_x_time_ms: None,
+                start_screen: [0.0, 0.0],
+                points: pts,
+                time_ms: (0..n).map(|i| i as u32 * 10).collect(),
+                pressure: Vec::new(),
+                tilt: Vec::new(),
+                last_pressure: None,
+                last_tilt: None,
+                highlighter: false,
+                smooth: true,
+                shift_held: true,
+                alt_held: false,
+            }
+        };
+
+        // Closed T-shaped concave freeform polygon with hand wobble.
+        let t_corners = [
+            [0.0, 0.0],
+            [200.0, 0.0],
+            [200.0, 70.0],
+            [130.0, 75.0],
+            [110.0, 150.0],
+            [70.0, 150.0],
+            [60.0, 80.0],
+            [0.0, 70.0],
+        ];
+        let mut t_pts = sample_polyline(&t_corners, 10);
+        for (i, p) in t_pts.iter_mut().enumerate() {
+            p[0] += 2.5 * (i as f32 * 0.9).sin();
+            p[1] += 2.5 * (i as f32 * 1.1).cos();
+        }
+        let rec = recognize_shape(&t_pts).expect("freeform T should be slightly fixed");
+        assert_eq!(rec.kind, "freeform");
+        assert!(rec.closed);
+        assert!(rec.svg_d.as_deref().is_some_and(|d| d.starts_with('M') && d.ends_with('Z')));
+        s.finish_stroke(make_pen(t_pts), shift);
         let e = &s.store.document.elements[0];
         assert_eq!(e.kind, "freehand");
         assert!(e.closed);
         assert!(e.d.as_deref().is_some_and(|d| d.starts_with('M') && d.ends_with('Z')));
-        assert!(e.points.is_empty());
-        assert!(e.brush.is_none());
         assert!(crate::boolean_ops::is_operand(e));
+
+        // Open curved wave -> slightly fixed open freeform stroke.
+        let wave: Vec<Point> = (0..40)
+            .map(|i| {
+                let x = i as f32 * 6.0;
+                let y = 50.0 * (i as f32 * 0.25).sin() + 1.5 * (i as f32 * 1.7).cos();
+                [x, y]
+            })
+            .collect();
+        let rec_open = recognize_shape(&wave).expect("open freeform curve should be slightly fixed");
+        assert_eq!(rec_open.kind, "freeform");
+        assert!(!rec_open.closed);
+        s.finish_stroke(make_pen(wave), shift);
+        let e_open = &s.store.document.elements[1];
+        assert_eq!(e_open.kind, "freehand");
+        assert!(!e_open.closed);
+        assert!(e_open.d.as_deref().is_some_and(|d| d.starts_with('M') && !d.ends_with('Z')));
     }
 
     #[test]

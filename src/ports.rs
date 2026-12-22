@@ -10,6 +10,14 @@ pub fn default_ports(e: &Element) -> Vec<(String, [f32; 2])> {
     if !crate::scene::supports_ports(&e.kind) && !matches!(e.kind.as_str(), "lane" | "table" | "code" | "markdown") {
         return Vec::new();
     }
+    if e.kind == "triangle" {
+        return vec![
+            ("top".into(), [0.5, 0.0]),
+            ("right".into(), [0.75, 0.5]),
+            ("bottom".into(), [0.5, 1.0]),
+            ("left".into(), [0.25, 0.5]),
+        ];
+    }
     if matches!(e.kind.as_str(), "ellipse" | "diamond" | "database" | "shape") {
         return vec![
             ("top".into(), [0.5, 0.0]),
@@ -116,6 +124,30 @@ pub fn project_perimeter_anchor(e: &Element, point: [f32; 2]) -> ([f32; 2], [f32
             } else {
                 (0.5 + 0.5 * dx / norm, 0.5 + 0.5 * dy / norm)
             }
+        }
+        "triangle" => {
+            let q = [(local[0] - e.x) / w, (local[1] - e.y) / h];
+            let edges = [
+                ([0.5_f32, 0.0], [1.0, 1.0]),
+                ([1.0, 1.0], [0.0, 1.0]),
+                ([0.0, 1.0], [0.5, 0.0]),
+            ];
+            let mut best = (0.5, 0.0);
+            let mut best_d2 = f32::INFINITY;
+            for (a, b) in edges {
+                let abx = b[0] - a[0];
+                let aby = b[1] - a[1];
+                let len2 = abx * abx + aby * aby;
+                let t = (((q[0] - a[0]) * abx + (q[1] - a[1]) * aby) / len2).clamp(0.0, 1.0);
+                let px = a[0] + t * abx;
+                let py = a[1] + t * aby;
+                let d2 = (q[0] - px).powi(2) + (q[1] - py).powi(2);
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best = (px, py);
+                }
+            }
+            best
         }
         _ => {
             let rx = ((local[0] - e.x) / w).clamp(0.0, 1.0);

@@ -416,6 +416,7 @@ fn toolbar_shape_buttons_select_their_tool_without_inserting() {
         ("tool-rect", Tool::Rect),
         ("tool-ellipse", Tool::Ellipse),
         ("tool-diamond", Tool::Diamond),
+        ("tool-triangle", Tool::Triangle),
         ("tool-line", Tool::Line),
         ("tool-sticky", Tool::Sticky),
         ("tool-frame", Tool::Frame),
@@ -4244,12 +4245,31 @@ fn the_share_chooser_offers_a_quick_or_a_persistent_link() {
     assert_eq!(rt.state.modal, Modal::ShareChoice);
     assert!(has(&rt, "share-choice-quick"));
     assert!(has(&rt, "share-choice-persistent"));
+    assert!(has(&rt, "share-choice-web"));
     click(&mut rt, "share-choice-persistent");
     assert_eq!(rt.state.modal, Modal::PersistentLink);
     assert!(has(&rt, "share-link-create"));
     click(&mut rt, "share-link-cancel");
     assert_eq!(rt.state.modal, Modal::None);
     assert!(!rt.state.is_collab_host(), "cancelling starts nothing");
+}
+
+#[test]
+fn the_share_chooser_opens_the_form_for_a_web_browser_link() {
+    let fake = crate::app::share_links::fake::Fake::new(true, Vec::new());
+    let mut rt = links_rt(&fake, None);
+    click(&mut rt, "share-toggle");
+    assert_eq!(rt.state.modal, Modal::ShareChoice);
+    click(&mut rt, "share-choice-web");
+    assert_eq!(rt.state.modal, Modal::PersistentLink);
+    assert!(rt.state.share_links.enable_web);
+    assert!(rt.state.share_links.view_only);
+    assert!(has(&rt, "share-link-web-on"));
+    assert!(has(&rt, "share-link-web-off"));
+    click(&mut rt, "share-link-web-off");
+    assert!(!rt.state.share_links.enable_web);
+    click(&mut rt, "share-link-web-on");
+    assert!(rt.state.share_links.enable_web);
 }
 
 #[test]

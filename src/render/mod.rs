@@ -1136,7 +1136,7 @@ pub(crate) fn can_batch_vector(e: &Element) -> bool {
         "freehand" if ink::wants_ink(e) => false,
         "freehand" => opaque_paint(&e.style),
         "line" | "arrow" => e.style.stroke_width > 0.0 && opaque_text(&e.style.stroke),
-        "rect" | "ellipse" | "diamond" => {
+        "rect" | "ellipse" | "diamond" | "triangle" => {
             // A Rune box snaps its edges to device pixels, and a hand-drawn outline goes through
             // the brush layer; both keep their own node.
             if (e.kind == "rect" && shapes::plain_box(e)) || ink::wants_hand_shape(e) {
@@ -1240,7 +1240,7 @@ pub(crate) fn append_batched_vector_clipped(
                 shapes::append_connector(shape, &local, e, theme, strokes)
             }
         }
-        "rect" | "ellipse" | "diamond" => shapes::append_outlined(shape, &local, e, theme),
+        "rect" | "ellipse" | "diamond" | "triangle" => shapes::append_outlined(shape, &local, e, theme),
         _ => shape,
     }
 }
@@ -1559,7 +1559,7 @@ pub fn marker_overflows(
             let regions = geometry::regions_of(e, strokes);
             !regions.is_empty() && shapes::plain_marker_overflows(&regions, 1.0, angle)
         }
-        "rect" | "ellipse" | "diamond" if ink::wants_hand_shape(e) => {
+        "rect" | "ellipse" | "diamond" | "triangle" if ink::wants_hand_shape(e) => {
             // The same region a hand-drawn shape fills with: its outline, in world units.
             let mut region = e.clone();
             (region.x, region.y, region.rotation) = (0.0, 0.0, 0.0);
@@ -1567,7 +1567,7 @@ pub fn marker_overflows(
             (region.x, region.y, region.rotation) = (e.x, e.y, e.rotation);
             ink::marker_overflows(&region, mine)
         }
-        "rect" | "ellipse" | "diamond" => {
+        "rect" | "ellipse" | "diamond" | "triangle" => {
             shapes::plain_marker_overflows(&[geometry::outline(e, 0.06)], 1.0, angle)
         }
         _ => false,
@@ -1608,12 +1608,12 @@ fn parts(
                 shapes::connector(local, e, theme, strokes, end_boxes)
             }
         }
-        "ellipse" | "diamond" if ink::wants_hand_shape(e) => {
+        "ellipse" | "diamond" | "triangle" if ink::wants_hand_shape(e) => {
             let mut out = ink::hand_shape(local, e, theme, mine);
             out.extend(label(local, e, theme));
             out
         }
-        "ellipse" | "diamond" => {
+        "ellipse" | "diamond" | "triangle" => {
             let mut out = shapes::outlined(
                 local,
                 e,

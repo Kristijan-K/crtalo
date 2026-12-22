@@ -586,7 +586,7 @@ fn outline_with_tolerance(samples: &[Sample], min_tol: f32) -> Vec<[f32; 2]> {
 }
 
 /// Iterative Douglas-Peucker simplification of an open polyline, preserving both endpoints.
-fn simplify_open(pts: &[[f32; 2]], tol: f32) -> Vec<[f32; 2]> {
+pub fn simplify_open(pts: &[[f32; 2]], tol: f32) -> Vec<[f32; 2]> {
     let n = pts.len();
     if n <= 2 || !tol.is_finite() || tol <= 0.0 {
         return pts.to_vec();

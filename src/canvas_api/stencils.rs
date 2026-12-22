@@ -471,7 +471,8 @@ pub(crate) fn box_ports() -> Vec<Port> {
 pub(crate) fn supports_ports(kind: &str) -> bool {
     matches!(
         kind,
-        "shape" | "image" | "rect" | "ellipse" | "diamond" | "database" | "sticky" | "frame"
+        "shape" | "image" | "rect" | "ellipse" | "diamond" | "triangle" | "database" | "sticky"
+        | "frame"
     ) || kind.starts_with("uml_")
 }
 
@@ -847,7 +848,7 @@ pub(crate) fn replace_stencil(
     let old = doc.elements[index].clone();
     if !matches!(
         old.kind.as_str(),
-        "shape" | "image" | "rect" | "ellipse" | "diamond"
+        "shape" | "image" | "rect" | "ellipse" | "diamond" | "triangle"
     ) {
         return Err(format!(
             "{id} is a {}; only shapes, icons, rect, ellipse and diamond can change shape",

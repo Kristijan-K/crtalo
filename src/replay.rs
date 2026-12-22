@@ -209,6 +209,7 @@ fn label_writing_kind(e: &Element) -> bool {
             | "rect"
             | "ellipse"
             | "diamond"
+            | "triangle"
             | "database"
             | "ui_button"
             | "ui_input"
@@ -965,6 +966,7 @@ fn element_parts_of(
         let shape = match e.kind.as_str() {
             "ellipse" => Some(ink::outline::Shape::Ellipse),
             "diamond" => Some(ink::outline::Shape::Diamond),
+            "triangle" => Some(ink::outline::Shape::Triangle),
             "rect" => Some(ink::outline::Shape::Rect),
             _ => None,
         };

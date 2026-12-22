@@ -34,11 +34,11 @@ The installer:
 To pin a version, set CRTALO_VERSION before the installer runs:
 
 ```bash
-curl -fsSL https://crtalo.app/install.sh | CRTALO_VERSION=0.6.0 sh
+curl -fsSL https://crtalo.app/install.sh | CRTALO_VERSION={{VERSION}} sh
 ```
 
 ```powershell
-$env:CRTALO_VERSION = '0.6.0'; irm https://crtalo.app/install.ps1 | iex
+$env:CRTALO_VERSION = '{{VERSION}}'; irm https://crtalo.app/install.ps1 | iex
 ```
 
 Linux needs glibc 2.35 or newer. There is no Linux arm64 build yet, and Alpine or other musl systems are not supported.

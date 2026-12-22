@@ -1463,6 +1463,14 @@ pub fn builtin_actions() -> Vec<Action> {
             IS(Tool::Diamond),
         ),
         Action::plain(
+            "insert.triangle",
+            "Insert triangle",
+            "Insert",
+            "triangle shape draw",
+            Some("U"),
+            IS(Tool::Triangle),
+        ),
+        Action::plain(
             "insert.sticky",
             "Insert sticky note",
             "Insert",

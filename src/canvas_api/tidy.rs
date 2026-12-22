@@ -25,6 +25,7 @@ pub(crate) fn is_box(kind: &str) -> bool {
         "rect"
             | "ellipse"
             | "diamond"
+            | "triangle"
             | "sticky"
             | "ui_button"
             | "ui_input"

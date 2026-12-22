@@ -60,6 +60,13 @@ fn chooser(w: f32, p: &Palette) -> El {
                 .child(small(p, "Works while the Crtalo service runs, even with no window open. It expires in 30 days unless you renew it.").wrap()),
         )
         .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(button(p, "Web browser link…", false).key("share-choice-web").on_press(|s: &mut AppState| s.open_web_link_form()))
+                .child(small(p, "A view-only link anyone can open in a browser, kept by the Crtalo service. Stays on this computer until you choose Publish.").wrap()),
+        )
+        .child(
             row().w_full().child(el().grow(1.0)).child(
                 button(p, "Cancel", false)
                     .key("share-choice-cancel")
@@ -71,13 +78,26 @@ fn chooser(w: f32, p: &Palette) -> El {
 fn persistent_form(s: &AppState, w: f32, p: &Palette) -> El {
     let width = 480.0_f32.min(w - 32.0);
     let links = &s.share_links;
+    let (eyebrow, heading, create_label) = if links.enable_web {
+        (
+            "WEB BROWSER LINK",
+            "New web browser link",
+            "Create and copy web link",
+        )
+    } else {
+        (
+            "PERSISTENT LINK",
+            "New persistent link",
+            "Create and copy link",
+        )
+    };
     let mut card = panel(p)
         .key("share-link-form")
         .w(width)
         .padding(18.0)
         .gap(10.0)
-        .child(small(p, "PERSISTENT LINK"))
-        .child(title(p, "New persistent link"))
+        .child(small(p, eyebrow))
+        .child(title(p, heading))
         .child(
             super::single_line_input(p, &links.label, "share-link-label", "Name")
                 .on_edit(|s: &mut AppState| &mut s.share_links.label)
@@ -137,6 +157,32 @@ fn persistent_form(s: &AppState, w: f32, p: &Palette) -> El {
                         .on_press(move |s: &mut AppState| s.share_links.max_guests = n)
                 })),
         );
+    card = card
+        .child(small(p, "Browser access"))
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    button(p, "Off", !links.enable_web)
+                        .key("share-link-web-off")
+                        .on_press(|s: &mut AppState| s.share_links.enable_web = false),
+                )
+                .child(
+                    button(p, "On (view only)", links.enable_web)
+                        .key("share-link-web-on")
+                        .on_press(|s: &mut AppState| s.share_links.enable_web = true),
+                ),
+        );
+    if links.enable_web {
+        card = card.child(
+            small(
+                p,
+                "Browser guests are always view-only. The link stays on this computer until you choose Publish in the Share popover.",
+            )
+            .wrap(),
+        );
+    }
     if let Some(error) = &links.error {
         card = card.child(text(error.clone()).font(p.font_label()).color(p.ink).wrap());
     }
@@ -177,7 +223,7 @@ fn persistent_form(s: &AppState, w: f32, p: &Palette) -> El {
                     .on_press(|s: &mut AppState| s.modal = Modal::None),
             )
             .child(
-                button(p, "Create and copy link", true)
+                button(p, create_label, true)
                     .key("share-link-create")
                     .on_press(|s: &mut AppState| s.create_persistent_link()),
             ),

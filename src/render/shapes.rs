@@ -477,7 +477,7 @@ fn outlines(local: &Local, e: &Element) -> (Vec<Point>, Option<Vec<Point>>) {
     if line_width(e, local.zoom).is_none() {
         return (shape, None);
     }
-    let line = if e.kind == "diamond" {
+    let line = if matches!(e.kind.as_str(), "diamond" | "triangle") {
         shape.clone()
     } else {
         let inset = (e.style.stroke_width / 2.0).min(e.w / 2.0).min(e.h / 2.0);

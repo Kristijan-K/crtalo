@@ -9,6 +9,7 @@ pub enum Shape<'a> {
     Rect,
     Ellipse,
     Diamond,
+    Triangle,
     /// A closed outline through these points.
     Polygon(&'a [[f32; 2]]),
     /// An open line through these points.
@@ -38,6 +39,7 @@ pub fn outline(shape: Shape, w: f32, h: f32, radius: f32) -> Vec<Vec<[f32; 2]>> 
             }
         }
         Shape::Diamond => sides(&[[w * 0.5, 0.0], [w, h * 0.5], [w * 0.5, h], [0.0, h * 0.5]]),
+        Shape::Triangle => sides(&[[w * 0.5, 0.0], [w, h], [0.0, h]]),
         Shape::Ellipse => vec![ellipse(w, h)],
         Shape::Polygon(points) => broken(points, true),
         Shape::Polyline(points) => broken(points, false),

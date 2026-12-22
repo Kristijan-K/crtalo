@@ -921,6 +921,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.run(Command::Insert, tx);
                 true
             }
+            "u" => {
+                s.run(Command::SelectTool(Tool::Triangle), tx);
+                s.run(Command::Insert, tx);
+                true
+            }
             "l" => {
                 s.run(Command::SelectTool(Tool::Line), tx);
                 true

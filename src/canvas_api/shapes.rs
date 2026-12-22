@@ -17,6 +17,7 @@ pub const KINDS: &[&str] = &[
     "rect",
     "ellipse",
     "diamond",
+    "triangle",
     "text",
     "sticky",
     "frame",

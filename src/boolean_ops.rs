@@ -108,7 +108,7 @@ pub fn is_operand(e: &Element) -> bool {
         && e.w > 0.0
         && e.h > 0.0
         && match e.kind.as_str() {
-            "rect" | "ellipse" | "diamond" | "shape" => true,
+            "rect" | "ellipse" | "diamond" | "triangle" | "shape" => true,
             "freehand" => e.closed,
             _ => false,
         }
@@ -120,7 +120,7 @@ pub fn is_operand(e: &Element) -> bool {
 /// is what makes a previous boolean result a valid operand.
 pub fn region_of(document: &Document, e: &Element) -> Result<Compound, String> {
     let rings: Vec<Ring> = match e.kind.as_str() {
-        "rect" | "ellipse" | "diamond" | "shape" => {
+        "rect" | "ellipse" | "diamond" | "triangle" | "shape" => {
             let points = geometry::outline(e, OUTLINE_TOLERANCE);
             vec![
                 points
