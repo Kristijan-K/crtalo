@@ -6,7 +6,7 @@ use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::AppState;
 use crate::app::files::{
     self, EXTERNAL_LINK_KEY, EXTERNAL_NAME_KEY, Entry, FILTER_KEY, FilesDialog, FilesMode,
-    NAME_KEY, NEW_FOLDER_KEY, PATH_KEY, Preview, SavePlace,
+    FilesView, NAME_KEY, NEW_FOLDER_KEY, PATH_KEY, Preview, SavePlace,
 };
 use crate::assets::{Assets, Picture};
 use crate::shortcut_text::shortcut_label;
@@ -78,7 +78,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
     if !open {
         card = card.child(name_row(d, p)).child(save_place_row(d, p));
     }
-    if !d.external_mode {
+    if d.view == FilesView::Folder {
         card = card.child(nav_row(d, p));
     }
     card = card
@@ -229,6 +229,14 @@ fn nav_row(d: &FilesDialog, p: &Palette) -> El {
                 .key("files-type-path")
                 .help(shortcut_label("Type a folder or a drawing's path (Ctrl+L)"))
                 .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.files_edit_path(tx)),
+        );
+        let folder = d.folder.clone();
+        line = line.child(
+            button(p, "Reveal", false)
+                .key("files-reveal-folder")
+                .label("Reveal this folder in the file manager")
+                .help("Open this folder in the OS file manager")
+                .on_press(move |s: &mut AppState| s.projects_reveal(&folder)),
         );
     }
     if d.mode == FilesMode::Open && d.path_edit.is_none() {
@@ -389,9 +397,73 @@ fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
         }
         list = list.child(el().h(8.0));
     }
+    let projects_active = matches!(d.view, FilesView::Projects | FilesView::Project(_));
+    let project_count = s.projects.projects.len();
+    list = list
+        .child(small(p, "PROJECTS"))
+        .child(
+            row()
+                .key("files-nav-projects")
+                .w_full()
+                .px(10.0)
+                .py(6.0)
+                .radius(6.0)
+                .center_y()
+                .fill(if projects_active {
+                    p.wash
+                } else {
+                    Color::TRANSPARENT
+                })
+                .role("button")
+                .label("All Crtalo projects")
+                .help("Search, sort, favorite, reveal, and open indexed Crtalo projects")
+                .focusable(true)
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.files_select_projects(tx))
+                .child(
+                    text("Projects")
+                        .font(type_::BODY)
+                        .color(if projects_active { p.accent } else { p.ink })
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(small(p, format!("{project_count}"))),
+        )
+        .child(el().h(8.0));
+    list = list.child(small(p, "RECENT FOLDERS"));
+    let folders: Vec<_> = s
+        .recents
+        .folders
+        .iter()
+        .filter(|f| {
+            f.path.is_dir() && crate::app::projects::project_root_for_folder(&f.path).is_none()
+        })
+        .collect();
+    if folders.is_empty() {
+        list = list.child(small(p, "Folders you open or save in appear here.").wrap());
+    }
+    for (i, item) in folders.into_iter().enumerate() {
+        let name = item
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| files::display(&item.path));
+        list = list.child(side_item(
+            format!("files-recent-folder-{i}"),
+            name,
+            item.path.clone(),
+            d.view == FilesView::Folder && d.folder == item.path,
+            p,
+        ));
+    }
+    list = list.child(el().h(8.0)).child(small(p, "PLACES"));
+    for (i, (name, path)) in files::places().into_iter().enumerate() {
+        let active = d.view == FilesView::Folder && d.folder == path;
+        list = list.child(side_item(format!("files-place-{i}"), name, path, active, p));
+    }
     if d.mode == FilesMode::Open {
-        let active = d.external_mode;
+        let active = d.view == FilesView::External;
         list = list
+            .child(el().h(8.0))
             .child(small(p, "REMOTE"))
             .child(
                 row()
@@ -412,37 +484,7 @@ fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                             .color(if active { p.accent } else { p.ink })
                             .truncate(),
                     ),
-            )
-            .child(el().h(8.0));
-    }
-    list = list.child(small(p, "RECENT FOLDERS"));
-    let folders: Vec<_> = s
-        .recents
-        .folders
-        .iter()
-        .filter(|f| f.path.is_dir())
-        .collect();
-    if folders.is_empty() {
-        list = list.child(small(p, "Folders you open or save in appear here.").wrap());
-    }
-    for (i, item) in folders.into_iter().enumerate() {
-        let name = item
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| files::display(&item.path));
-        list = list.child(side_item(
-            format!("files-recent-folder-{i}"),
-            name,
-            item.path.clone(),
-            !d.external_mode && d.folder == item.path,
-            p,
-        ));
-    }
-    list = list.child(el().h(8.0)).child(small(p, "PLACES"));
-    for (i, (name, path)) in files::places().into_iter().enumerate() {
-        let active = !d.external_mode && d.folder == path;
-        list = list.child(side_item(format!("files-place-{i}"), name, path, active, p));
+            );
     }
     col()
         .key("files-sidebar")
@@ -486,8 +528,11 @@ fn preview_cards(
 }
 
 fn main(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
-    if d.mode == FilesMode::Open && d.external_mode {
-        return external_pane(s, d, p);
+    match &d.view {
+        FilesView::External if d.mode == FilesMode::Open => return external_pane(s, d, p),
+        FilesView::Projects => return projects_pane(s, d, p),
+        FilesView::Project(root) => return project_pane(s, d, root, p),
+        _ => {}
     }
     let now = files::now_secs();
     let open = d.mode == FilesMode::Open;
@@ -624,6 +669,268 @@ fn main(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
+        .child(scroll_body(&scroll_key, body).grow(1.0))
+}
+
+fn projects_pane(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
+    let scanning = s
+        .projects_panel
+        .scanning
+        .load(std::sync::atomic::Ordering::Acquire);
+    let count = d.project_rows.len();
+    let header = row()
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(
+            field(&d.filter, FILTER_KEY, "Search projects", p)
+                .grow(1.0)
+                .placeholder("Search name, path, or drawing title…", p.muted)
+                .on_edit(filter_edit)
+                .on_submit(|s: &mut AppState, _| s.files_confirm()),
+        )
+        .child(
+            button(p, format!("Sort: {}", d.project_sort.label()), false)
+                .key("projects-sort")
+                .label(format!("Sort projects by {}", d.project_sort.label()))
+                .help("Cycle project sort: recent, name, most drawings")
+                .on_press(|s: &mut AppState| s.files_cycle_project_sort()),
+        )
+        .child(
+            button(p, if scanning { "Scanning…" } else { "Refresh" }, scanning)
+                .key("projects-refresh")
+                .label("Scan home folders for projects")
+                .help("Scan ~/dev, ~/Documents and ~/Desktop (as set in Settings) for .crtalo/drawings folders")
+                .on_press(|s: &mut AppState| s.scan_projects_now()),
+        );
+    let subhead = row()
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(small(
+            p,
+            format!("{count} project{} · ★ first", if count == 1 { "" } else { "s" }),
+        ));
+    let mut list = col().key("projects-list").w_full().gap(4.0);
+    if d.project_rows.is_empty() {
+        list = list.child(
+            small(
+                p,
+                if d.filter.text.trim().is_empty() {
+                    "No projects yet. Open a folder with .crtalo/drawings, save with an agent, or press Refresh to scan your home folders."
+                } else {
+                    "No projects match the search."
+                },
+            )
+            .wrap(),
+        );
+    } else {
+        let now = files::now_secs();
+        for (i, project) in d.project_rows.iter().enumerate() {
+            let root = project.root.clone();
+            let root_open = root.clone();
+            let root_fav = root.clone();
+            let root_reveal = root.clone();
+            let root_remove = root.clone();
+            let selected = d.selected_project.as_ref() == Some(&root);
+            let star = if project.favorite { "★" } else { "☆" };
+            let when = files::ago(project.modified, now);
+            let meta = format!(
+                "{} drawing{} · {when}",
+                project.count,
+                if project.count == 1 { "" } else { "s" }
+            );
+            list = list.child(
+                row()
+                    .key(format!("projects-row-{i}"))
+                    .w_full()
+                    .px(10.0)
+                    .py(8.0)
+                    .gap(8.0)
+                    .radius(8.0)
+                    .center_y()
+                    .fill(if selected {
+                        p.wash
+                    } else if project.favorite {
+                        p.wash.alpha(0.45)
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .border(1.0, if selected { p.accent } else { Color::TRANSPARENT })
+                    .role("button")
+                    .label(format!("Open project {}", project.name))
+                    .help(files::display(&project.root))
+                    .focusable(true)
+                    .on_press(move |s: &mut AppState| s.files_open_project(root_open.clone()))
+                    .child(
+                        button(p, star, project.favorite)
+                            .key(format!("projects-fav-{i}"))
+                            .label(format!(
+                                "{} {}",
+                                if project.favorite {
+                                    "Unfavorite"
+                                } else {
+                                    "Favorite"
+                                },
+                                project.name
+                            ))
+                            .on_press(move |s: &mut AppState| {
+                                s.projects_toggle_favorite(&root_fav)
+                            }),
+                    )
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                text(project.name.clone())
+                                    .font(p.font_body())
+                                    .color(if selected { p.accent } else { p.ink })
+                                    .truncate(),
+                            )
+                            .child(
+                                small(p, format!("{} · {meta}", files::display(&project.root)))
+                                    .truncate(),
+                            ),
+                    )
+                    .child(
+                        button(p, "Reveal", false)
+                            .key(format!("projects-reveal-{i}"))
+                            .label(format!("Reveal {} in the file manager", project.name))
+                            .on_press(move |s: &mut AppState| s.projects_reveal(&root_reveal)),
+                    )
+                    .child(
+                        button(p, "Remove", false)
+                            .key(format!("projects-remove-{i}"))
+                            .label(format!("Remove {} from the project list", project.name))
+                            .help("Remove from this list only; the folder and its drawings stay on disk")
+                            .on_press(move |s: &mut AppState| s.projects_remove(&root_remove)),
+                    ),
+            );
+        }
+    }
+    let mut pane = col()
+        .key("files-projects-pane")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .gap(8.0)
+        .child(header)
+        .child(subhead);
+    if scanning {
+        pane = pane.child(small(p, "Scanning home folders…"));
+    }
+    pane.child(scroll_body("projects-list-scroll", list).grow(1.0))
+}
+
+fn project_pane(s: &AppState, d: &FilesDialog, root: &Path, p: &Palette) -> El {
+    let now = files::now_secs();
+    let open = d.mode == FilesMode::Open;
+    let name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| files::display(root));
+    let favorite = s.is_project_favorite(root);
+    let root_fav = root.to_path_buf();
+    let root_reveal = root.to_path_buf();
+    let root_browse = root.to_path_buf();
+    let mut header = row()
+        .w_full()
+        .center_y()
+        .gap(6.0)
+        .child(
+            button(p, "‹ Projects", false)
+                .key("projects-back")
+                .label("Back to all projects")
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.files_select_projects(tx)),
+        )
+        .child(
+            button(p, if favorite { "★" } else { "☆" }, favorite)
+                .key("project-fav")
+                .label(if favorite {
+                    "Unfavorite project"
+                } else {
+                    "Favorite project"
+                })
+                .on_press(move |s: &mut AppState| s.projects_toggle_favorite(&root_fav)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(text(name).font(p.font_title()).color(p.ink).truncate())
+                .child(small(p, files::display(root)).truncate()),
+        )
+        .child(
+            button(p, "Reveal", false)
+                .key("project-reveal")
+                .label("Reveal project folder in the file manager")
+                .on_press(move |s: &mut AppState| s.projects_reveal(&root_reveal)),
+        )
+        .child(
+            button(p, "Browse folder", false)
+                .key("project-browse-folder")
+                .label("Browse raw project folder")
+                .help("Switch to the raw filesystem view for this project folder")
+                .on_press(move |s: &mut AppState| {
+                    s.files_browse_project_folder(root_browse.clone())
+                }),
+        );
+    if open {
+        header = header.child(
+            field(&d.filter, FILTER_KEY, "Filter drawings by name", p)
+                .w(170.0)
+                .placeholder("Filter…", p.muted)
+                .on_edit(filter_edit)
+                .on_submit(|s: &mut AppState, _| s.files_confirm()),
+        );
+    }
+    let mut body = col().w_full().gap(8.0);
+    if open {
+        let drawings = d.visible_folder_previews();
+        if drawings.is_empty() {
+            body = body.child(small(
+                p,
+                if d.filter.text.trim().is_empty() {
+                    "No drawings in this project yet."
+                } else {
+                    "Nothing here matches the filter."
+                },
+            ));
+        } else {
+            body = body.child(
+                preview_cards(&drawings, d, "projects-drawing", now, p).key("projects-grid"),
+            );
+        }
+        let previews = d.visible_previews();
+        if !previews.is_empty() {
+            body = body
+                .child(el().w_full().h(1.0).fill(p.border))
+                .child(small(p, "RECENT DRAWINGS"))
+                .child(preview_cards(&previews, d, "files-recent", now, p));
+        }
+    } else {
+        let rows: Vec<_> = d.visible().into_iter().filter(|e| !e.folder).collect();
+        if rows.is_empty() {
+            body = body.child(small(p, "No drawings in this project yet."));
+        } else {
+            let mut list = col().key("files-list").w_full().gap(2.0);
+            for (i, entry) in rows.into_iter().enumerate() {
+                let selected = d.selected.as_ref() == Some(&entry.path);
+                list = list.child(entry_row(entry, i, selected, d.mode, now, p));
+            }
+            body = body.child(list);
+        }
+    }
+    let scroll_key = format!("files-project-scroll-{}", d.folder_seq);
+    col()
+        .key("files-project-pane")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .gap(8.0)
+        .child(header)
         .child(scroll_body(&scroll_key, body).grow(1.0))
 }
 
@@ -939,8 +1246,13 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                 .color(p.danger),
         );
     }
-    let hint = if open && d.external_mode {
+    let hint = if open && d.view == FilesView::External {
         "Paste a crtalo://join/... share link and press Connect".into()
+    } else if d.view == FilesView::Projects {
+        match &d.selected_project {
+            Some(path) => files::display(path),
+            None => "Click a project or press Enter to view its drawings".into(),
+        }
     } else if open && d.merge_compare == Some(false) && !d.merge_picks.is_empty() {
         format!(
             "To merge, in order: {}",
@@ -960,12 +1272,14 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
             .map(|t| format!("Saves to {}", files::display(&t)))
             .unwrap_or_default()
     };
-    let confirm_label = if open && d.external_mode {
+    let confirm_label = if open && d.view == FilesView::External {
         if s.collab.connecting {
             "Connecting…"
         } else {
             "Connect"
         }
+    } else if d.view == FilesView::Projects {
+        "Open project"
     } else if d.merge_compare.is_some() {
         if d.merge_compare == Some(true) {
             "Compare"
@@ -982,6 +1296,17 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
         .center_y()
         .gap(8.0)
         .child(small(p, hint).truncate_head().grow(1.0));
+    if open
+        && !matches!(d.view, FilesView::External | FilesView::Projects)
+        && let Some(sel) = d.selected.clone()
+    {
+        actions = actions.child(
+            button(p, "Reveal", false)
+                .key("files-reveal-selected")
+                .label("Reveal selected drawing in the file manager")
+                .on_press(move |s: &mut AppState| s.projects_reveal(&sel)),
+        );
+    }
     if open && d.merge_compare == Some(false) {
         actions = actions.child(
             button(p, "Add to merge", false)

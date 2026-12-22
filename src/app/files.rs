@@ -248,9 +248,31 @@ impl SavePlace {
     }
 }
 
+/// Which view the Open / Save dialog's main pane is showing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FilesView {
+    /// All indexed Crtalo projects: search (name, path, drawing titles), ★, sort, Refresh, Reveal, Remove.
+    Projects,
+    /// One project's `<root>/.crtalo/drawings` view with clean project header, ★, Reveal, Browse folder.
+    Project(PathBuf),
+    /// Standard filesystem folder browser with breadcrumbs and Reveal.
+    Folder,
+    /// Live Share P2P join link (Open mode only).
+    External,
+}
+
 /// Everything the dialog shows. Closing it drops this value.
 pub struct FilesDialog {
     pub mode: FilesMode,
+    /// Active view inside the dialog's main pane.
+    pub view: FilesView,
+    /// Filtered and sorted project rows shown in `FilesView::Projects`.
+    pub project_rows: Vec<super::projects::ProjectRow>,
+    pub project_sort: super::projects::ProjectSort,
+    /// Highlighted project row in `FilesView::Projects` (for keyboard navigation).
+    pub selected_project: Option<PathBuf>,
+    /// Last filter string `project_rows` were built for, so poll refreshes live as you type.
+    filter_seen: String,
     /// Set when the dialog chooses a drawing to merge (Some(compare)) rather than to open.
     pub merge_compare: Option<bool>,
     /// Merge drawing… with several files: the drawings chosen with Add to merge, in order.
@@ -274,7 +296,7 @@ pub struct FilesDialog {
     /// Cancels any background thumbnail worker for the previous folder.
     thumb_cancel: Option<Arc<AtomicBool>>,
     pub selected: Option<PathBuf>,
-    /// Open: narrows the recents and the folder list.
+    /// Open: narrows the recents, folder list, and projects list.
     pub filter: TextEdit,
     /// Save As: the new file's name.
     pub name: TextEdit,
@@ -291,8 +313,6 @@ pub struct FilesDialog {
     pub drawing_bytes: u64,
     pub image_bytes: u64,
     pub image_count: usize,
-    /// Open: true when "External" is chosen in the sidebar to join a Live Share link.
-    pub external_mode: bool,
     pub external_link: TextEdit,
     pub external_name: TextEdit,
     pub error: Option<String>,
@@ -711,10 +731,29 @@ impl AppState {
             return;
         }
         self.reload_recents();
+        self.reload_projects_index();
+        self.clear_project_meta_cache();
         if mode == FilesMode::Open {
             self.fill_recent_titles();
         }
-        let folder = self.start_folder();
+        let current_project = self
+            .file
+            .as_deref()
+            .and_then(super::projects::project_root_for);
+        let (view, folder) = match (&current_project, mode) {
+            (Some(root), _) => (
+                FilesView::Project(root.clone()),
+                super::projects::drawings_folder(root),
+            ),
+            (None, FilesMode::Open)
+                if self.file.is_none() && !self.projects.projects.is_empty() =>
+            {
+                (FilesView::Projects, self.start_folder())
+            }
+            _ => (FilesView::Folder, self.start_folder()),
+        };
+        let sort = self.projects_panel.sort;
+        let project_rows = self.build_project_rows("", sort);
         let stem = self
             .file
             .as_deref()
@@ -722,6 +761,11 @@ impl AppState {
             .unwrap_or_else(|| "drawing".into());
         let mut dialog = FilesDialog {
             mode,
+            view,
+            project_rows,
+            project_sort: sort,
+            selected_project: None,
+            filter_seen: String::new(),
             merge_compare: None,
             merge_picks: Vec::new(),
             folder: folder.clone(),
@@ -745,7 +789,6 @@ impl AppState {
             drawing_bytes: 0,
             image_bytes: 0,
             image_count: 0,
-            external_mode: false,
             external_link: TextEdit::new(""),
             external_name: TextEdit::new(self.collab_display_name()),
             error: None,
@@ -998,11 +1041,19 @@ impl AppState {
             self.refresh_folder_previews();
             changed = true;
         }
+        let mut filter_changed_projects = false;
         if let Some(dialog) = &mut self.files {
+            if dialog.view == FilesView::Projects && dialog.filter.text != dialog.filter_seen {
+                filter_changed_projects = true;
+            }
             let progress = Self::preview_progress(&dialog.previews, dialog.thumbs.as_ref())
                 + Self::preview_progress(&dialog.folder_previews, dialog.thumbs.as_ref());
             changed |= progress != dialog.thumbs_seen;
             dialog.thumbs_seen = progress;
+        }
+        if filter_changed_projects {
+            self.refresh_dialog_projects();
+            changed = true;
         }
         if self.popover == Some(Popover::FileMenu) {
             let progress = Self::preview_progress(&self.menu_previews, self.menu_thumbs.as_ref());
@@ -1135,17 +1186,111 @@ impl AppState {
         self.files_select_external(tx);
     }
 
+    pub fn open_projects_dialog(&mut self, tx: &mut Tx) {
+        self.open_files(FilesMode::Open, tx);
+        self.files_select_projects(tx);
+    }
+
     pub fn files_select_external(&mut self, tx: &mut Tx) {
         if let Some(dialog) = &mut self.files
             && dialog.mode == FilesMode::Open
         {
-            dialog.external_mode = true;
+            dialog.view = FilesView::External;
             dialog.path_edit = None;
             dialog.new_folder = None;
             dialog.error = None;
             self.collab.external_error = None;
             tx.focus(EXTERNAL_LINK_KEY, false);
         }
+    }
+
+    pub fn files_select_projects(&mut self, tx: &mut Tx) {
+        if self.files.is_none() {
+            return;
+        }
+        self.reload_projects_index();
+        self.refresh_dialog_projects();
+        if let Some(dialog) = &mut self.files {
+            dialog.view = FilesView::Projects;
+            dialog.path_edit = None;
+            dialog.new_folder = None;
+            dialog.error = None;
+            dialog.selected = None;
+            if dialog.selected_project.is_none() {
+                dialog.selected_project = dialog.project_rows.first().map(|r| r.root.clone());
+            }
+        }
+        tx.focus(FILTER_KEY, false);
+    }
+
+    pub fn files_select_project(&mut self, root: PathBuf) {
+        if let Some(dialog) = &mut self.files {
+            dialog.selected_project = Some(root);
+            dialog.error = None;
+        }
+    }
+
+    pub fn files_open_project(&mut self, root: PathBuf) {
+        let drawings = super::projects::drawings_folder(&root);
+        self.register_project_root(&root);
+        let Some(dialog) = &mut self.files else {
+            return;
+        };
+        dialog.view = FilesView::Project(root);
+        dialog.selected_project = None;
+        dialog.selected = None;
+        dialog.filter = TextEdit::new("");
+        dialog.filter_seen.clear();
+        if dialog.folder != drawings {
+            let previous = std::mem::replace(&mut dialog.folder, drawings.clone());
+            dialog.back.push(previous);
+        }
+        if dialog.mode == FilesMode::Save && !dialog.save_place_explicit {
+            dialog.save_place = SavePlace::ProjectDrawings;
+        }
+        dialog.path_edit = None;
+        dialog.new_folder = None;
+        dialog.error = None;
+        relist(dialog);
+        self.refresh_folder_previews();
+    }
+
+    pub fn files_browse_project_folder(&mut self, root: PathBuf) {
+        self.files_go(root);
+    }
+
+    pub fn files_cycle_project_sort(&mut self) {
+        if let Some(dialog) = &mut self.files {
+            dialog.project_sort = dialog.project_sort.next();
+            self.projects_panel.sort = dialog.project_sort;
+        }
+        self.refresh_dialog_projects();
+    }
+
+    pub(super) fn refresh_dialog_projects(&mut self) {
+        let Some((query, sort)) = self
+            .files
+            .as_ref()
+            .map(|d| (d.filter.text.clone(), d.project_sort))
+        else {
+            return;
+        };
+        let rows = self.build_project_rows(&query, sort);
+        let Some(dialog) = &mut self.files else {
+            return;
+        };
+        dialog.filter_seen = query;
+        if let Some(sel) = &dialog.selected_project
+            && !rows.iter().any(|r| &r.root == sel)
+        {
+            dialog.selected_project = rows.first().map(|r| r.root.clone());
+        }
+        if let FilesView::Project(root) = &dialog.view
+            && !self.projects.projects.iter().any(|p| &p.root == root)
+        {
+            dialog.view = FilesView::Projects;
+        }
+        dialog.project_rows = rows;
     }
 
     pub fn files_paste_external_link(&mut self, tx: &mut Tx) {
@@ -1160,7 +1305,7 @@ impl AppState {
         let Some(dialog) = &mut self.files else {
             return;
         };
-        dialog.external_mode = false;
+        dialog.view = FilesView::Folder;
         if dialog.folder != folder {
             let previous = std::mem::replace(&mut dialog.folder, folder.clone());
             dialog.back.push(previous);
@@ -1179,7 +1324,16 @@ impl AppState {
         let Some(dialog) = &mut self.files else {
             return;
         };
+        if matches!(dialog.view, FilesView::Project(_)) {
+            dialog.view = FilesView::Projects;
+            dialog.filter = TextEdit::new("");
+            dialog.filter_seen.clear();
+            dialog.selected = None;
+            self.refresh_dialog_projects();
+            return;
+        }
         if let Some(folder) = dialog.back.pop() {
+            dialog.view = FilesView::Folder;
             dialog.folder = folder;
             dialog.path_edit = None;
             dialog.new_folder = None;
@@ -1236,9 +1390,17 @@ impl AppState {
             self.files_create_folder();
             return;
         }
+        if dialog.view == FilesView::Projects {
+            if let Some(root) = dialog.selected_project.clone() {
+                self.files_open_project(root);
+            } else if let Some(first) = dialog.project_rows.first().map(|r| r.root.clone()) {
+                self.files_open_project(first);
+            }
+            return;
+        }
         match dialog.mode {
             FilesMode::Save => self.files_save(),
-            FilesMode::Open if dialog.external_mode => {
+            FilesMode::Open if dialog.view == FilesView::External => {
                 let link = dialog.external_link.text.trim().to_owned();
                 let name = dialog.external_name.text.trim().to_owned();
                 if link.is_empty() {
@@ -1492,11 +1654,29 @@ impl AppState {
         );
     }
 
-    /// Moves the selection through the folder list.
+    /// Moves the selection through the active list (projects or folder rows).
     pub fn files_step(&mut self, by: isize) {
         let Some(dialog) = &mut self.files else {
             return;
         };
+        if dialog.view == FilesView::Projects {
+            let roots: Vec<PathBuf> = dialog.project_rows.iter().map(|r| r.root.clone()).collect();
+            if roots.is_empty() {
+                return;
+            }
+            let at = dialog
+                .selected_project
+                .as_ref()
+                .and_then(|s| roots.iter().position(|p| p == s));
+            let next = match at {
+                None if by > 0 => 0,
+                None => roots.len() - 1,
+                Some(i) => (i as isize + by).clamp(0, roots.len() as isize - 1) as usize,
+            };
+            let root = roots[next].clone();
+            self.files_select_project(root);
+            return;
+        }
         let visible: Vec<PathBuf> = dialog.visible().iter().map(|e| e.path.clone()).collect();
         if visible.is_empty() {
             return;
@@ -1521,7 +1701,9 @@ impl AppState {
         };
         let typing_path = dialog.path_edit.is_some();
         let naming_folder = dialog.new_folder.is_some();
-        let external_mode = dialog.external_mode;
+        let external_mode = dialog.view == FilesView::External;
+        let in_project = matches!(dialog.view, FilesView::Project(_));
+        let in_projects = dialog.view == FilesView::Projects;
         let filter_empty = dialog.filter.text.is_empty();
         let mode = dialog.mode;
         match &ev.key {
@@ -1529,13 +1711,19 @@ impl AppState {
             Key::Escape if naming_folder => self.files_cancel_new_folder(),
             Key::Escape => self.close_files(),
             Key::Enter => self.files_confirm(),
-            Key::Up if ev.mods.alt => self.files_up(),
-            Key::Left if ev.mods.alt => self.files_back(),
+            Key::Up if ev.mods.alt && !in_projects && !external_mode => self.files_up(),
+            Key::Left if ev.mods.alt && (in_project || !in_projects) => self.files_back(),
             Key::Up if !typing_path && !naming_folder && !external_mode => self.files_step(-1),
             Key::Down if !typing_path && !naming_folder && !external_mode => self.files_step(1),
             Key::Backspace
+                if in_project && filter_empty && !typing_path && !naming_folder =>
+            {
+                self.files_select_projects(tx)
+            }
+            Key::Backspace
                 if mode == FilesMode::Open
                     && !external_mode
+                    && !in_projects
                     && filter_empty
                     && !typing_path
                     && !naming_folder =>
@@ -2168,6 +2356,11 @@ mod tests {
         std::fs::create_dir_all(root.join(".crtalo/drawings")).unwrap();
         let dialog = |folder: PathBuf, place: SavePlace| FilesDialog {
             mode: FilesMode::Save,
+            view: FilesView::Folder,
+            project_rows: Vec::new(),
+            project_sort: crate::app::projects::ProjectSort::Recent,
+            selected_project: None,
+            filter_seen: String::new(),
             merge_compare: None,
             merge_picks: Vec::new(),
             folder,
@@ -2191,7 +2384,6 @@ mod tests {
             drawing_bytes: 0,
             image_bytes: 0,
             image_count: 0,
-            external_mode: false,
             external_link: TextEdit::new(""),
             external_name: TextEdit::new(""),
             error: None,

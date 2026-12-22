@@ -33,7 +33,6 @@ mod paste_as;
 mod paste_chooser;
 mod present;
 mod presentation_settings;
-mod projects_panel;
 mod quick_start;
 mod recovery;
 mod region_bar;
@@ -615,7 +614,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = layers::panel_view(root, s, h, minimap_shown, &p, context.canvas);
         root = inspect_panel::panel_view(root, s, w, h, minimap_shown, &p);
         root = history::panel_view(root, s, w, h, minimap_shown, &p);
-        root = projects_panel::panel_view(root, s, w, h, minimap_shown, &p);
         root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
         root = layoutui::panel_view(root, s, w, h, minimap_shown, &p);
         root = automation_panel::panel_view(root, s, w, h, minimap_shown, &p);
@@ -682,6 +680,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             root = root.child(toolbar::file_menu(
                 &p,
                 s.scenes_layer,
+                s.file.is_some(),
                 &s.menu_previews,
                 s.menu_thumbs.as_ref(),
                 w,
