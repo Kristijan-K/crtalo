@@ -221,17 +221,22 @@ pub(super) fn read_flow(object: &Object, problems: &mut Problems) -> Option<Opti
                 flow.direction = direction;
             }
             if let Some(color) = nested.text("color", 64, problems) {
-                let ok = crate::scene::valid_color(&color)
-                    || color
-                        .strip_prefix('$')
-                        .is_some_and(|name| !name.is_empty() && name.len() <= 64);
-                if ok {
-                    flow.color = Some(color);
+                let trimmed = color.trim();
+                if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+                    flow.color = None;
                 } else {
-                    problems.add(
-                        nested.path("color"),
-                        format!("{color:?} is not a colour; use #rrggbb or a $token"),
-                    );
+                    let ok = crate::scene::valid_color(&color)
+                        || color
+                            .strip_prefix('$')
+                            .is_some_and(|name| !name.is_empty() && name.len() <= 64);
+                    if ok {
+                        flow.color = Some(color);
+                    } else {
+                        problems.add(
+                            nested.path("color"),
+                            format!("{color:?} is not a colour; use #rrggbb or a $token"),
+                        );
+                    }
                 }
             }
             if let Some(size) = nested.number("size", 1.0..=6.0, problems) {
@@ -1009,7 +1014,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 let ports = target_ports(&draft.document, &made, &made_by_id, &doc_by_id, id);
                 if !ports
                     .iter()
-                    .any(|(name, _)| name.eq_ignore_ascii_case(port))
+                    .any(|(name, _, _)| name.eq_ignore_ascii_case(port))
                 {
                     let message = if ports.is_empty() {
                         format!(
@@ -1020,7 +1025,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                             "{id} has no connection point {port}. Its points are: {}",
                             ports
                                 .iter()
-                                .map(|(name, _)| name.as_str())
+                                .map(|(name, _, _)| name.as_str())
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         )
@@ -1075,23 +1080,23 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         if let End::Port(id, port) = from {
             binding.start_id = Some(id.clone());
-            if let Some((name, at)) =
+            if let Some((name, at, is_explicit)) =
                 target_ports(&draft.document, &made, &made_by_id, &doc_by_id, id)
                     .into_iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case(port))
+                    .find(|(name, _, _)| name.eq_ignore_ascii_case(port))
             {
-                binding.start_port = Some(name);
+                binding.start_port = is_explicit.then_some(name);
                 binding.start_anchor = Some(crate::scene::Anchor::At(at));
             }
         }
         if let End::Port(id, port) = to {
             binding.end_id = Some(id.clone());
-            if let Some((name, at)) =
+            if let Some((name, at, is_explicit)) =
                 target_ports(&draft.document, &made, &made_by_id, &doc_by_id, id)
                     .into_iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case(port))
+                    .find(|(name, _, _)| name.eq_ignore_ascii_case(port))
             {
-                binding.end_port = Some(name);
+                binding.end_port = is_explicit.then_some(name);
                 binding.end_anchor = Some(crate::scene::Anchor::At(at));
             }
         }
@@ -1180,25 +1185,33 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     Ok(result)
 }
 
-/// The named connection points of an element made by this call or already on the canvas.
+/// The connection points of an element made by this call or already on the canvas: explicit ports
+/// first (with `true`), else virtual default anchor ports (with `false`).
 fn target_ports(
     doc: &Document,
     made: &[Element],
     made_by_id: &HashMap<String, usize>,
     doc_by_id: &HashMap<String, usize>,
     id: &str,
-) -> Vec<(String, [f32; 2])> {
-    if let Some(&i) = made_by_id.get(id) {
-        return made[i]
-            .ports
-            .iter()
-            .map(|port| (port.name.clone(), port.at))
+) -> Vec<(String, [f32; 2], bool)> {
+    let element = made_by_id
+        .get(id)
+        .map(|&i| &made[i])
+        .or_else(|| doc_by_id.get(id).map(|&i| &doc.elements[i]));
+    let Some(element) = element else {
+        return Vec::new();
+    };
+    let explicit = crate::ports::ports_of(doc, element);
+    if !explicit.is_empty() {
+        return explicit
+            .into_iter()
+            .map(|(name, at)| (name, at, true))
             .collect();
     }
-    if let Some(&i) = doc_by_id.get(id) {
-        return crate::ports::ports_of(doc, &doc.elements[i]);
-    }
-    Vec::new()
+    crate::ports::effective_ports(doc, element)
+        .into_iter()
+        .map(|(name, at)| (name, at, false))
+        .collect()
 }
 
 /// An element made by this call first, then one already on the canvas.
@@ -2293,5 +2306,67 @@ mod connector_extras_api_tests {
             }),
         );
         assert!(refused.contains("200 characters"), "{refused}");
+    }
+
+    #[test]
+    fn flow_color_auto_and_empty_clear_to_none() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [
+                    {"id": "a", "kind": "rect", "at": [0, 0], "box": [80, 40]},
+                    {"id": "b", "kind": "rect", "at": [200, 0], "box": [80, 40]}
+                ],
+                "arrows": [
+                    {"id": "f_auto", "from": "a", "to": "b", "flow": {"color": "auto"}},
+                    {"id": "f_empty", "from": "a", "to": "b", "flow": {"color": ""}},
+                    {"id": "f_hex", "from": "a", "to": "b", "flow": {"color": "#ff00aa"}},
+                    {"id": "f_tok", "from": "a", "to": "b", "flow": {"color": "$accent"}}
+                ]
+            }),
+        );
+        assert_eq!(
+            d.element("f_auto").unwrap().style.flow.as_ref().unwrap().color,
+            None
+        );
+        assert_eq!(
+            d.element("f_empty").unwrap().style.flow.as_ref().unwrap().color,
+            None
+        );
+        assert_eq!(
+            d.element("f_hex").unwrap().style.flow.as_ref().unwrap().color.as_deref(),
+            Some("#ff00aa")
+        );
+        assert_eq!(
+            d.element("f_tok").unwrap().style.flow.as_ref().unwrap().color.as_deref(),
+            Some("$accent")
+        );
+    }
+
+    #[test]
+    fn arrow_binds_virtual_default_ports_on_plain_rects() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [
+                    {"id": "box1", "kind": "rect", "at": [0, 0], "box": [100, 60]},
+                    {"id": "box2", "kind": "rect", "at": [240, 0], "box": [100, 60]}
+                ],
+                "arrows": [
+                    {"id": "conn", "from": {"id": "box1", "port": "right"}, "to": {"id": "box2", "port": "left"}}
+                ]
+            }),
+        );
+        let b = d.element("conn").unwrap().bindings.as_ref().unwrap();
+        assert_eq!(b.start_id.as_deref(), Some("box1"));
+        assert_eq!(b.end_id.as_deref(), Some("box2"));
+        assert_eq!(b.start_port, None);
+        assert_eq!(b.end_port, None);
+        assert_eq!(b.start_anchor, Some(crate::scene::Anchor::At([1.0, 0.5])));
+        assert_eq!(b.end_anchor, Some(crate::scene::Anchor::At([0.0, 0.5])));
     }
 }

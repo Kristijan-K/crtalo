@@ -82,4 +82,4 @@ Packs/UML/blocks/routing: `canvas.stencils({query})` searches 60 shapes in 4 pac
 
 `canvas.place` takes `chart` as source text or an object (bar, line, area, pie, donut, scatter, plot), and `canvas.chart_edit` edits it. `canvas.callouts`, arrows and `canvas.pins` take a data point with `on` the chart and `mark` the id. See `charts.md`.
 
-Slide intros: `canvas.scenes({slides: {intro, intro_duration, intro_speed, intro_pencil}})` (default off; the intro precedes the `show_for` hold).
+Slide intros & transitions: `canvas.scenes({slides: {intro, intro_duration, intro_speed, intro_pencil, transition, transition_direction, transition_duration}})` (intro default off and precedes `show_for`; `transition` is `slide`, `fade`, `glide` or `cut`).

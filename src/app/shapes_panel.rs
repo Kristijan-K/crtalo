@@ -1438,6 +1438,13 @@ mod tests {
         search(&mut s, "gateway");
         let before_rev = s.store.revision;
         s.choose_shape_tile("bpmn", "gateway-exclusive", None);
+        assert_eq!(
+            s.armed_stencil.as_ref().map(|a| (a.pack.as_str(), a.id.as_str())),
+            Some(("bpmn", "gateway-exclusive")),
+            "clicking a tile arms it for click-to-place"
+        );
+        assert_eq!(s.store.revision, before_rev, "arming does not mutate the drawing");
+        s.insert_stencil_at_view_centre("bpmn", "gateway-exclusive");
         assert_eq!(s.store.revision, before_rev + 1, "one undo step");
         let first = s
             .store
@@ -1472,7 +1479,7 @@ mod tests {
                 .expanded
                 .contains(&("bpmn".into(), "gateways".into()))
         );
-        s.choose_shape_tile("bpmn", "gateway-exclusive", None);
+        s.insert_stencil_at_view_centre("bpmn", "gateway-exclusive");
         let gateways: Vec<&Element> = s
             .store
             .document
@@ -1595,9 +1602,14 @@ mod tests {
         );
         assert!(crate::shape::expand(&frame).is_ok());
         assert_eq!(
-            crate::geometry::hit(&s.store.document, 210.0, 195.0).as_deref(),
+            crate::geometry::hit(&s.store.document, frame.x, frame.y + frame.h * 0.5).as_deref(),
             Some(frame.id.as_str()),
-            "the shaped frame is picked inside its outline"
+            "the unfilled shaped frame is picked on its border"
+        );
+        assert_eq!(
+            crate::geometry::hit(&s.store.document, 210.0, 195.0),
+            None,
+            "the unfilled shaped frame lets interior clicks pass through"
         );
         s.insert_stencil_at("uml", "package", [700.0, 300.0]);
         let package = s
@@ -1621,7 +1633,7 @@ mod tests {
         let (mut s, root) = isolated("change-shape");
         s.open_shapes_panel();
         search(&mut s, "process");
-        s.choose_shape_tile("flowchart", "process", None);
+        s.insert_stencil_at_view_centre("flowchart", "process");
         let old_id = s.selected[0].clone();
         {
             let e = s
@@ -1867,7 +1879,7 @@ mod tests {
     fn placed_pack_shapes_accept_label_text_and_background_and_stroke_colour_edits() {
         let (mut s, root) = isolated("shape-edit-style");
         open_panel(&mut s);
-        s.choose_shape_tile("network", "server", None);
+        s.insert_stencil_at_view_centre("network", "server");
         s.close_shapes_panel();
         let id = s.selected[0].clone();
 

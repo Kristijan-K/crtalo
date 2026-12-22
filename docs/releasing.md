@@ -6,7 +6,7 @@ This guide is for the maintainer. A release is an annotated, signed git tag `vX.
 
 - [ ] `main` is green in the local merge queue (or run `cargo test --locked` in a clean checkout of the release commit).
 - [ ] `Cargo.toml` has `version = "X.Y.Z"`, and `Cargo.lock` was updated by `cargo check`.
-- [ ] `CHANGELOG.md` has `## [X.Y.Z] - YYYY-MM-DD` from today's `Unreleased`, with short **Highlights**, actionable **Before updating**, readable short sections (**Added**, **Changed**, **Fixed**, **Removed**) and a final **Upgrade notes** block. A fresh empty `## [Unreleased]` sits above it. Nothing user-invisible is listed unless it changes behaviour.
+- [ ] `CHANGELOG.md` has `## [X.Y.Z] - YYYY-MM-DD` from today's `Unreleased`, with short **Highlights**, actionable **Before updating**, readable short sections (**Added**, **Changed**, **Fixed**, **Removed**) and a final **Upgrade notes** block. A fresh `## [Unreleased]` sits above it with a minimal placeholder highlight (not completely blank) so `changelog` and `help_tests` pass. Nothing user-invisible is listed unless it changes behaviour.
 - [ ] The release commit is committed.
 - [ ] Signed annotated tag `vX.Y.Z` is created and `git verify-tag` passes against `release/allowed_signers`.
 - [ ] A checkout update rehearsal from the previous release passes (see [Rehearsing an update from a checkout](#rehearsing-an-update-from-a-checkout)).

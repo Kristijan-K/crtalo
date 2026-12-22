@@ -5,7 +5,8 @@
 //! drawing rollback could not undo it), the conversion of a tool's MCP-shaped answer into the value
 //! a program gets, and the reader for the skill's reference files, which the editor agent may use.
 //! The handlers that need the headless service live with the service (`headless/service_calls.rs`).
-//! The editor and live hosts (`scoped_script.rs`) answer `skill`, `style`, `styles.list`, and `templates.list`.
+//! The editor and live hosts (`scoped_script.rs`) answer `skill`, `style`, `styles.list`,
+//! `templates.list`, `packs`, `help`, and `progress`.
 use super::ToolResult;
 use super::registry::{self, Effect};
 use serde_json::{Value, json};

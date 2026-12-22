@@ -355,7 +355,7 @@ canvas.shapes({ shapes: [{ id: 'Order', kind: 'uml_class', at: [100, 100], uml: 
 
 ### `canvas.sequence_edit`
 
-Edit a UML sequence in place: replace its whole Mermaid sequenceDiagram source, or append one message.
+Edit a UML sequence (uml_sequence or Mermaid sequence diagram) in place: replace its whole Mermaid sequenceDiagram source, or append one message.
 
 - Arguments: `add_message` (object), `element_id` (string, required), `text` (string)
 - Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)

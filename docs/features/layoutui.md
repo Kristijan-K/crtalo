@@ -13,8 +13,6 @@ src/view/layoutui.rs), previewing immediately:
 
 - **Layout** button beside Tidy on the selection bar (key selection-layout)
   and on the region bar (key region-layout).
-- **Auto-layout…** at the bottom of the diagram (Insert) menu
-  (key diagram-auto-layout).
 - **Alt+Shift+L** — Command::ToggleAutoLayout / AppState::toggle_auto_layout.
 - The command palette's "Auto-layout panel" entry runs
   Command::ToggleAutoLayout through AppState::run.

@@ -6,9 +6,9 @@ Use this reference for UML class, sequence, use case, state and activity diagram
 |---|---|---|
 | Class | `uml_class` elements + arrows with UML `relation` | Types, interfaces, enums, inheritance, composition, aggregation, multiplicities |
 | Sequence | `uml_sequence` element (Mermaid `sequenceDiagram` source) | Interactions over time: calls, replies, activations, combined fragments |
-| Use case | UML shape pack: `uml/actor`, `uml/use-case`, `uml/system-boundary`, `uml/collaboration` | Who uses the system and what they can do; include/extend |
-| State | UML shape pack: initial, state, choice, junction, fork/join, history, terminate, final | State machines and transitions |
-| Activity | UML shape pack + ordinary `lane`s | Workflows, decisions, parallel work, signals and events |
+| Use case | UML shape pack: `uml/actor`, `uml/use-case`, `uml/system-boundary` | Who uses the system and what they can do; include/extend |
+| State | UML shape pack: `uml/initial`, `uml/state`, `uml/choice`, `uml/fork-join`, `uml/final` | State machines and transitions |
+| Activity | UML shape pack + ordinary `lane`s | Workflows, decisions, parallel work |
 
 For a plain flowchart, boxes-and-arrows sketch or ERD, use `diagrams.md` and `architecture.md`. For a Mermaid or D2 diagram that should stay owned by its source text, paste it or use `canvas.place({diagram: ...})`: Mermaid pastes default to an editable **Diagram block**; `uml_class` and `uml_sequence` are native UML elements with structured data or sequence source, not diagram blocks.
 
@@ -166,7 +166,7 @@ canvas.shapes({
 });
 ```
 
-For a **state** diagram, start at `uml/initial`, use `uml/state` boxes (a label may use `Entry / do / exit` lines), `uml/choice` for branches, `uml/fork-join` for parallel states, and end at `uml/final` (or `uml/terminate`); transitions use `relation: 'transition'` with an optional `label` such as `guard [ok] / send()`:
+For a **state** diagram, start at `uml/initial`, use `uml/state` boxes (a label may use `Entry / do / exit` lines), `uml/choice` for branches, `uml/fork-join` for parallel states, and end at `uml/final`; transitions use `relation: 'transition'` with an optional `label` such as `guard [ok] / send()`:
 
 ```js
 canvas.shapes({
@@ -184,24 +184,26 @@ canvas.shapes({
 });
 ```
 
-For an **activity** diagram, use `lane`s as partitions, `uml/action` for steps, `uml/decision` for decisions/merges, `uml/activity-fork-join` for parallel branches, `uml/object-node`, `uml/send-signal` / `uml/accept-event` for messages, and `uml/activity-final` or `uml/flow-final` to end; connect with `relation: 'transition'`:
+For an **activity** diagram, use `lane`s as partitions, `uml/initial` to start, `uml/state` (or standard `rect` shapes) for steps, `uml/choice` for decisions/merges, `uml/fork-join` for parallel branches, and `uml/final` to end; connect with `relation: 'transition'`:
 
 ```js
 canvas.shapes({
   shapes: [
-    { id: 'lane_shop', kind: 'lane', orientation: 'vertical', at: [60, 100], box: [360, 420], label: 'Shop' },
-    { id: 'order', kind: 'shape', stencil: 'uml/action', at: [120, 180], box: [200, 70], label: 'Take order', parent: 'lane_shop' },
-    { id: 'check', kind: 'shape', stencil: 'uml/decision', at: [150, 320], box: [140, 80], label: 'In stock?', parent: 'lane_shop' },
-    { id: 'end', kind: 'shape', stencil: 'uml/activity-final', at: [185, 470], box: [70, 40], parent: 'lane_shop' },
+    { id: 'lane_shop', kind: 'lane', orientation: 'vertical', at: [60, 100], box: [360, 460], label: 'Shop' },
+    { id: 'start', kind: 'shape', stencil: 'uml/initial', at: [205, 130], box: [30, 30], parent: 'lane_shop' },
+    { id: 'order', kind: 'shape', stencil: 'uml/state', at: [120, 200], box: [200, 70], label: 'Take order', parent: 'lane_shop' },
+    { id: 'check', kind: 'shape', stencil: 'uml/choice', at: [195, 320], box: [50, 50], label: 'In stock?', parent: 'lane_shop' },
+    { id: 'end', kind: 'shape', stencil: 'uml/final', at: [203, 440], box: [34, 34], parent: 'lane_shop' },
   ],
   arrows: [
+    { id: 'begin', from: 'start', to: 'order', relation: 'transition' },
     { id: 'step1', from: 'order', to: 'check', relation: 'transition' },
     { id: 'step2', from: 'check', to: 'end', relation: 'transition', label: '[yes]' },
   ],
 });
 ```
 
-Generic structure shapes (`note`, `package`, `component`, `node`, `artifact`, interface lollipops, required interface, port) work in any UML diagram. A note connects with `relation: 'dependency'`. Ports on pack shapes accept named arrow ends `{ id: 'box', port: 'e' }`.
+Generic structure shapes (`uml/note`, `uml/package`, `uml/component`, `uml/node`) work in any UML diagram. A note connects with `relation: 'dependency'`. Ports on pack shapes accept named arrow ends `{ id: 'box', port: 'e' }`.
 
 ## Checks before you finish
 

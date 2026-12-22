@@ -4,7 +4,7 @@ A chart is one editable element whose source text holds its data and look. It is
 
 ## Placing a chart
 
-Use `canvas.place` with `chart` set to either source text or a JavaScript object. `at` is the top-left corner, `box` is `[w, h]` (default `[640, 420]`; one number is the width and keeps that shape), and `id` names the chart so later calls can edit or annotate it.
+Use `canvas.place` with `chart` set to either source text or a JavaScript object. `at` is the top-left corner, `box` is `[w, h]` (default `[640, 420]`; one number is the width and keeps that shape), and `element_id` names the chart so later calls can edit or annotate it.
 
 Supported chart types: `bar`, `line`, `area`, `pie`, `donut`, `scatter`, and `plot` (mathematical functions and plotted points).
 
@@ -34,7 +34,7 @@ canvas.place({
   },
   at: [80, 80],
   box: [680, 440],
-  id: 'sales',
+  element_id: 'sales',
 });
 ```
 
@@ -61,7 +61,7 @@ Object fields:
 The first line is `chart <type>`, followed by one header option per line, and at most one `data` CSV block (or `fn` and `point` lines for `plot`). Pass it as a string to `canvas.place({chart: '…'})`:
 
 ```js
-canvas.place({ chart: 'chart bar\ntitle Sales by quarter\ny Sales min 0\nlabels values\nseries Target #e03131 line dashed axis right\ndata\nQuarter,2026,Target\nQ1,140,130\nQ2,160,150', at: [80, 80], id: 'sales' });
+canvas.place({ chart: 'chart bar\ntitle Sales by quarter\ny Sales min 0\nlabels values\nseries Target #e03131 line dashed axis right\ndata\nQuarter,2026,Target\nQ1,140,130\nQ2,160,150', at: [80, 80], element_id: 'sales' });
 ```
 
 Plot example:

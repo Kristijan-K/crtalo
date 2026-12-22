@@ -4,7 +4,7 @@
 
 Every Crtalo page in one place. If you are new, start with [Installing Crtalo](install.md), then the [feature tour](features.md).
 
-Pages describe the current build. The latest published release is 0.16.2; features added after it (the Dec 19 shape-pack, UML, diagram-block, smart-grid/flow, narration, blur/pixelate, projects and browser-viewer work) are unreleased until the next tag and are listed under Unreleased in [CHANGELOG.md](../CHANGELOG.md).
+Pages describe the current build. The latest published release is 0.16.2; features added after it (shape packs, Elements drawer with armed click-to-place, default anchor points, direct line bending, interior rect containment and saved arrow defaults, UML, diagram blocks, smart grid routing and connector flow with size/hex controls, Slide/Fade presentation transitions, narration, blur/pixelate, Crtalo projects in the unified Open/Save **Projects** view, and the browser viewer) are unreleased until the next tag and are listed under Unreleased in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Using
 

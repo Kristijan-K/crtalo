@@ -55,10 +55,11 @@ viewBox is ignored.
 ## Elements drawer in the app
 
 Open the **Elements drawer** from the Insert menu's first item **Browse Elements & Shapes…** (`/` then `S`, or `Shift+S`) or from the
-command palette's **Shapes…** action. It is a left-side searchable browser over every enabled
-pack plus core elements: the search field takes focus on open and filters live as you type; pack chips narrow the
-grid (right-click or long-press a chip to show only that pack); and **Esc** clears the query
-before it closes the drawer.
+command palette's **Shapes…** action. It is a left-side searchable browser with **`Elements`** and
+**`My components`** tabs over every enabled pack plus core elements, **`Data`** tiles and
+synthetic UML tiles (Class, Sequence, Activity partitions). The search field takes focus on open and
+filters live as you type; pack chips narrow the grid (right-click or long-press a chip to show only
+that pack); and **Esc** clears the query before it closes the drawer.
 
 With an empty query the panel shows **Recent**, **Favourites** and then each pack's categories,
 collapsed except the categories of the last pack you placed a shape from. A query shows one flat
@@ -67,13 +68,14 @@ larger vendor packs stay fast. Path shapes are drawn as vector thumbnails at til
 use the assets cache at 64 px. Hovering a tile shows its name, and a star in the corner toggles it
 as a favourite.
 
-Click a tile to place the shape in the centre of the unobstructed canvas (repeated clicks of the
-same shape cascade by 36 units), or **drag a tile onto the canvas** to drop it at the pointer. One
-insert is one undo step and records the shape in Recent. Inserted shapes use the current hand and
-stroke defaults; packs that set their own style keep the pack's fill and colours. Shapes from
-packs whose fill is set are clickable across their interior. An **Icon look** toggle in the panel
-(also **Settings > Drawing & input > Icon look**) switches icon-pack inserts between **Picture**
-and **Ink**; the setting is remembered.
+Click a tile to **arm click-to-place**: the drawer closes and a live ghost preview follows the
+pointer so you can click the canvas repeatedly to place copies (**Esc** stops placement). **Drag a
+tile onto the canvas** to drop a single copy at the pointer. Components still insert directly at
+the centre of the unobstructed canvas. One insert is one undo step and records the shape in Recent.
+Inserted shapes use the current hand and stroke defaults; packs that set their own style keep the
+pack's fill and colours. Shapes from packs whose fill is set are clickable across their interior.
+An **Icon look** toggle in the panel (also **Settings > Drawing & input > Icon look**) switches
+icon-pack inserts between **Picture** and **Ink**; the setting is remembered.
 
 The gear in the panel header opens the **pack manager**: every installed pack with its version,
 licence, licence URL and attribution (shown as written in the pack), an enable switch, **Install
@@ -88,7 +90,7 @@ place as one undo step, keeping its id, position, size (aspect-fit when the new 
 aspect), label, style overrides, group, parent and connector bindings; each port-bound connector
 end is rebound to the same-named port on the new shape, else the nearest port, else the edge.
 
-Two UML packs have editor-specific placement rules:
+UML tiles / shapes with editor-specific placement rules:
 
 - **System boundary** and **Package** insert as **frames** carrying the pack's outline, so existing
   shapes inside the new boundary or package are adopted as children and moving or resizing the

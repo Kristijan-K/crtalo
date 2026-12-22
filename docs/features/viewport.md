@@ -62,9 +62,9 @@ where fit.json taps open-ai then fit; Payments stays left of the AI panel.
 
 ## Settings
 
-Settings (gear button or Ctrl+,) is organised into categories, in order:
+Settings (gear button or Ctrl+,) is organised into 7 categories, in order:
 **Appearance**, **Drawing & input**, **AI & models**, **Agent connections**,
-**Files & recovery**, **Updates**, **Advanced**, **Voice**. The card keeps its familiar
+**Files & recovery**, **Updates**, **Advanced**. The card keeps its familiar
 width (up to about 600pt when space permits) and is capped at about 90% of the
 window height, always leaving an edge margin. The title and a compact,
 keyboard-accessible **Section:** selector stay fixed above the fields; pressing
@@ -82,28 +82,46 @@ scaling is respected (there is no separate UI-scale preference).
   (`settings-theme-picker`, `settings-theme-search`, `theme-list`: Auto, System,
   then the named themes, with swatches). The chosen theme carries a visible
   Current marker. Choosing a theme saves at once, as before.
-- **Drawing & input** — the Smart snap switch (settings-smart-snap: the same
-  persisted setting Alt+Shift+N toggles, saving at once; the guidance under it
+- **Drawing & input** — **Smart snap** (`settings-smart-snap`: the same
+  persisted setting `Alt+Shift+N` toggles, saving at once; the guidance under it
   names the per-drag bypasses — Alt during a move for a free move, Ctrl/Cmd
   during a move for grid snap instead, Shift/Alt/Ctrl/Cmd off for a resize or
-  shape draw; see docs/features/snap.md), whether a calibrated handwriting
-  profile is loaded, the starting width/opacity/stroke colour for new strokes,
-  shapes and connectors (brush, colour, fill and hand themselves remain in the
-  style panel/toolbar), and the Handwriting calibration flow
-  (settings-calibrate).
+  shape draw; see [docs/features/snap.md](snap.md)), **Hold to shape**,
+  **Pen pressure**, **Stroke smoothing**, **Animate connector flow**, and
+  **Icon look** (default `Picture` or `Ink` look for icon-pack inserts), plus
+  whether a calibrated handwriting profile is loaded, the starting
+  width/opacity/stroke colour for new strokes, shapes and connectors (brush,
+  colour, fill and hand themselves remain in the style panel/toolbar), and the
+  Handwriting calibration flow (`settings-calibrate`).
 - **AI & models** — the configured agent, model and server, read-only, with
-  AI & chat setup... (settings-setup) opening the guided setup, as before.
+  AI & chat setup... (`settings-setup`) opening the guided setup, as before,
+  plus **Narration voice** (the engine used for narrated videos:
+  `settings-voice-engine-none`, `settings-voice-engine-command`,
+  `settings-voice-engine-http`), presets whose programs are found
+  (`settings-voice-preset-*`), program and one-argument-per-line arguments
+  (`settings-voice-program`, `settings-voice-args`), speech server URL, model
+  and key environment variable (`settings-voice-base-url`,
+  `settings-voice-model`, `settings-voice-key-env`), machine-level default voice
+  id (`default_voice`), **Test** (`settings-voice-test`, speaks "Crtalo voice
+  test" and reports seconds or the error in `settings-voice-test-status`), and
+  for a non-loopback server an explicit **Allow sending narration text to
+  &lt;host&gt;** checkbox (`settings-voice-allow-host`). A host change clears the
+  allowance, and no test, voice-list request or preview reaches a non-loopback
+  host until it is allowed.
 - **Agent connections** — the agent-chats-may-draw-here switch (live-switch)
   and a Connect button per agent found on PATH (connect-claude, connect-codex,
   connect-agy, connect-gemini).
 - **Files & recovery** — the current drawing's file (or Untitled), the recent
   drawings count, the saved-versions count when known, Version history...
-  (settings-history, opens History), and — only when one is waiting — a
-  recovery-copy offer with Recover drawing (settings-recover-offer) and
-  Discard copy (settings-discard-offer); where recovery cannot run without
-  overwriting work in progress, it explains that the person must first return
-  to a blank drawing instead of offering an inert Recover. Recovery copies of
-  an untitled drawing are otherwise kept automatically while editing.
+  (`settings-history`, opens History), project discovery controls (**Scan for
+  projects in the background**, **Scan roots**, **Scan now**, and **Open
+  projects…** which opens the Open dialog's Projects view), and — only when one
+  is waiting — a recovery-copy offer with Recover drawing
+  (`settings-recover-offer`) and Discard copy (`settings-discard-offer`); where
+  recovery cannot run without overwriting work in progress, it explains that
+  the person must first return to a blank drawing instead of offering an inert
+  Recover. Recovery copies of an untitled drawing are otherwise kept
+  automatically while editing.
 - **Updates** — Check for updates (settings-check-updates), the
   check-on-launch switch with its last-checked line (settings-auto-update),
   and a note when a version has been skipped.
@@ -118,21 +136,11 @@ scaling is respected (there is no separate UI-scale preference).
   in the editor; the engine, recipes, internal commands and the gated
   agent/headless script paths are unchanged, and existing settings and data
   are preserved.
-- **Voice** — the narration engine for narrated videos (settings-voice-engine-none,
-  settings-voice-engine-command, settings-voice-engine-http), presets whose
-  programs are found (settings-voice-preset-*), program and one-argument-per-line
-  arguments (settings-voice-program, settings-voice-args), speech server URL,
-  model and key environment variable (settings-voice-base-url,
-  settings-voice-model, settings-voice-key-env), Test (settings-voice-test, speaks
-  "Crtalo voice test" and reports seconds or the error in
-  settings-voice-test-status), and for a non-loopback server an explicit Allow
-  sending narration text to <host> checkbox (settings-voice-allow-host). A host
-  change clears the allowance, and no test, voice-list request or preview reaches
-  a non-loopback host until it is allowed.
 
 Saving works as before: theme, live-agent, update-check and smart-snap choices
 already take effect (and save) when pressed; Save settings persists the
-agent/model/server selection held by the setup flow and the Voice draft.
+agent/model/server selection held by the setup flow and the Narration voice
+draft.
 
 ## Setup
 

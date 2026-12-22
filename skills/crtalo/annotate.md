@@ -5,7 +5,7 @@ Use this reference when the person wants marks over something that already exist
 ## Steps
 
 1. Open the drawing in a service-level run: `return crtalo.open({mode: 'annotate', brief, folder, title})`. Put any words the marks will carry into `brief`, so they are not flagged as unrequested.
-2. Place the picture in a drawing run with an `id` you will use later: `canvas.place({image, at, box, id: 'shot'})`.
+2. Place the picture in a drawing run with an `element_id` you will use later: `canvas.place({image, at, box, element_id: 'shot'})`.
    - `image` is an absolute path string, or `{data: '<base64>'}` for a picture you do not have a path for.
    - `at` is the top-left point, and `box` is the width. The height follows the picture's aspect ratio (a 400 by 240 picture placed with `box` 600 is 600 by 360).
    - A path inside a hidden folder (such as `~/.cache`) or inside Crtalo's own folders is refused with "That image path is not allowed". Send base64 instead.
@@ -63,10 +63,10 @@ Redaction and obscuring change the picture itself, so they are only in draw mode
 |---|---|
 | `crop` | Keeps a rectangle; the picture's box becomes that rectangle and the other pixels stop being shown. |
 | `redact` | Draws a rectangle black in SVG, PDF, PNG and MP4 exports of this drawing. |
-| `remove_redact` | Removes one redacted region by index or matching point/rect. |
+| `remove_redact` | Removes one redacted region by `index` only (0-based integer; `rect` is rejected). |
 | `blur` | Blurs a rectangle in SVG, PDF, PNG and MP4 exports. A casual look only, not a redaction. |
 | `pixelate` | Pixelates a rectangle (mosaic) in SVG, PDF, PNG and MP4 exports. A casual look only, not a redaction. |
-| `remove_obscure` | Removes one blurred or pixelated region by index or matching point/rect. |
+| `remove_obscure` | Removes one blurred or pixelated region by `index` only (0-based integer; `rect` is rejected). |
 | `spotlight` | Dims everything outside a rectangle. It does not hide pixels. |
 | `trace` | Makes the picture faint and locked so marks can be drawn over it. `on: false` restores it. |
 | `reset` | Removes the crop, redactions, blurs, pixelations, spotlight and brings back the whole picture. |

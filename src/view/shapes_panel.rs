@@ -982,6 +982,21 @@ mod tests {
             s.refresh_shapes_browser();
         });
         click(&mut rt, "shape-tile-bpmn-gateway-exclusive");
+        assert_eq!(
+            rt.state
+                .armed_stencil
+                .as_ref()
+                .map(|a| (a.pack.as_str(), a.id.as_str())),
+            Some(("bpmn", "gateway-exclusive")),
+            "clicking a tile arms it for click-to-place"
+        );
+        rt.update(|s, _| {
+            s.insert_stencil_at_view_centre("bpmn", "gateway-exclusive");
+            s.open_shapes_panel();
+            s.shapes_panel.query = rune::TextEdit::new("gateway");
+            s.refresh_shapes_browser();
+        });
+        rt.frame(0.02);
         let inserted = rt
             .state
             .store
@@ -993,7 +1008,7 @@ mod tests {
                     .as_ref()
                     .is_some_and(|st| st.pack == "bpmn" && st.id == "gateway-exclusive")
             })
-            .expect("gateway inserted by click");
+            .expect("gateway inserted");
         assert_eq!(inserted.kind, "shape");
         assert_eq!(rt.state.selected, vec![inserted.id.clone()]);
         assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
@@ -1126,6 +1141,21 @@ mod tests {
         assert!(has(&rt, "shapes-look-picture"));
         assert!(has(&rt, "shapes-look-ink"));
         click(&mut rt, "shape-tile-icons-box");
+        assert_eq!(
+            rt.state
+                .armed_stencil
+                .as_ref()
+                .map(|a| (a.pack.as_str(), a.id.as_str())),
+            Some(("icons", "box")),
+            "clicking an icon tile arms it for placement"
+        );
+        rt.update(|s, _| {
+            s.insert_stencil_at_view_centre("icons", "box");
+            s.open_shapes_panel();
+            s.shapes_panel.query = rune::TextEdit::new("zetauniq");
+            s.refresh_shapes_browser();
+        });
+        rt.frame(0.02);
         let image = rt
             .state
             .store
@@ -1158,6 +1188,15 @@ mod tests {
         click(&mut rt, "shapes-look-ink");
         assert_eq!(rt.state.settings.icon_look, crate::ai::IconLook::Ink);
         click(&mut rt, "shape-tile-icons-box");
+        assert_eq!(
+            rt.state
+                .armed_stencil
+                .as_ref()
+                .map(|a| (a.pack.as_str(), a.id.as_str())),
+            Some(("icons", "box")),
+            "clicking an icon tile arms it in ink look"
+        );
+        rt.update(|s, _| s.insert_stencil_at_view_centre("icons", "box"));
         let ink = rt
             .state
             .store
@@ -1218,7 +1257,7 @@ mod tests {
     fn change_shape_opens_in_replace_mode_and_the_context_menu_lists_it() {
         let (mut s, root) = isolated("replace-ui");
         s.open_shapes_panel();
-        s.choose_shape_tile("flowchart", "process", None);
+        s.insert_stencil_at_view_centre("flowchart", "process");
         let id = s.selected[0].clone();
         s.close_shapes_panel();
         let rect = s

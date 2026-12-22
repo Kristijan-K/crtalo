@@ -150,7 +150,7 @@ const FIRST_STEPS: &[Step] = &[
     },
     Step {
         title: "Pan & zoom",
-        body: "Space+drag pans; Ctrl+scroll or the controls at bottom right zoom.",
+        body: "Space+drag pans; Ctrl+scroll or the controls at bottom left zoom.",
         targets: &["zoom-level", "fit"],
         requirement: Requirement::None,
     },
@@ -219,7 +219,7 @@ const SHARE_GUIDE: &[Step] = &[
     },
     Step {
         title: "Join a drawing",
-        body: "Guests paste the link under File → Open external… and press Connect.",
+        body: "Guests paste the link under Open (Ctrl+O) → External and press Connect.",
         targets: &["file-menu-trigger"],
         requirement: Requirement::None,
     },

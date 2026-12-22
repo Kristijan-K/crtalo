@@ -186,7 +186,7 @@ What an update does:
 Updates only replace the program and the files that Crtalo creates for you. Everything you set up is kept:
 
 - **Settings:** the chosen agent and model, the OpenCode server, the MCP port, the theme and the update switch.
-- **Your calibrated hand** (from Settings > My hand).
+- **Your calibrated hand** (from Settings → Drawing & input).
 - **Onboarding progress.**
 - **The service token.** It is never touched.
 - **Stamps and recent files.**

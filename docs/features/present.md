@@ -27,8 +27,11 @@ Stable keys in the panel (`presentation-settings-dialog`, scrolling body
 | Timing | `presentation-slide-time-less/more/reset`, `presentation-slide-time` | Drawing default slide time (Auto = 5 s) |
 | Timing | `presentation-auto-advance`, `presentation-loop` | Auto-advance on/off; loop back to slide 1 |
 | Presenter bar | `presentation-controls-full/pages/none` | Saved starting bar (Full / Pages / Hidden); H still cycles it live, unsaved |
+| Deck transition | `presentation-transition-slide/fade/glide/cut` | Saved deck default transition (`Slide`, `Fade`, `Glide` or `Cut`); updates every scene |
+| Direction | `presentation-direction-left/right/up/down` | Forward `Slide` push direction (`Left`, `Right`, `Up` or `Down`; default `Left`) |
+| Speed | `presentation-transition-duration-0.2s/0.35s/0.55s` | Transition duration preset (`0.2s`, `0.35s` or `0.55s`; default `0.35s` for Slide/Fade, `0.5s` for Glide) |
 | Intro | `presentation-intro`, `presentation-intro-duration`, `presentation-intro-speed`, `presentation-intro-pencil` | Draw each slide's elements on entry, target length (1.5/3/6 s), pace (0.5/1/2x), animated pencil |
-| This slide | `presentation-selected-transition` | Glide/Cut for the previewed slide |
+| This slide | `presentation-selected-transition` | Cycles `Slide`, `Fade`, `Glide`, `Cut` for the previewed slide |
 | Slides list | `presentation-slide-<n>`, `presentation-slide-preview-<n>`, `presentation-slide-up-<n>`, `presentation-slide-down-<n>`, `presentation-slide-present-<n>` | Real miniature thumbnail (`scene-thumb-<id>`), name, transition/time/author/notes summary, reorder, present from here |
 | Notes | `presentation-show-notes`, `presentation-notes-input`, `presentation-notes-save`, `presentation-notes-clear` | Saved show-by-default toggle and the per-slide notes editor |
 | Narration | `presentation-narration-status`, `presentation-narration-voice`, `presentation-narration-voice-save`, `presentation-narration-voice-status`, `presentation-narration-voice-list`, `presentation-narration-voice-option-<n>`, `presentation-narration-rate-0.9`, `presentation-narration-rate-1.0`, `presentation-narration-rate-1.15`, `presentation-narration-preview`, `presentation-narration-preview-status`, `presentation-narration-input`, `presentation-narration-save`, `presentation-narration-from-notes`, `presentation-narration-clear` | Drawing voice, rate chips, async voice chips and preview, and the previewed slide's narration editor (spoken in narrated videos and exported, unlike notes) |
@@ -43,11 +46,14 @@ pan, hover or scroll, and a panel of them shares one assignment pass. They updat
 edits and are never saved, painted or exported, and they never show speaker notes (only
 assigned elements are drawn, and a scene element itself is never painted).
 `presentation-motion-play` (`presentation-motion-status`) replays the previewed slide's actual
-transition and intro inline in the live preview box at the saved timings: a glide moves the
-framing from the previous slide exactly as presenting does, then the intro draws the slide on
-from the same per-slide replay plan a presentation builds (honouring intro length, speed and
-pencil); a cut, or a first slide, lands at once and rests briefly. An edit, choosing another
-slide or closing the panel stops it. The existing Preview slide button still presents for real.
+transition and intro inline in the live preview box at the saved timings: **Slide** pushes the
+incoming slide over or beside the previous slide in the chosen direction, **Fade** cross-dissolves
+between the two slide renders, and **Glide** moves the framing from the previous slide on the
+canvas — each rendered as a canvas-independent stage effect for Slide/Fade — then the intro draws
+the slide on from the same per-slide replay plan a presentation builds (honouring intro length,
+speed and pencil); a **Cut**, or a first slide, lands at once and rests briefly. An edit, choosing
+another slide or closing the panel stops it. The existing Preview slide button still presents for
+real.
 The Scenes panel rows show the same miniature (`scene-thumb-<id>`), the author (by you / by AI /
 imported), and a Speaker notes button.
 
@@ -96,6 +102,13 @@ For MP4 and GIF of a drawing with narrated scenes, the Export dialog adds a **NA
 
 ## File format and compatibility
 
+- `SlideSettings.transition`, `SlideSettings.transition_direction` and
+  `SlideSettings.transition_duration` are optional drawing-level fields for the deck transition
+  (`slide`, `fade`, `glide` or `cut`), forward Slide push direction (`left`, `right`, `up` or
+  `down`; default `left`) and transition duration in seconds (`0.15`–`1.5`; default `0.35` for
+  Slide/Fade and `0.5` for Glide). Using `Slide` or `Fade` (or these fields) adds the feature tag
+  **`scene-slide-transitions`** to `requires`, so older builds open the file read-only instead of
+  dropping transition settings.
 - `SceneSettings.notes` (`"notes"`, omitted when absent) and `SlideSettings.show_notes`
   (omitted when false) are new optional fields: older files load with no notes, defaults off.
 - Either field in use adds the feature tag **`scene-speaker-notes`** to `requires`, so an older
@@ -111,20 +124,29 @@ For MP4 and GIF of a drawing with narrated scenes, the Export dialog adds a **NA
 ## Script (`canvas.scenes`)
 
 ```json
+{"set": [{"id": "intro", "label": "Opening", "transition": "slide"}]}
 {"set": [{"id": "intro", "label": "Opening", "notes": "Welcome, then the agenda"}]}
 {"set": [{"id": "intro", "notes": ""}]}            // clear notes
 {"set": [{"id": "intro", "narration": "Welcome. Today we open the new line."}]}
 {"set": [{"id": "intro", "narration": ""}]}        // clear narration
+{"slides": {"transition": "slide", "transition_direction": "left", "transition_duration": 0.35}}
 {"slides": {"show_notes": true, "auto_advance": true, "controls": "pages"}}
 {"slides": {"narration": {"voice": "af_heart", "rate": 1.15, "lead_in": 0.4, "tail": 0.6}}}
 {"slides": {"narration": {"voice": ""}}}           // back to the engine's default voice
 ```
 
-`set[].notes` (aliases `note`, `speaker_notes`) sets/clears a scene's notes; omitting it keeps
-them. `set[].narration` (aliases `voiceover`, `voice_over`) sets/clears its narration the same
-way. Listings return `notes` and `narration` (null when empty) and `author` per scene, and
-`slides.show_notes` and `slides.narration` (`voice`, `rate`, `lead_in`, `tail`) for the drawing.
-Only the fields given in `slides.narration` change. Each call is one revision and one undo step.
+`set[].transition` accepts `"slide"`, `"fade"`, `"glide"` or `"cut"`. `slides.transition` sets the
+deck default and updates every existing scene (an explicit `set[].transition` in the same call
+overrides it for that scene), `slides.transition_direction` (alias `direction`) accepts `"left"`,
+`"right"`, `"up"` or `"down"` (default `"left"`), and `slides.transition_duration` accepts `0.15`–`1.5`
+seconds (default `0.35` for Slide/Fade, `0.5` for Glide). New scenes without an explicit transition
+inherit the deck's `slides.transition`. `set[].notes` (aliases `note`, `speaker_notes`) sets/clears
+a scene's notes; omitting it keeps them. `set[].narration` (aliases `voiceover`, `voice_over`)
+sets/clears its narration the same way. Listings return `notes` and `narration` (null when empty)
+and `author` per scene, and `slides.transition`, `slides.transition_direction`,
+`slides.transition_duration`, `slides.show_notes` and `slides.narration` (`voice`, `rate`,
+`lead_in`, `tail`) for the drawing. Only the fields given in `slides.narration` change. Each call
+is one revision and one undo step.
 
 ```js
 // Service-level run: check the timing plan before exporting a narrated video.
@@ -137,9 +159,12 @@ return crtalo.narration_plan({id: '<drawing>'})
   rectangle from outside belongs to another slide (or none) and is not drawn, exactly as the
   slide assignment that drives intros assigns it. At the smallest row size, fine text is of
   course only a texture: judge words in the large live preview or the slide itself.
+- **Slide** and **Fade** transitions render as canvas-independent stage effects between slide
+  images in live presentations and the inline motion preview (MP4/GIF video exports currently treat
+  them as cuts).
 - The inline motion preview plays one slide's transition and intro; it is not a dress rehearsal
-  of the whole deck (Preview slide / Present still do that), and a glide is shown from the
-  previous slide, or a landing hold for the first slide and for cuts.
+  of the whole deck (Preview slide / Present still do that). Slide, Fade and Glide transitions
+  are shown from the previous slide; a cut or first slide lands at once and rests briefly.
 - Notes are plain text (no formatting), shown on the presenting screen only during a live
   presentation, visible to everyone on that screen while shown; they never appear in slide
   pictures, miniatures, exports or recordings of the slide.

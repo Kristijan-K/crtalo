@@ -9,7 +9,7 @@ are a separate, snapshot-based reuse mechanism (see below).
 
 ## Opening the panel
 
-- Insert menu (toolbar "/" or the Insert button): "Components".
+- Insert menu (toolbar "/" or the Insert button): "My components".
 - Keyboard: Ctrl+Alt+Shift+L toggles it (Command::ComponentLibrary;
   Cmd replaces Ctrl on macOS). This is the component panel — do not
   confuse it with Alt+Shift+L, which is Auto-layout.

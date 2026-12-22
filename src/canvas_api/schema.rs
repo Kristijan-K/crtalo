@@ -261,7 +261,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
                     "end_label":{"type":"string"}
                 }), &[]), &["ids"]),
                 "recolor": step(json!({"ids":ids(),"colors":{"type":"object","description":"Palette name to #rrggbb"}}), &["ids","colors"]),
-                "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"},"at":point(),"box":point(),"pressure":{"type":"array","items":{"type":"number"}},"style":{"type":"object","properties":with(json!({}), &[])}}), &["id"]),
+                "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"},"at":point(),"box":point(),"pressure":{"type":"array","items":{"type":"number"}},"stencil":text("pack/id"),"look":choice(&["picture","ink"]),"style":{"type":"object","properties":with(json!({}), &[])}}), &["id"]),
                 "ports": step(json!({"ids":ids(),"ports":ports_schema()}), &["ids","ports"]),
                 "stencil": step(json!({"ids":ids(),"stencil":text("pack/id stencil to replace the shape with"),"look":choice(&["picture","ink"])}), &["ids","stencil"]),
                 "delete": ids(),
@@ -776,7 +776,7 @@ pub(crate) fn scenes_tool(_profile: Profile) -> Tool {
         title: "Replay scenes",
         read_only: false,
         destructive: false,
-        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for, notes, narration), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls, intro, intro_speed, intro_pencil, intro_duration, show_notes, narration{voice, rate, lead_in, tail}}. notes: private speaker notes ("" clears), never exported. narration: spoken ("" clears). Intro duration is divided by intro_speed (then clamped to 0.35–12s); controls are saved, and H cycles the presenter bar at runtime. Example: {"slides":{"intro":true,"intro_duration":3,"intro_speed":2,"intro_pencil":true}} or {"suggest":"preview"}"##,
+        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for, notes, narration), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls, intro, intro_speed, intro_pencil, intro_duration, show_notes, transition, transition_direction, transition_duration, narration{voice, rate, lead_in, tail}}. notes: private speaker notes ("" clears), never exported. narration: spoken ("" clears). Intro duration is divided by intro_speed (then clamped to 0.35–12s); controls are saved, and H cycles the presenter bar at runtime. Example: {"slides":{"intro":true,"intro_duration":3,"intro_speed":2,"intro_pencil":true}} or {"suggest":"preview"}"##,
         schema: object(
             &[],
             json!({
@@ -787,7 +787,7 @@ pub(crate) fn scenes_tool(_profile: Profile) -> Tool {
                     "label": text("Up to 80 characters"),
                     "hold": {"type":"number","minimum":0,"maximum":30},
                     "speed": {"type":"number","minimum":0.25,"maximum":10,"description":"Speed; 1 natural"},
-                    "transition": choice(&["glide", "cut"]),
+                    "transition": choice(&["glide", "cut", "slide", "fade"]),
                     "show_for": {"type":"number","minimum":0.5,"maximum":120,"description":"Seconds on screen as a slide"},
                     "notes": {"type":"string","maxLength":4000,"description":"Private speaker notes; empty clears"},
                     "narration": {"type":"string","maxLength":4000,"description":"Spoken narration; empty clears"},
@@ -807,6 +807,9 @@ pub(crate) fn scenes_tool(_profile: Profile) -> Tool {
                     "intro_pencil": {"type":"boolean","description":"Show the pencil cursor during slide introductions"},
                     "intro_duration": {"type":"number","minimum":0.5,"maximum":12,"description":"Target maximum intro duration in seconds"},
                     "show_notes": {"type":"boolean","description":"Start presentations showing speaker notes"},
+                    "transition": choice(&["glide", "cut", "slide", "fade"]),
+                    "transition_direction": choice(&["left", "right", "up", "down"]),
+                    "transition_duration": {"type":"number","minimum":crate::scene::MIN_TRANSITION_SECS,"maximum":crate::scene::MAX_TRANSITION_SECS},
                     "narration": object(&[], json!({
                         "voice": {"type":"string","description":"Drawing voice id; \"\" or \"default\" clears back to the saved default voice"},
                         "rate": {"type":"number","minimum":0.5,"maximum":2.0},
@@ -930,9 +933,9 @@ pub(crate) fn sequence_edit_tool(profile: Profile) -> Tool {
     let headless = profile == Profile::Headless;
     let target = if headless { "element_id" } else { "id" };
     let description = if headless {
-        r##"Edit a UML sequence in place: replace its whole Mermaid sequenceDiagram source, or append one message. Keeps its id, box, style and attached arrows/pins; a source edit refuses removing a bound participant or message mark. Headless calls take the drawing as id and the sequence as element_id. Example: {"id":"<drawing id>","revision":3,"element_id":"seq1","add_message":{"from":"B","to":"A","label":"Hi","kind":"reply"}}"##
+        r##"Edit a UML sequence (uml_sequence or Mermaid sequence diagram) in place: replace its whole Mermaid sequenceDiagram source, or append one message. Keeps its id, box, style and attached arrows/pins; a source edit refuses removing a bound participant or message mark. Headless calls take the drawing as id and the sequence as element_id. Example: {"id":"<drawing id>","revision":3,"element_id":"seq1","add_message":{"from":"B","to":"A","label":"Hi","kind":"reply"}}"##
     } else {
-        r##"Edit a UML sequence in place: replace its whole Mermaid sequenceDiagram source, or append one message. Keeps its id, box, style and attached arrows/pins; a source edit refuses removing a bound participant or message mark. Example: {"id":"seq1","add_message":{"from":"B","to":"A","label":"Hi","kind":"reply"}}"##
+        r##"Edit a UML sequence (uml_sequence or Mermaid sequence diagram) in place: replace its whole Mermaid sequenceDiagram source, or append one message. Keeps its id, box, style and attached arrows/pins; a source edit refuses removing a bound participant or message mark. Example: {"id":"seq1","add_message":{"from":"B","to":"A","label":"Hi","kind":"reply"}}"##
     };
     let mut props = json!({
         "text": text("Whole new Mermaid sequenceDiagram source; instead of add_message"),
@@ -1420,7 +1423,7 @@ fn script_tool_scoped() -> Tool {
         title: "Run a scoped script on this draft",
         read_only: false,
         destructive: false,
-        description: r##"Run a JavaScript program against this draft in one call, staying inside this run's scope (selection, region and locks). The program calls every drawing tool as a function on canvas with the same arguments as the tool (canvas.draw, canvas.fill, canvas.letter, canvas.shapes, canvas.diagram, canvas.revise, canvas.edit_content, canvas.place, canvas.picture, canvas.pins, canvas.callouts, canvas.scenes, canvas.stamps, canvas.layout_align, canvas.tidy, canvas.auto_layout, canvas.timeline_edit, canvas.chart_edit, canvas.diagram_edit, canvas.uml_edit, canvas.sequence_edit, canvas.components, canvas.get_state, canvas.look, canvas.inspect, canvas.set_mode; canvas.generate_image makes a picture in the editor run only), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.query(filters), canvas.ids() and canvas.erase({ids} or {in:[x,y,w,h]}). canvas.finish({summary}) ends the run and must be the last call; crtalo.skill('file') reads a reference file of the skill. layout.* geometry helpers draw nothing and spend no revision. console.log lines come back in logs; return a value to get it back. A failed program rolls back everything it did unless on_error is keep; check kept versus rolled_back and use the returned revision. Memory and a helper library stay in this job only and are never saved with the drawing. Scripts cannot read files by path, export, open or finish another drawing, or call script itself. Changes preview like any other call and reach the canvas as the run's one undo step at finish. No timers, fetch or imports; 20 s, 2000 calls. Example: canvas.shapes({shapes:[{id:'b1',kind:'rect',at:[0,0],box:[100,60],label:'Step 1'}]}); return canvas.state().summary"##,
+        description: r##"Run a JavaScript program against this draft in one call, staying inside this run's scope (selection, region and locks). The program calls every drawing tool as a function on canvas with the same arguments as the tool (canvas.draw, canvas.fill, canvas.letter, canvas.shapes, canvas.diagram, canvas.diagram_source, canvas.revise, canvas.edit_content, canvas.place, canvas.picture, canvas.pins, canvas.callouts, canvas.scenes, canvas.stamps, canvas.stencils, canvas.layout_align, canvas.tidy, canvas.auto_layout, canvas.timeline_edit, canvas.chart_edit, canvas.diagram_edit, canvas.uml_edit, canvas.sequence_edit, canvas.components, canvas.get_state, canvas.look, canvas.inspect, canvas.set_mode; canvas.generate_image makes a picture in the editor run only), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.query(filters), canvas.ids() and canvas.erase({ids} or {in:[x,y,w,h]}). canvas.finish({summary}) ends the run and must be the last call; crtalo.skill('file') reads a reference file of the skill; crtalo.packs() lists shape packs. layout.* geometry helpers draw nothing and spend no revision. console.log lines come back in logs; return a value to get it back. A failed program rolls back everything it did unless on_error is keep; check kept versus rolled_back and use the returned revision. Memory and a helper library stay in this job only and are never saved with the drawing. Scripts cannot read files by path, export, open or finish another drawing, or call script itself. Changes preview like any other call and reach the canvas as the run's one undo step at finish. No timers, fetch or imports; 20 s, 2000 calls. Example: canvas.shapes({shapes:[{id:'b1',kind:'rect',at:[0,0],box:[100,60],label:'Step 1'}]}); return canvas.state().summary"##,
         schema: object(
             &[],
             json!({
@@ -1795,8 +1798,10 @@ mod tests {
         // and revise ports/stencil fields: measured 81,522 bytes.
         // U6 UML script API adds uml_edit, sequence_edit, shapes uml_class/uml and place uml_sequence:
         // measured 85,816 bytes.
+        // Slide/Fade transitions, revise replace stencil/look, and sequence_edit description:
+        // measured 87,977 bytes.
         assert!(
-            catalogue_headless <= 87_000,
+            catalogue_headless <= 88_500,
             "catalogue (every tool's schema): {catalogue_headless}"
         );
         for tool in super::super::registry::catalogue(Profile::Headless) {
@@ -1808,8 +1813,26 @@ mod tests {
             .find(|tool| tool["name"] == "scenes")
             .unwrap();
         let props = &scenes["inputSchema"]["properties"]["slides"]["properties"];
-        for field in ["intro", "intro_speed", "intro_pencil", "intro_duration"] {
+        for field in [
+            "intro",
+            "intro_speed",
+            "intro_pencil",
+            "intro_duration",
+            "transition",
+            "transition_direction",
+            "transition_duration",
+        ] {
             assert!(props.get(field).is_some(), "missing scenes.slides.{field}");
+        }
+        let transitions = scenes["inputSchema"]["properties"]["set"]["items"]["properties"]
+            ["transition"]["enum"]
+            .as_array()
+            .unwrap();
+        for name in ["glide", "cut", "slide", "fade"] {
+            assert!(
+                transitions.iter().any(|v| v == name),
+                "missing {name} in scenes.set[].transition"
+            );
         }
     }
 

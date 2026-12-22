@@ -74,7 +74,7 @@ Draw a mark, move around, undo, and find every shortcut.
 
 Open recent files, save safely, and keep images with the drawing.
 
-1. Click + beside File or press Ctrl+O. Pick a recent drawing or browse for another; project folders are badged with their drawing count, and the Projects explorer lists every indexed project.
+1. Click + beside File or press Ctrl+O. Pick a recent drawing or browse for another; project folders are badged with their drawing count, and the Projects view in the Open dialog (Ctrl+O) lists every indexed project.
 2. Click a numbered pill or press Ctrl+1–9. The active drawing’s name appears below.
 3. Cycle with Ctrl+Tab or Ctrl+Shift+Tab. Each drawing keeps its edits, undo history and zoom.
 4. Toggle Open images beside File to switch by thumbnail. A dot marks unsaved edits.
@@ -89,7 +89,7 @@ Open recent files, save safely, and keep images with the drawing.
 
 Switch the window theme without changing drawing exports.
 
-1. Open Settings with the gear beside AI.
+1. Open Settings with the gear at the right end of the top-right bar (beside ?, or press Ctrl+,).
 2. Choose Auto to follow Omarchy, or System light or dark to ignore it.
 3. Pick any named Crtalo or Omarchy theme; it applies and saves at once.
 4. Only the window changes; drawings and exports keep their own setting.
@@ -136,7 +136,7 @@ Choose Ours, Theirs, Both or a hand edit for conflicts, and compare the three ve
 1. In merge review, orange numbered boxes mark conflicts where both copies changed the same thing differently.
 2. On a conflict box pick Ours, Theirs, Both, AI merge (needs a configured agent), or Edit to change its elements with the normal tools.
 3. Pick Compare to see base (or No shared history), ours and theirs side by side at one scale; Compare again or Esc closes it.
-4. The Merge panel filters All, Conflicts, Theirs and Ours; Keep ours on an applied change restores your version.
+4. The Merge panel filters All, Conflicts, Clean and Ours; Keep ours on an applied change restores your version.
 5. Unresolved boxes keep yours with Apply and keep ours for N unresolved; Apply merge is one undo step, and Cancel leaves everything as it was.
 6. File → Compare with… opens the same review read-only; a window in a view-only or ended live session cannot merge.
 
@@ -206,7 +206,7 @@ Scan for clipped text, overlaps, low contrast and broken bindings, then fix or a
 
 Preview and apply context-aware flow, tree, mind map, radial or grid layouts in one undo.
 
-1. Press Alt+Shift+L, click Layout on the selection or region bar, or choose Auto-layout… in the Insert menu; the panel previews immediately on the captured selection, region or drawing.
+1. Press Alt+Shift+L or click Layout on the selection or region bar; the panel previews immediately on the captured selection, region or drawing.
 2. Only engines that apply to the scope stay active (unconnected shapes offer Auto, Grid, Line and Radial; arrows unlock Flow, Tree and Mind map; lanes and tables unlock Swimlane and ERD).
 3. Direction, Options and Spacing (0–1000) adapt to the resolved engine: Flow offers 4-way directions, Mind map offers Balanced, Right only or Left only, Radial uses one Ring spacing control, and connector rerouting appears only when bound connectors exist.
 4. For rooted layouts (Tree, Mind map, Radial, Sequence), the active root or centre is highlighted on the canvas with a badge and friendly name (using contained text labels); click any shape or its inner text on the canvas to make the enclosing box the root.
@@ -294,8 +294,8 @@ Set colour, fill, width, and opacity for new or selected items.
 
 Measure your natural hand once, then draw with Mine.
 
-1. Open Settings with the gear beside AI.
-2. Choose Teach Crtalo your hand….
+1. Open Settings with the gear at the right end of the top-right bar (beside ?, or press Ctrl+,).
+2. Choose Handwriting calibration.
 3. Draw the six sample strokes the calibration asks for.
 4. Pick Mine in the HAND row and new strokes use your hand.
 
@@ -325,7 +325,7 @@ Add rectangles, ellipses, text, notes, and frames fast.
 2. Press T for text, S for a sticky note, or F for a frame.
 3. A key places it at the pointer; drag with the tool to size it.
 4. Double-click to edit the label, or Ctrl+E for a source-backed item such as a diagram block or UML class.
-5. For pack shapes press Shift+S (or open Insert ▾ → Browse Elements & Shapes…): 60 curated shapes in 4 packs, click or drag to place (see Shape packs & stencils).
+5. For pack shapes press Shift+S (or open Insert ▾ → Browse Elements & Shapes…): 60 curated shapes in 4 packs; click arms click-to-place (Esc stops) or drag to drop (see Shape packs & stencils).
 
 **Keywords:** shape, rectangle, ellipse, diamond, text, sticky, note, frame, insert, tool, shape packs, stencils
 
@@ -338,7 +338,7 @@ Draw lines and arrows that stay attached when shapes move.
 1. Press A for an arrow or L for a line.
 2. Drag from start to end, or click the start and then the end.
 3. Shapes that can bind are outlined; Esc cancels the connector.
-4. Bound ends follow their shape and can attach to one table row or a named pack port; elbow some with Smart grid, and add flow where direction matters.
+4. Bound ends follow their shape and can attach to default anchor snap points, one table row, or a named pack port; drag a line directly to bend it, elbow some with Smart grid, and add flow where direction matters.
 
 **Keywords:** arrow, line, connector, bind, binding, route, elbow, start, end, attach
 
@@ -364,7 +364,7 @@ Place from 60 curated hand-drawn shapes in 4 packs, with ports that arrows bind 
 
 1. Press Shift+S, or open Insert ▾ → Browse Elements & Shapes…, or use the command palette's Shapes…: search all enabled packs live and narrow with pack chips.
 2. Bundled packs are Tech & Cloud, Flowchart, Process (BPMN) and UML — 60 hand-drawn shapes between them, all supporting fill, stroke and inline text.
-3. Click a tile to place it, drag it onto the canvas, star favourites, and double-click or press Enter to edit its label.
+3. Click a tile to arm click-to-place (press Esc to stop), drag it onto the canvas to drop one, star favourites, and double-click or press Enter to edit its label.
 4. Change shape… swaps the selected shape, icon, rect, ellipse or diamond in place, keeping its label, size, style and connections.
 5. Arrows bind to named ports (from {id, port}); a placed shape keeps its own outline and ports even in another project.
 6. From a program: search canvas.stencils({query}), place kind 'shape' with stencil 'pack/id', and list packs with crtalo.packs().
@@ -380,7 +380,7 @@ Route elbows around boxes on a grid, and animate direction along connectors in m
 1. Select an elbow connector and turn on Smart grid in the style panel; it implies elbow routing and leaves other drawings unchanged until enabled.
 2. Set the grid step, line spacing, shape clearance and corner radius; neighbouring routes share lanes instead of piling up.
 3. Pin a segment by dragging it (drag again to release), and choose Bridge or Gap so unavoidable crossings stay readable.
-4. Add flow to a connector (dots, dashes, comet or pulse; speed, direction and colour follow the line) to show which way things move.
+4. Add flow to a connector (dots, dashes, comet or pulse; speed, direction, particle size 1.0×–6.0×, and line colour or custom hex) to show which way things move.
 5. Flow animates in the editor, presentations, replays and MP4/GIF, with per-scene gating and delay where scenes are used.
 6. PNG, SVG and PDF never draw flow particles, and stills match with flow on or off; in a program give arrows smart_grid/flow and export flow: false to still a video.
 
@@ -423,6 +423,7 @@ Select one or many, then move, resize, and rotate precisely.
 2. Tab moves through elements, and Ctrl+A selects everything.
 3. Arrow keys nudge by 1 unit, or Shift+arrow by 10.
 4. Drag a side handle to resize, or the top handle to rotate.
+5. Delete removes the selection; Shift+Delete removes only the selected container shell and keeps its contents.
 
 **Keywords:** select, selection, nudge, move, resize, rotate, handles, tab, ctrl+a
 
@@ -910,11 +911,12 @@ Watch the drawing redraw itself stroke by stroke.
 
 Show full-screen slides built from scenes, frames, or the page.
 
-1. Press F5, or choose File > Present.
+1. Press F5 (from the start) or Shift+F5 (from the current slide), or choose File > Present.
 2. Scenes, then frames, then the whole page supply the slides.
 3. Right or Space goes forward; Left or Backspace goes back.
 4. Press R to replay a slide; drag to point with the laser.
 5. Press H to show only the slide navigation, or hide the presenter bar.
+6. Pick Slide (Left/Right/Up/Down), Fade, Glide or Cut transitions with Speed; press N for speaker notes and P to toggle auto-advance.
 
 **Keywords:** present, presentation, slides, full screen, F5, laser, slide, scene, frame
 
@@ -1000,7 +1002,7 @@ Browse by preview, find projects fast, and save under a free name.
 
 1. Press Ctrl+O to open, or Ctrl+Shift+S to save as.
 2. Recent drawings show as previews; type to filter the list. A folder holding .crtalo/drawings shows as a Crtalo project with its drawing count.
-3. Use Open drawings or the Projects button (bottom left) to jump to a project's drawings as thumbnails; search, sort and star favourites there.
+3. Use Open drawings or the Projects sidebar entry inside the Open/Save As dialog (Ctrl+O), or Settings → Files & recovery → Open projects…, to jump to a project's drawings as thumbnails; search, sort and star favourites there.
 4. Alt+↑ goes up a folder, Alt+← goes back, Ctrl+L types a path.
 5. In Save As inside a project, Project drawings is the default; This folder and the Drawings folder stay available.
 6. A taken name is refused; New folder makes one.
@@ -1116,7 +1118,7 @@ Run the local service so chats can create drawings.
 
 Let chats draw in the open window, only when you allow it.
 
-1. Open Settings with the gear beside AI.
+1. Open Settings with the gear at the right end of the top-right bar (beside ?, or press Ctrl+,).
 2. Under Agent connections, turn live drawing On.
 3. A chat's drawing is staged here as one undo step when it finishes.
 4. Turn it off any time to stop chats drawing in this window.

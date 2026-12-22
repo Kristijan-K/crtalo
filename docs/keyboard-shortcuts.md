@@ -35,7 +35,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `F1` | Open the tutorial library |
 | **Insert** | |
 | `/` | Open the Insert menu (then press `S` for Browse Elements & Shapes…, `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `G`, `` ` ``, `I`, or `Y` for the UML submenu) |
-| `/`, then `S` | Open the Elements drawer (searchable shape packs; drag a tile to insert at the pointer) |
+| `/`, then `S` | Open the Elements drawer (searchable shape packs; click a tile to arm click-to-place with `Esc` to stop, or drag a tile onto the canvas) |
 | Shift+S | Open the Elements drawer directly (same as `/`, then `S`) |
 | Alt+H / Alt+V | Horizontal / vertical swimlanes |
 | Shift+D | Database cylinder |
@@ -65,6 +65,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+D | Duplicate |
 | Ctrl+E | Edit the selected ERD table's fields, timeline, chart, diagram block source, UML class, UML sequence or Markdown source (same as double-click) |
 | Delete or Backspace | Delete the selection |
+| Shift+Delete or Shift+Backspace | Delete container shell only, keeping its inner elements |
 | Ctrl+G / Ctrl+Shift+G | Group / ungroup |
 | Ctrl+Shift+L | Lock / unlock selection |
 | Ctrl+Shift+H | Hide / show selection |
@@ -107,7 +108,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+, | Open Settings |
 | **Files** | |
 | Alt+F | Open the File menu |
-| Ctrl+N / Ctrl+O | New / open drawing in the same window (with the Projects explorer and `.crtalo` project badges) |
+| Ctrl+N / Ctrl+O | New / open drawing in the same window (with the Open dialog's **Projects** view and `.crtalo` project badges) |
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle to the next / previous open drawing |
 | Ctrl+1 through Ctrl+9 | Select open drawing 1 through 9 |
 | Ctrl+W | Close the active drawing; Save, Discard or Cancel if there are unsaved changes |
@@ -155,15 +156,17 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 
 | Keys | Action |
 |---|---|
-| Right, Down, Space, click, PageDown | Next slide |
+| Right, Down, Space, Enter, click, PageDown | Next slide |
 | Left, Up, Backspace, PageUp | Previous slide |
+| Home / End | Jump to first / last slide |
+| `1`–`9` | Jump to slide 1–9 |
 | R | Replay the current slide |
 | Drag | Laser pointer |
 | P | Pause or resume auto-advance (turns it on when it is off) |
 | H | Cycle the presenter bar: full, pages only, hidden |
 | N | Toggle speaker notes overlay |
 | Esc | Leave presentation |
-| F5 | Start the presentation from the first slide |
+| F5 | Start the presentation from the first slide (or jump to first slide while presenting) |
 | Shift+F5 | Start the presentation from the selected scene (or from the first slide when none is selected) |
 
 **Replay bar**
@@ -171,6 +174,8 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Keys | Action |
 |---|---|
 | Space | Play or pause |
+| `[` / `]` | Previous / next scene |
+| `1`–`9` | Jump to scene 1–9 |
 | Esc | Close the replay |
 
 Component actions with no direct shortcut (use the Components panel or the right-click menu): Insert component, Update master from instance (adopt), and Reset component. Ctrl+Alt+Shift+L is the component panel; Alt+Shift+L alone is Auto-layout.

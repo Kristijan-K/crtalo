@@ -684,8 +684,8 @@ impl Host for ScopedHost<'_> {
     }
 
     /// Only the read-only discovery calls are answered in a scoped run (crtalo.skill, crtalo.style,
-    /// crtalo.styles.list, crtalo.templates.list); every other service function changes outside the
-    /// draft, so it is refused.
+    /// crtalo.styles.list, crtalo.templates.list, crtalo.packs, crtalo.help, crtalo.progress);
+    /// every other service function changes outside the draft, so it is refused.
     fn service(&mut self, name: &str, args: &Value) -> Result<Value, String> {
         match name {
             "skill" => super::script_service::skill(args),

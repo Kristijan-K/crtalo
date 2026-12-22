@@ -28,7 +28,7 @@ Environment variables:
 | `CRTALO_SCRIPT_ENGINE=ts\|rust` | Select the script engine explicitly (default: TS sidecar if Bun 1.4+ or Node 24+ is found, else Rust) |
 | `CRTALO_SCRIPT_RUNTIME=PATH` | Override the JS runtime executable used for the TS script engine |
 | `CRTALO_HOME=DIR` | Isolate Crtalo's config, data, cache and launcher folders under `DIR` (useful for tests or parallel installs) |
-| `CRTALO_PROJECT_INDEX=FILE` | Override the shared `projects.json` index file used by the Projects explorer and `Ctrl+O` badges |
+| `CRTALO_PROJECT_INDEX=FILE` | Override the shared `projects.json` index file used by the Open/Save dialog's **Projects** view and `Ctrl+O` badges |
 | `CRTALO_TEMPLATE_DIR=DIR` | Override the global templates folder (default: `<data dir>/templates`) |
 | `CRTALO_STYLE_DIR=DIR` | Override the styles folder (default: `<data dir>/styles`) |
 | `CRTALO_WEB_PROVIDER=opentunnel\|off` | Tunnel provider for publishing browser Live Share links. Unset defaults to OpenTunnel (nothing is published until an explicit **Publish** or `tunnel: true`); `off` disables publishing service-wide |

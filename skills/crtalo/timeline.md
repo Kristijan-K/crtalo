@@ -99,7 +99,7 @@ The arrow starts on the milestone in the final picture, and its note is placed b
 Use `canvas.place` with `timeline` set to the source. Use `at` for the top-left corner and optionally `box` to scale it:
 
 ```js
-canvas.place({ timeline: 'timeline\nlane home Home\nlane work Work\ntrack ana Ana\n1990 start ana home Born\n2008 move ana work First job', at: [80, 80], id: 'life' });
+canvas.place({ timeline: 'timeline\nlane home Home\nlane work Work\ntrack ana Ana\n1990 start ana home Born\n2008 move ana work First job', at: [80, 80], element_id: 'life' });
 ```
 
 A timeline is 760 by 520 units. A timeline with many distinct times is taller. Timelines ignore rotation.

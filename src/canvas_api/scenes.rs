@@ -212,11 +212,11 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     problems.check()?;
 
     let mut next = draft.stage();
-    for item in &wanted {
-        apply_set(draft, &mut next, item, &mut problems);
-    }
     if has_slides {
         apply_slides(&mut next, &slide_settings, &narration_settings);
+    }
+    for item in &wanted {
+        apply_set(draft, &mut next, item, &mut problems);
     }
     for id in unique(&delete) {
         delete_scene(draft, &mut next, &id, &mut problems);
@@ -539,7 +539,13 @@ fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &m
         order,
         hold: item.hold,
         speed: item.speed,
-        transition: item.transition.unwrap_or_default(),
+        transition: item.transition.unwrap_or_else(|| {
+            next.meta
+                .slides
+                .as_ref()
+                .and_then(|s| s.transition)
+                .unwrap_or_default()
+        }),
         show_for: item.show_for,
         notes: item.notes.clone().filter(|n| !n.trim().is_empty()),
         narration: item.narration.clone().filter(|n| !n.trim().is_empty()),
@@ -609,6 +615,12 @@ fn apply_order(next: &mut Document, ids: &[String], problems: &mut Problems) {
 /// Appends a scene for each suggested rectangle, after the scenes already there.
 fn append_suggested(draft: &mut Draft, next: &mut Document, rects: &[Rect]) {
     let mut top = top_order(next);
+    let default_transition = next
+        .meta
+        .slides
+        .as_ref()
+        .and_then(|s| s.transition)
+        .unwrap_or_default();
     for rect in rects {
         top += 1;
         let mut e = Element::new("scene", 0.0, 0.0);
@@ -621,7 +633,7 @@ fn append_suggested(draft: &mut Draft, next: &mut Document, rects: &[Rect]) {
             order: top,
             hold: None,
             speed: None,
-            transition: Transition::Glide,
+            transition: default_transition,
             show_for: None,
             notes: None,
             narration: None,
@@ -1489,5 +1501,122 @@ mod tests {
         assert!(message.contains("show_for"), "{message}");
         let message = fails(&mut d, "scenes", json!({"slides": {"show_for": 121}}));
         assert!(message.contains("show_for"), "{message}");
+    }
+
+    #[test]
+    fn scene_set_accepts_slide_and_fade_transitions() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "transition": "slide"}, {"id": "b", "transition": "fade"}]}),
+        );
+        assert_eq!(
+            d.element("a").unwrap().scene.as_ref().unwrap().transition,
+            Transition::Slide
+        );
+        assert_eq!(
+            d.element("b").unwrap().scene.as_ref().unwrap().transition,
+            Transition::Fade
+        );
+    }
+
+    #[test]
+    fn slides_transition_updates_deck_and_existing_scenes_including_direction_alias() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "scenes",
+            json!({"slides": {
+                "transition": "slide",
+                "transition_direction": "up",
+                "transition_duration": 0.45
+            }}),
+        );
+        let slides = d.document.meta.slides.as_ref().unwrap();
+        assert_eq!(slides.transition, Some(Transition::Slide));
+        assert_eq!(slides.transition_direction, crate::scene::SlideDirection::Up);
+        assert_eq!(slides.transition_duration, Some(0.45));
+        assert_eq!(
+            d.element("a").unwrap().scene.as_ref().unwrap().transition,
+            Transition::Slide
+        );
+        assert_eq!(
+            d.element("b").unwrap().scene.as_ref().unwrap().transition,
+            Transition::Slide
+        );
+
+        run(&mut d, "scenes", json!({"slides": {"direction": "down"}}));
+        assert_eq!(
+            d.document.meta.slides.as_ref().unwrap().transition_direction,
+            crate::scene::SlideDirection::Down
+        );
+    }
+
+    #[test]
+    fn combined_slides_and_set_preserves_explicit_scene_transition() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "scenes",
+            json!({
+                "slides": {"transition": "slide"},
+                "set": [{"id": "a", "transition": "cut"}]
+            }),
+        );
+        assert_eq!(
+            d.document.meta.slides.as_ref().unwrap().transition,
+            Some(Transition::Slide)
+        );
+        assert_eq!(
+            d.element("a").unwrap().scene.as_ref().unwrap().transition,
+            Transition::Cut
+        );
+        assert_eq!(
+            d.element("b").unwrap().scene.as_ref().unwrap().transition,
+            Transition::Slide
+        );
+    }
+
+    #[test]
+    fn new_scenes_and_suggest_apply_inherit_deck_transition() {
+        let mut d = tour();
+        run(&mut d, "scenes", json!({"slides": {"transition": "fade"}}));
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "c", "at": [400, 0], "box": [160, 100]}]}),
+        );
+        assert_eq!(
+            d.element("c").unwrap().scene.as_ref().unwrap().transition,
+            Transition::Fade
+        );
+        // Add an uncovered element far away so suggest: "apply" creates a new scene for it.
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "far", "kind": "rect", "at": [1200, 900], "box": [120, 80]}]}),
+        );
+        let before: Vec<String> = d
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "scene")
+            .map(|e| e.id.clone())
+            .collect();
+        run(&mut d, "scenes", json!({"suggest": "apply"}));
+        let added: Vec<_> = d
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "scene" && !before.contains(&e.id))
+            .collect();
+        assert!(!added.is_empty(), "suggest apply should add a scene");
+        for scene in added {
+            assert_eq!(
+                scene.scene.as_ref().unwrap().transition,
+                Transition::Fade
+            );
+        }
     }
 }

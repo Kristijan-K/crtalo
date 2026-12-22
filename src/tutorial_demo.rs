@@ -1056,16 +1056,16 @@ fn shape_packs(id: &str) -> Document {
         42.0,
         "Search 60 shapes · 4 packs",
     );
-    for (i, name) in ["Flowchart", "BPMN", "UML", "AWS", "GCP"]
+    for (i, name) in ["Tech & Cloud", "Process", "UML", "Flowchart"]
         .iter()
         .enumerate()
     {
         boxed(
             &mut d,
             &id_of(id, &format!("chip-{i}")),
-            60.0 + i as f32 * 104.0,
+            60.0 + i as f32 * 133.0,
             136.0,
-            92.0,
+            121.0,
             34.0,
             "#f1f3f5",
             "#adb5bd",
@@ -1092,7 +1092,17 @@ fn shape_packs(id: &str) -> Document {
         "#1971c2",
         "Gateway",
     );
-    database(&mut d, &id_of(id, "pod"), 430.0, 200.0, 150.0, 76.0, "Pod");
+    boxed(
+        &mut d,
+        &id_of(id, "server"),
+        430.0,
+        200.0,
+        150.0,
+        76.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Server",
+    );
     boxed(
         &mut d,
         &id_of(id, "change-shape"),
@@ -3039,27 +3049,38 @@ fn file_dialog(id: &str) -> Document {
     ui_modal(
         &mut d,
         &id_of(id, "dialog"),
-        110.0,
+        70.0,
         96.0,
-        420.0,
+        500.0,
         250.0,
         "Open drawing",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "projects"),
+        92.0,
+        190.0,
+        112.0,
+        34.0,
+        "#f1f3f5",
+        "#adb5bd",
+        "Projects",
     );
     ui_input(
         &mut d,
         &id_of(id, "path"),
-        140.0,
+        220.0,
         190.0,
-        360.0,
+        328.0,
         42.0,
         "~/Drawings",
     );
     boxed(
         &mut d,
         &id_of(id, "project-badge"),
-        140.0,
-        252.0,
         220.0,
+        252.0,
+        206.0,
         40.0,
         "#e5dbff",
         "#6741d9",
@@ -3068,33 +3089,22 @@ fn file_dialog(id: &str) -> Document {
     ui_button(
         &mut d,
         &id_of(id, "open"),
-        380.0,
+        438.0,
         252.0,
-        120.0,
+        110.0,
         40.0,
         "Open",
     );
     boxed(
         &mut d,
         &id_of(id, "open-drawings"),
-        140.0,
+        220.0,
         302.0,
         180.0,
         36.0,
         "#ffffff",
         "#adb5bd",
         "Open drawings",
-    );
-    boxed(
-        &mut d,
-        &id_of(id, "projects"),
-        110.0,
-        358.0,
-        140.0,
-        34.0,
-        "#f1f3f5",
-        "#adb5bd",
-        "Projects",
     );
     d
 }
@@ -5341,9 +5351,10 @@ mod tests {
                 "shape-packs",
                 &[
                     "60 shapes · 4 packs",
-                    "Flowchart",
-                    "BPMN",
+                    "Tech & Cloud",
+                    "Process",
                     "UML",
+                    "Flowchart",
                     "Change shape…",
                     "Picture / Ink",
                 ],
