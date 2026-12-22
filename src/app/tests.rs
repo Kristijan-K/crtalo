@@ -130,6 +130,8 @@ pub(crate) fn state() -> AppState {
         presentation_intro: None,
         presentation_intro_cache: std::collections::HashMap::new(),
         presentation_frame: None,
+        presentation_stage_from_doc: None,
+        stage_live: crate::app::present::StageLive::new(),
         versions: Default::default(),
         changes: Default::default(),
         recovery: Default::default(),

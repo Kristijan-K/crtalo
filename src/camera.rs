@@ -197,6 +197,12 @@ pub fn ease(t: f32) -> f32 {
     }
 }
 
+/// Smooth ease-out cubic of `t` in `0..=1`: immediate response on keypress with gentle landing.
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
 /// Linear interpolation between two viewports.
 #[allow(dead_code)]
 pub fn lerp(a: &Viewport, b: &Viewport, t: f32) -> Viewport {

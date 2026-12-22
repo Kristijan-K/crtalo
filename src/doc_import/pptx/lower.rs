@@ -94,7 +94,7 @@ pub(super) fn lower_slide<S: PartSource>(
     scene.hidden = ir.hidden;
     scene.scene = Some(SceneSettings {
         order: options.scene_order,
-        transition: Transition::Cut,
+        transition: Transition::Slide,
         notes,
         ..SceneSettings::default()
     });

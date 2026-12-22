@@ -144,7 +144,7 @@ pub fn scene_elements(
                 order,
                 Some(label),
                 notes,
-                Transition::Cut,
+                Transition::Slide,
             )?);
             imported_scenes += 1;
         }
@@ -327,7 +327,7 @@ mod tests {
         // Imported scenes follow with Cut transitions and source-sized cameras.
         let third = &added.elements[2];
         assert_eq!(third.scene.as_ref().unwrap().order, 3);
-        assert_eq!(third.scene.as_ref().unwrap().transition, Transition::Cut);
+        assert_eq!(third.scene.as_ref().unwrap().transition, Transition::Slide);
         assert_eq!(
             third.scene.as_ref().unwrap().notes.as_deref(),
             Some("notes one")

@@ -61,6 +61,9 @@ pub struct RenderContext<'a> {
     /// When set, draw connector flow particles on top of each flowing connector in paint order.
     /// Still exports and `canvas.look` leave this `None`.
     pub flow: Option<FlowFrame<'a>>,
+    /// Optional prefix for per-element `rune::memo` keys so two isolated slide layers rendered
+    /// simultaneously (e.g. during a `Slide` or `Fade` presentation transition) never collide.
+    pub memo_prefix: Option<&'a str>,
 }
 
 impl<'a> RenderContext<'a> {
@@ -77,6 +80,7 @@ impl<'a> RenderContext<'a> {
             canvas: None,
             overscan: false,
             flow: None,
+            memo_prefix: None,
         }
     }
 
@@ -898,7 +902,11 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
             document.version,
             context.mine,
         );
-        let body = rune::memo(format!("draw-{}", e.id), version, || {
+        let memo_key = match context.memo_prefix {
+            Some(prefix) => format!("{prefix}-draw-{}", e.id),
+            None => format!("draw-{}", e.id),
+        };
+        let body = rune::memo(memo_key, version, || {
             #[cfg(test)]
             DRAWN.set(DRAWN.get() + 1);
             let body = el().absolute(0.0, 0.0);

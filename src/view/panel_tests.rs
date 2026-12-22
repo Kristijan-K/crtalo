@@ -2137,7 +2137,7 @@ fn the_scenes_panel_changes_transition_and_hold_and_delete_renumbers() {
     click(&mut rt, "scene-transition-1");
     assert_eq!(
         scene_element(&rt, "a").scene.as_ref().unwrap().transition,
-        crate::scene::Transition::Cut
+        crate::scene::Transition::Slide
     );
     assert_eq!(history_len(&rt), steps + 1);
 

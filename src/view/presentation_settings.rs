@@ -12,7 +12,7 @@ use super::scene_preview::{SlidePicture, fit_rect, framed_picture, scene_preview
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::AppState;
 use crate::app::presentation_motion::MotionFrame;
-use crate::scene::{PresentControls, SlideSettings, Transition};
+use crate::scene::{PresentControls, SlideDirection, SlideSettings, Transition};
 use crate::scenes;
 use crate::themes::Chrome;
 use rune::{Color, El, Key, col, el, row, text};
@@ -71,10 +71,7 @@ fn summary_line(
     };
     format!(
         "{} \u{b7} {}s per slide \u{b7} hold {:.1}s \u{b7} speed {} \u{b7} {intro}",
-        match transition {
-            Transition::Glide => "Glide",
-            Transition::Cut => "Cut",
-        },
+        transition.label(),
         show_for,
         hold,
         speed
@@ -97,6 +94,45 @@ fn preview_picture(
     canvas: Option<Chrome>,
 ) -> El {
     if let Some(frame) = motion {
+        if let Some(stage) = frame.stage.as_ref() {
+            let from_vp = fit_rect(stage.from_rect, [w, h]);
+            let to_vp = fit_rect(frame.rect, [w, h]);
+            let from_el = framed_picture(
+                &s.store.document,
+                s,
+                &from_vp,
+                w,
+                h,
+                p,
+                canvas,
+                Some(&stage.from_only),
+                &format!("scene-thumb-from-{scene_id}"),
+            )
+            .absolute(stage.from_offset_frac[0] * w, stage.from_offset_frac[1] * h)
+            .opacity(stage.from_opacity);
+            let to_el = framed_picture(
+                &s.store.document,
+                s,
+                &to_vp,
+                w,
+                h,
+                p,
+                canvas,
+                frame.only.as_ref(),
+                &format!("scene-thumb-to-{scene_id}"),
+            )
+            .absolute(stage.to_offset_frac[0] * w, stage.to_offset_frac[1] * h)
+            .opacity(stage.to_opacity);
+            return el()
+                .key(format!("scene-thumb-{scene_id}"))
+                .size(w, h)
+                .radius(4.0)
+                .clip_soft(0.0)
+                .fill(Color::BLACK.alpha(if p.dark { 0.55 } else { 0.42 }))
+                .border(1.0, p.border)
+                .child(from_el)
+                .child(to_el);
+        }
         let viewport = fit_rect(frame.rect, [w, h]);
         let doc = frame.document.as_ref().unwrap_or(&s.store.document);
         return framed_picture(
@@ -230,12 +266,16 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
         );
     preview_card = preview_card.child(preview_buttons);
     if let Some(frame) = motion_frame.as_ref() {
+        let phase_label = match frame.phase {
+            crate::app::presentation_motion::MotionPhase::Glide(_) => frame.transition.label(),
+            other => other.label(),
+        };
         preview_card = preview_card.child(
             small(
                 p,
                 format!(
                     "Motion preview · {} · {:.1}s total",
-                    frame.phase.label(),
+                    phase_label,
                     frame.total.as_secs_f32()
                 ),
             )
@@ -392,29 +432,90 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                     .on_press(|s: &mut AppState| s.cycle_slide_intro_speed()),
                 ),
         );
-    if let Some((i, scene)) = preview_index(s).zip(preview) {
-        let id = scene.id.clone();
-        let _ = i;
-        intro_section = intro_section.child(
-            row()
-                .gap(4.0)
-                .items_center()
-                .child(small(p, "This slide's transition"))
-                .child(
-                    button(
-                        p,
-                        match scene.transition {
-                            Transition::Glide => "Glide",
-                            Transition::Cut => "Cut",
-                        },
-                        false,
-                    )
-                    .key("presentation-selected-transition")
-                    .label("Toggle transition")
-                    .on_press(move |s: &mut AppState| s.toggle_scene_transition(&id)),
-                ),
+    let deck_transition = slides.transition.or_else(|| preview.map(|sc| sc.transition));
+    let mut deck_row = row()
+        .gap(4.0)
+        .items_center()
+        .child(small(p, "Deck transition"))
+        .child(el().grow(1.0));
+    for kind in Transition::ALL {
+        let active = deck_transition == Some(kind);
+        deck_row = deck_row.child(
+            button(p, kind.label(), active)
+                .key(format!("presentation-transition-{}", kind.as_str()))
+                .label(format!("Use {} transition for all slides", kind.label()))
+                .help(match kind {
+                    Transition::Slide => {
+                        "Slide push driven by slide order, irrespective of canvas position"
+                    }
+                    Transition::Fade => {
+                        "Cross-dissolve between fitted slides, irrespective of canvas position"
+                    }
+                    Transition::Glide => "Smooth 2D camera glide across the canvas",
+                    Transition::Cut => "Instant switch between slides",
+                })
+                .on_press(move |s: &mut AppState| s.set_deck_transition(kind)),
         );
     }
+    intro_section = intro_section.child(deck_row);
+    if deck_transition == Some(Transition::Slide) {
+        let mut dir_row = row()
+            .gap(4.0)
+            .items_center()
+            .child(small(p, "Direction"))
+            .child(el().grow(1.0));
+        for dir in SlideDirection::ALL {
+            let active = slides.transition_direction == dir;
+            dir_row = dir_row.child(
+                button(p, format!("{} {}", dir.arrow(), dir.label()), active)
+                    .key(format!("presentation-direction-{}", dir.as_str()))
+                    .label(format!("Forward moves {}", dir.label()))
+                    .help("Forward moves this way; going back reverses automatically")
+                    .on_press(move |s: &mut AppState| s.set_slide_transition_direction(dir)),
+            );
+        }
+        intro_section = intro_section.child(dir_row).child(small(
+            p,
+            format!(
+                "Forward moves {} · Going back moves {} (ignores canvas layout)",
+                slides.transition_direction.label().to_lowercase(),
+                slides
+                    .transition_direction
+                    .opposite()
+                    .label()
+                    .to_lowercase()
+            ),
+        ));
+    }
+    let mut bottom_row = row().gap(4.0).items_center();
+    if let Some((_, scene)) = preview_index(s).zip(preview) {
+        let id = scene.id.clone();
+        bottom_row = bottom_row
+            .child(small(p, "This slide"))
+            .child(
+                button(p, scene.transition.label(), false)
+                    .key("presentation-selected-transition")
+                    .label("Cycle this slide's transition")
+                    .on_press(move |s: &mut AppState| s.toggle_scene_transition(&id)),
+            );
+    }
+    bottom_row = bottom_row.child(el().grow(1.0));
+    if deck_transition.is_some_and(|t| t != Transition::Cut) {
+        let current_dur = deck_transition
+            .unwrap_or(Transition::Slide)
+            .duration_secs(slides.transition_duration);
+        bottom_row = bottom_row.child(small(p, "Speed"));
+        for (label, secs) in [("0.2s", 0.2_f32), ("0.35s", 0.35_f32), ("0.55s", 0.55_f32)] {
+            let active = (current_dur - secs).abs() < 0.03;
+            bottom_row = bottom_row.child(
+                button(p, label, active)
+                    .key(format!("presentation-transition-duration-{label}"))
+                    .label(format!("Transition duration {label}"))
+                    .on_press(move |s: &mut AppState| s.set_slide_transition_duration(secs)),
+            );
+        }
+    }
+    intro_section = intro_section.child(bottom_row);
 
     // Speaker notes for the previewed slide.
     let mut notes_section = col().gap(6.0).w_full()
@@ -755,10 +856,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                                 p,
                                 format!(
                                     "{} \u{b7} {:.1}s \u{b7} {author}{}",
-                                    match scene.transition {
-                                        Transition::Glide => "Glide",
-                                        Transition::Cut => "Cut",
-                                    },
+                                    scene.transition.label(),
                                     scene.effective_show_for(None, default_time),
                                     if has_notes { " \u{b7} notes" } else { "" }
                                 ),

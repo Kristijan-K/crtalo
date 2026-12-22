@@ -13,10 +13,10 @@
 //! edit, a slide change or closing the panel cancels the preview; it is window state only,
 //! never saved and never undoable, and it never shows speaker notes (the plan's source holds
 //! no scene elements, and notes are never painted).
-use super::present::{PresentTick, PresentationIntroPlan, slide_list};
+use super::present::{PresentTick, PresentationIntroPlan, slide_list, stage_transform};
 use super::{AppState, Popover};
-use crate::camera::{breathing, ease, glide};
-use crate::scene::{Document, Transition};
+use crate::camera::{breathing, glide};
+use crate::scene::{Document, SlideDirection, Transition};
 use crate::scenes;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -103,6 +103,9 @@ pub struct PresentationMotion {
     pub to_only: HashSet<String>,
     /// This slide's rectangle, for the framing.
     pub rect: [f32; 4],
+    /// Transition kind and direction for the preview.
+    pub transition: Transition,
+    pub direction: SlideDirection,
 }
 
 impl PresentationMotion {
@@ -121,6 +124,17 @@ impl PresentationMotion {
     }
 }
 
+/// Stage-layer overlay data for a `Slide` or `Fade` inline motion preview frame.
+pub struct MotionStage {
+    pub from_rect: [f32; 4],
+    pub from_only: HashSet<String>,
+    /// Offset in fractions of preview box width/height (`-1..=1`).
+    pub from_offset_frac: [f32; 2],
+    pub to_offset_frac: [f32; 2],
+    pub from_opacity: f32,
+    pub to_opacity: f32,
+}
+
 /// One frame of the motion preview: the document to draw (the intro's moment document during
 /// the intro, None to draw the live document through the filter), the element filter, the
 /// already-expanded world rectangle to frame exactly in the box, and where the preview is.
@@ -129,6 +143,10 @@ pub struct MotionFrame {
     pub only: Option<HashSet<String>>,
     pub rect: [f32; 4],
     pub phase: MotionPhase,
+    /// Optional dual-layer stage state during a `Slide` or `Fade` transition.
+    pub stage: Option<MotionStage>,
+    /// The transition style being previewed (used for the status line).
+    pub transition: Transition,
     /// The whole preview's length, for the status line.
     pub total: Duration,
 }
@@ -182,7 +200,13 @@ impl AppState {
                 .map(|(e, _)| e.id.clone())
                 .collect()
         };
-        let glides = slide.transition == Transition::Glide && index > 0;
+        let animates = slide.transition != Transition::Cut && index > 0;
+        let is_stage = slide.transition.is_deck_stage();
+        let move_duration = if animates {
+            Duration::from_secs_f32(slide.transition.duration_secs(settings.transition_duration))
+        } else {
+            Duration::ZERO
+        };
         // Mid-glide the presentation shows the previous slide's finished content while intros
         // are on (the destination is still blank, ready for its intro); with intros off it
         // shows the drawing the camera is crossing, here the two slides' content.
@@ -193,15 +217,11 @@ impl AppState {
             scene_id,
             started: now,
             revision: self.store.revision,
-            glide_from: glides.then(|| slides[index - 1].rect),
-            glide: if glides {
-                super::present::MOVE
-            } else {
-                Duration::ZERO
-            },
+            glide_from: animates.then(|| slides[index - 1].rect),
+            glide: move_duration,
             intro,
-            from_only: glides.then(|| {
-                if has_intro {
+            from_only: animates.then(|| {
+                if has_intro || is_stage {
                     owned(index - 1)
                 } else {
                     let mut both = owned(index - 1);
@@ -211,6 +231,8 @@ impl AppState {
             }),
             to_only: owned(index),
             rect: slide.rect,
+            transition: slide.transition,
+            direction: settings.transition_direction,
         });
     }
 
@@ -240,15 +262,38 @@ impl AppState {
         let total = motion_total(motion.glide, motion.intro_duration());
         match phase {
             MotionPhase::Glide(t) => {
-                let from = breathing(motion.glide_from?);
-                let to = breathing(motion.rect);
-                Some(MotionFrame {
-                    document: None,
-                    only: motion.from_only.clone(),
-                    rect: glide(from, to, ease(t)),
-                    phase,
-                    total,
-                })
+                if motion.transition.is_deck_stage() {
+                    let (from_off, to_off, from_op, to_op) =
+                        stage_transform(motion.transition, motion.direction, [1.0, 1.0], t);
+                    Some(MotionFrame {
+                        document: None,
+                        only: Some(motion.to_only.clone()),
+                        rect: breathing(motion.rect),
+                        phase,
+                        stage: Some(MotionStage {
+                            from_rect: breathing(motion.glide_from?),
+                            from_only: motion.from_only.clone().unwrap_or_default(),
+                            from_offset_frac: from_off,
+                            to_offset_frac: to_off,
+                            from_opacity: from_op,
+                            to_opacity: to_op,
+                        }),
+                        transition: motion.transition,
+                        total,
+                    })
+                } else {
+                    let from = breathing(motion.glide_from?);
+                    let to = breathing(motion.rect);
+                    Some(MotionFrame {
+                        document: None,
+                        only: motion.from_only.clone(),
+                        rect: glide(from, to, t.clamp(0.0, 1.0)),
+                        phase,
+                        stage: None,
+                        transition: motion.transition,
+                        total,
+                    })
+                }
             }
             MotionPhase::Intro(_) => {
                 let plan = motion.intro.as_ref()?;
@@ -261,6 +306,8 @@ impl AppState {
                     only: None,
                     rect: breathing(motion.rect),
                     phase,
+                    stage: None,
+                    transition: motion.transition,
                     total,
                 })
             }
@@ -269,6 +316,8 @@ impl AppState {
                 only: Some(motion.to_only.clone()),
                 rect: breathing(motion.rect),
                 phase,
+                stage: None,
+                transition: motion.transition,
                 total,
             }),
         }

@@ -4,12 +4,15 @@
 //! is never changed by a presentation, so leaving it restores it exactly.
 use super::gesture::laser_point_is_far;
 use super::{AppState, Modal};
-use crate::camera::{breathing, ease, glide, viewport_for};
+use crate::camera::{breathing, ease, ease_out_cubic, glide, viewport_for};
 use crate::geometry;
 use crate::replay::{ReplayPace, ReplayPlan};
-use crate::scene::{Document, Element, PresentControls, SlideSettings, Transition, Viewport};
+use crate::scene::{
+    Document, Element, MAX_TRANSITION_SECS, MIN_TRANSITION_SECS, PresentControls, SlideDirection,
+    SlideSettings, Transition, Viewport,
+};
 use crate::scenes;
-use rune::{Drag, Key, KeyEvent, Phase, Tx};
+use rune::{Drag, Key, KeyEvent, Live, Phase, Tx};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -165,8 +168,95 @@ fn lerp_rect(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     ]
 }
 
+/// A canvas-independent `Slide` or `Fade` transition currently animating between two fitted slides.
+#[derive(Clone, Debug)]
+pub struct StageTransition {
+    pub kind: Transition,
+    pub from_slide: usize,
+    pub from_rect: [f32; 4],
+    /// Direction the outgoing slide exits (forward uses `transition_direction`, backward mirrors it).
+    pub direction: SlideDirection,
+    pub duration: Duration,
+    pub started: Instant,
+}
+
+impl StageTransition {
+    /// Progress in `0.0..=1.0` at `now`.
+    pub fn progress(&self, now: Instant) -> f32 {
+        let span = self.duration.as_secs_f32();
+        if span <= 0.0 {
+            return 1.0;
+        }
+        (now.saturating_duration_since(self.started).as_secs_f32() / span).clamp(0.0, 1.0)
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.started) >= self.duration
+    }
+}
+
+/// GPU-driven live offsets and opacities for the outgoing and incoming slide layers during a
+/// `Slide` or `Fade` presentation transition.
+pub struct StageLive {
+    pub from_offset: Live<[f32; 2]>,
+    pub to_offset: Live<[f32; 2]>,
+    pub from_opacity: Live<f32>,
+    pub to_opacity: Live<f32>,
+}
+
+impl Default for StageLive {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StageLive {
+    pub fn new() -> Self {
+        Self {
+            from_offset: Live::new([0.0, 0.0]),
+            to_offset: Live::new([0.0, 0.0]),
+            from_opacity: Live::new(0.0),
+            to_opacity: Live::new(1.0),
+        }
+    }
+
+    pub fn apply(&self, from_off: [f32; 2], to_off: [f32; 2], from_op: f32, to_op: f32) {
+        self.from_offset.set(from_off);
+        self.to_offset.set(to_off);
+        self.from_opacity.set(from_op);
+        self.to_opacity.set(to_op);
+    }
+
+    pub fn rest(&self) {
+        self.apply([0.0, 0.0], [0.0, 0.0], 0.0, 1.0);
+    }
+}
+
+/// `(from_offset, to_offset, from_opacity, to_opacity)` at normalized progress `t` in `0..=1`
+/// for a stage transition inside a window of `size`.
+pub fn stage_transform(
+    kind: Transition,
+    direction: SlideDirection,
+    size: [f32; 2],
+    t: f32,
+) -> ([f32; 2], [f32; 2], f32, f32) {
+    let e = ease_out_cubic(t);
+    match kind {
+        Transition::Slide => {
+            let [dx, dy] = direction.exit_vector();
+            let span_x = dx * size[0];
+            let span_y = dy * size[1];
+            let from_off = [span_x * e, span_y * e];
+            let to_off = [-span_x * (1.0 - e), -span_y * (1.0 - e)];
+            (from_off, to_off, 1.0, 1.0)
+        }
+        Transition::Fade => ([0.0, 0.0], [0.0, 0.0], 1.0 - e, e),
+        Transition::Glide | Transition::Cut => ([0.0, 0.0], [0.0, 0.0], 0.0, 1.0),
+    }
+}
+
 /// A viewport fitting an already-expanded world rectangle in the whole window, zoom clamped.
-fn present_fit(rect: [f32; 4], size: [f32; 2]) -> Viewport {
+pub fn present_fit(rect: [f32; 4], size: [f32; 2]) -> Viewport {
     let mut v = viewport_for(rect, size);
     let zoom = v.zoom.clamp(0.05, 16.0);
     if zoom != v.zoom {
@@ -190,8 +280,12 @@ pub struct Presenting {
     from_rect: [f32; 4],
     /// The slide rectangle shown before the current move, for the matte's smooth transit.
     from_slide: [f32; 4],
-    /// None when the move is a cut rather than a glide.
+    /// None when the move is a cut (or a deck-stage `Slide`/`Fade`) rather than a glide.
     moved_at: Option<Instant>,
+    /// Duration of the current glide move (respects `meta.slides.transition_duration`).
+    move_duration: Duration,
+    /// Active canvas-independent `Slide` or `Fade` transition between two fitted slides.
+    pub stage_transition: Option<StageTransition>,
     /// When the HUD was last shown; it fades from here.
     pub hud_at: Option<Instant>,
     /// Whether the window was already full screen before presenting, so it stays that way.
@@ -309,11 +403,12 @@ fn camera(p: &Presenting, slide: &Slide, size: [f32; 2], now: Instant) -> Viewpo
     let target = breathing(slide.rect);
     let rect = match p.moved_at {
         Some(started) => {
-            let t = now.saturating_duration_since(started).as_secs_f32() / MOVE.as_secs_f32();
+            let span = p.move_duration.as_secs_f32().max(1e-4);
+            let t = now.saturating_duration_since(started).as_secs_f32() / span;
             if t >= 1.0 {
                 target
             } else {
-                glide(p.from_rect, target, ease(t.max(0.0)))
+                glide(p.from_rect, target, t.clamp(0.0, 1.0))
             }
         }
         None => target,
@@ -365,8 +460,12 @@ impl AppState {
         self.selected.clear();
         self.laser_trail.clear();
         tx.set_full_screen(true);
-        let cut = target.transition == Transition::Cut;
-        let landed = if cut { now } else { now + MOVE };
+        let slides_meta = self.store.document.meta.slides.as_ref();
+        let glide_duration = Duration::from_secs_f32(
+            Transition::Glide.duration_secs(slides_meta.and_then(|s| s.transition_duration)),
+        );
+        let cut = target.transition == Transition::Cut || target.transition.is_deck_stage();
+        let landed = if cut { now } else { now + glide_duration };
         let mut flow_starts = Vec::new();
         if let Some(id) = slide_scene_id(&self.store.document, index) {
             flow_starts.push((
@@ -375,11 +474,15 @@ impl AppState {
                 f32::INFINITY,
             ));
         }
+        self.stage_live.rest();
+        self.presentation_stage_from_doc = None;
         self.slideshow = Some(Presenting {
             slide: index,
             from_rect: visible_rect(&self.store.document.viewport, self.canvas_size),
             from_slide: target.rect,
             moved_at: if cut { None } else { Some(now) },
+            move_duration: glide_duration,
+            stage_transition: None,
             hud_at: Some(now),
             was_full_screen: self.full_screen.get(),
             hud_pointer: None,
@@ -434,6 +537,8 @@ impl AppState {
             self.presentation_intro = None;
             self.presentation_intro_cache.clear();
             self.presentation_frame = None;
+            self.presentation_stage_from_doc = None;
+            self.stage_live.rest();
             if !p.was_full_screen {
                 tx.set_full_screen(false);
             }
@@ -453,8 +558,12 @@ impl AppState {
     }
 
     /// Moves to slide index at now. `force_cut` snaps even a glide scene (the loop back to the
-    /// first slide does).
+    /// first slide does for glide; for `Slide`/`Fade` a loop wrap slides forward).
     fn move_to(&mut self, index: usize, now: Instant, force_cut: bool) {
+        self.move_to_dir(index, now, force_cut, false);
+    }
+
+    fn move_to_dir(&mut self, index: usize, now: Instant, force_cut: bool, wrap_forward: bool) {
         let size = self.canvas_size;
         let found = slide_list(&self.store.document);
         let Some(current) = self.slideshow.clone() else {
@@ -468,31 +577,76 @@ impl AppState {
             return;
         }
         let shown = &found[current.slide.min(found.len() - 1)];
+        let target = &found[index];
         let from = camera(&current, shown, size, now);
-        let cut = force_cut || found[index].transition == Transition::Cut;
-        let intro_enabled = self
-            .store
-            .document
-            .meta
-            .slides
-            .as_ref()
-            .is_some_and(|settings| settings.intro);
-        if intro_enabled {
-            // During a glide retain what the presenter was just seeing, never the destination's
-            // finished elements. An active intro keeps its partial frame; a completed slide uses
-            // its assigned finished content.
-            if self.presentation_frame.is_none() {
-                self.presentation_frame = Some(intro_document(
-                    &self.store.document,
-                    current.slide,
-                    shown.rect,
-                ));
+        let slides_meta = self.store.document.meta.slides.as_ref();
+        let intro_enabled = slides_meta.is_some_and(|settings| settings.intro);
+        let base_dir = slides_meta.map_or(SlideDirection::Left, |s| s.transition_direction);
+        let duration_override = slides_meta.and_then(|s| s.transition_duration);
+
+        let is_cut = force_cut || target.transition == Transition::Cut;
+        let is_stage = !is_cut && target.transition.is_deck_stage();
+        let is_forward = wrap_forward || index > current.slide;
+        let move_duration =
+            Duration::from_secs_f32(target.transition.duration_secs(duration_override));
+
+        if is_stage {
+            // Retain the outgoing slide's current picture so it can slide/fade out cleanly,
+            // while the incoming slide starts blank if intros are enabled.
+            if intro_enabled {
+                let outgoing = self
+                    .presentation_frame
+                    .take()
+                    .unwrap_or_else(|| {
+                        intro_document(&self.store.document, current.slide, shown.rect)
+                    });
+                self.presentation_stage_from_doc = Some(outgoing);
+                self.presentation_frame = Some(blank_like(&self.store.document));
+            } else {
+                self.presentation_stage_from_doc = None;
+                self.presentation_frame = None;
             }
         } else {
-            self.presentation_frame = None;
+            self.presentation_stage_from_doc = None;
+            if intro_enabled {
+                // During a glide retain what the presenter was just seeing, never the destination's
+                // finished elements. An active intro keeps its partial frame; a completed slide uses
+                // its assigned finished content.
+                if self.presentation_frame.is_none() {
+                    self.presentation_frame = Some(intro_document(
+                        &self.store.document,
+                        current.slide,
+                        shown.rect,
+                    ));
+                }
+            } else {
+                self.presentation_frame = None;
+            }
         }
+
         self.laser_trail.clear();
-        let landed = if cut { now } else { now + MOVE };
+        let landed = if is_cut { now } else { now + move_duration };
+        let stage_transition = if is_stage {
+            let direction = if is_forward {
+                base_dir
+            } else {
+                base_dir.opposite()
+            };
+            let (from_off, to_off, from_op, to_op) =
+                stage_transform(target.transition, direction, size, 0.0);
+            self.stage_live.apply(from_off, to_off, from_op, to_op);
+            Some(StageTransition {
+                kind: target.transition,
+                from_slide: current.slide,
+                from_rect: shown.rect,
+                direction,
+                duration: move_duration,
+                started: now,
+            })
+        } else {
+            self.stage_live.rest();
+            None
+        };
         let now_elapsed = now.saturating_duration_since(current.started).as_secs_f32();
         let mut flow_starts = current.flow_starts.clone();
         for entry in flow_starts.iter_mut().rev() {
@@ -514,7 +668,9 @@ impl AppState {
             slide: index,
             from_rect: visible_rect(&from, size),
             from_slide: shown.rect,
-            moved_at: if cut { None } else { Some(now) },
+            moved_at: if is_cut || is_stage { None } else { Some(now) },
+            move_duration,
+            stage_transition,
             hud_at: Some(now),
             was_full_screen: current.was_full_screen,
             hud_pointer: current.hud_pointer,
@@ -727,7 +883,10 @@ impl AppState {
             self.begin_slide_intro(0, now, now);
             self.sync_clock(now);
         } else if looping {
-            self.move_to(0, now, true);
+            let wrap_as_stage = slide_list(&self.store.document)
+                .first()
+                .is_some_and(|s| s.transition.is_deck_stage());
+            self.move_to_dir(0, now, !wrap_as_stage, wrap_as_stage);
         } else if let Some(p) = self.slideshow.as_mut() {
             p.wait_from = None;
             p.remaining = None;
@@ -752,6 +911,24 @@ impl AppState {
             p.replayed = false;
             p.remaining = None;
             p.wait_from = None;
+        }
+        if let Some(st) = p.stage_transition.clone() {
+            if st.done(now) {
+                p.stage_transition = None;
+                self.presentation_stage_from_doc = None;
+                self.stage_live.rest();
+                out.changed = true;
+            } else {
+                let (from_off, to_off, from_op, to_op) = stage_transform(
+                    st.kind,
+                    st.direction,
+                    self.canvas_size,
+                    st.progress(now),
+                );
+                self.stage_live.apply(from_off, to_off, from_op, to_op);
+                out.changed = true;
+                out.wake = Some(Duration::from_millis(16));
+            }
         }
         if let Some(active) = self.presentation_intro.as_ref() {
             let elapsed = now.saturating_duration_since(active.started);
@@ -926,6 +1103,44 @@ impl AppState {
             return;
         }
         self.edit_slides(|s| s.controls = controls);
+    }
+
+    /// Sets the deck-wide transition style and applies it to every scene in one undo step.
+    pub fn set_deck_transition(&mut self, transition: Transition) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        self.edit_document(|doc| {
+            doc.meta
+                .slides
+                .get_or_insert_with(Default::default)
+                .transition = Some(transition);
+            for e in &mut doc.elements {
+                if e.kind == "scene" {
+                    e.scene
+                        .get_or_insert_with(Default::default)
+                        .transition = transition;
+                }
+            }
+        });
+    }
+
+    /// Sets the forward direction for `Slide` transitions, independent of canvas layout.
+    pub fn set_slide_transition_direction(&mut self, direction: SlideDirection) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        self.edit_slides(|s| s.transition_direction = direction);
+    }
+
+    /// Sets the transition duration in seconds (clamped to `0.15..=1.5`). One undo step.
+    pub fn set_slide_transition_duration(&mut self, secs: f32) {
+        if self.gesture.is_some() || self.modal != Modal::None || !secs.is_finite() {
+            return;
+        }
+        let clamped = secs.clamp(MIN_TRANSITION_SECS, MAX_TRANSITION_SECS);
+        let rounded = (clamped * 20.0).round() / 20.0;
+        self.edit_slides(|s| s.transition_duration = Some(rounded));
     }
 
     /// Toggle automatic slide introductions.
@@ -1105,18 +1320,40 @@ impl AppState {
         Some(camera(p, slide, size, now))
     }
 
+    /// Whether the active slide uses a canvas-independent deck stage (`Slide` or `Fade`).
+    pub fn presenting_deck_stage(&self) -> bool {
+        let Some(p) = self.slideshow.as_ref() else {
+            return false;
+        };
+        if p.stage_transition.is_some() {
+            return true;
+        }
+        if p.moved_at.is_some() {
+            return false;
+        }
+        let found = slide_list(&self.store.document);
+        found
+            .get(p.slide.min(found.len().saturating_sub(1)))
+            .is_some_and(|s| s.transition.is_deck_stage())
+    }
+
     /// The active scene's rectangle in screen points, for the dimming matte around it. None when
-    /// presenting a whole drawing that has no scenes or frames, where everything is the slide.
+    /// presenting a whole drawing that has no scenes or frames, where everything is the slide, or
+    /// when a deck-stage `Slide`/`Fade` transition paints each slide's own clipped border.
     pub fn presented_focus_rect(&self, size: [f32; 2], now: Instant) -> Option<[f32; 4]> {
         let p = self.slideshow.as_ref()?;
         if !has_scenes(&self.store.document) {
+            return None;
+        }
+        if p.stage_transition.is_some() || self.presenting_deck_stage() {
             return None;
         }
         let found = slide_list(&self.store.document);
         let slide = found.get(p.slide.min(found.len().checked_sub(1)?))?;
         let rect = match p.moved_at {
             Some(started) => {
-                let t = now.saturating_duration_since(started).as_secs_f32() / MOVE.as_secs_f32();
+                let span = p.move_duration.as_secs_f32().max(1e-4);
+                let t = now.saturating_duration_since(started).as_secs_f32() / span;
                 if t >= 1.0 {
                     slide.rect
                 } else {
@@ -1308,7 +1545,8 @@ impl AppState {
         };
         let moving = p
             .moved_at
-            .is_some_and(|at| now.saturating_duration_since(at) < MOVE);
+            .is_some_and(|at| now.saturating_duration_since(at) < p.move_duration)
+            || p.stage_transition.as_ref().is_some_and(|st| !st.done(now));
         // A sticky end is drawn once and then waits for input, so it does not keep frames coming.
         let sticky_end = self.slideshow.as_ref().is_some_and(|p| p.ended);
         moving
@@ -1515,6 +1753,114 @@ mod tests {
         s.store = Store::new(doc).unwrap();
         s.canvas_size = [1200.0, 800.0];
         s
+    }
+
+    #[test]
+    fn stage_transform_moves_slides_along_configured_direction_and_fades() {
+        use super::{SlideDirection, stage_transform};
+        let size = [1000.0, 600.0];
+        let (f0, t0, fo0, to0) = stage_transform(Transition::Slide, SlideDirection::Left, size, 0.0);
+        assert_eq!((f0, t0, fo0, to0), ([0.0, 0.0], [1000.0, 0.0], 1.0, 1.0));
+        let (f1, t1, fo1, to1) = stage_transform(Transition::Slide, SlideDirection::Left, size, 1.0);
+        assert_eq!((f1, t1, fo1, to1), ([-1000.0, 0.0], [0.0, 0.0], 1.0, 1.0));
+
+        let (f0, t0, _, _) = stage_transform(Transition::Slide, SlideDirection::Right, size, 0.0);
+        assert_eq!((f0, t0), ([0.0, 0.0], [-1000.0, 0.0]));
+
+        let (_, t0_up, _, _) = stage_transform(Transition::Slide, SlideDirection::Up, size, 0.0);
+        assert_eq!(t0_up, [0.0, 600.0]);
+        let (_, t0_dn, _, _) = stage_transform(Transition::Slide, SlideDirection::Down, size, 0.0);
+        assert_eq!(t0_dn, [0.0, -600.0]);
+
+        let (ff0, ft0, fop0, top0) =
+            stage_transform(Transition::Fade, SlideDirection::Left, size, 0.0);
+        assert_eq!((ff0, ft0, fop0, top0), ([0.0, 0.0], [0.0, 0.0], 1.0, 0.0));
+        let (ff1, ft1, fop1, top1) =
+            stage_transform(Transition::Fade, SlideDirection::Left, size, 1.0);
+        assert_eq!((ff1, ft1, fop1, top1), ([0.0, 0.0], [0.0, 0.0], 0.0, 1.0));
+    }
+
+    #[test]
+    fn slide_transitions_ignore_canvas_position_and_mirror_when_going_back() {
+        use super::SlideDirection;
+        // Place slide 2 physically to the LEFT and ABOVE slide 1 on the canvas.
+        let mut s = scene_deck(vec![
+            scene("s1", 1, 2000.0, 1000.0, None, Transition::Slide),
+            scene("s2", 2, 0.0, 0.0, None, Transition::Slide),
+        ]);
+        s.set_slide_transition_direction(SlideDirection::Left);
+        s.start_presenting_at(0, &mut Tx::default());
+        assert!(s.slideshow.as_ref().unwrap().stage_transition.is_none());
+        assert!(s.presenting_deck_stage());
+
+        let t0 = Instant::now();
+        s.move_to(1, t0, false);
+        let st = s
+            .slideshow
+            .as_ref()
+            .unwrap()
+            .stage_transition
+            .clone()
+            .expect("stage transition active");
+        assert_eq!(st.kind, Transition::Slide);
+        assert_eq!(
+            st.direction,
+            SlideDirection::Left,
+            "forward uses configured direction regardless of canvas coordinates"
+        );
+        assert!(s.presentation_busy(t0));
+
+        // Navigating backward mirrors the direction (Right).
+        s.move_to(0, t0 + Duration::from_millis(50), false);
+        let st_back = s
+            .slideshow
+            .as_ref()
+            .unwrap()
+            .stage_transition
+            .clone()
+            .expect("reverse stage transition active");
+        assert_eq!(st_back.direction, SlideDirection::Right);
+
+        // Switching to Right makes forward go Right and backward go Left.
+        s.set_slide_transition_direction(SlideDirection::Right);
+        s.move_to(1, t0 + Duration::from_millis(100), false);
+        let st_right = s
+            .slideshow
+            .as_ref()
+            .unwrap()
+            .stage_transition
+            .clone()
+            .expect("rightward stage transition active");
+        assert_eq!(st_right.direction, SlideDirection::Right);
+
+        // After duration elapses, tick clears the transition and restores live state.
+        let tick = s.tick_presentation(t0 + Duration::from_millis(100) + st_right.duration);
+        assert!(tick.changed);
+        assert!(s.slideshow.as_ref().unwrap().stage_transition.is_none());
+    }
+
+    #[test]
+    fn deck_transition_controls_update_all_scenes_and_record_feature_tag() {
+        use super::{SlideDirection, slide_list};
+        let mut s = scene_deck(vec![
+            scene("a", 1, 0.0, 0.0, None, Transition::Glide),
+            scene("b", 2, 400.0, 0.0, None, Transition::Cut),
+        ]);
+        s.set_deck_transition(Transition::Slide);
+        s.set_slide_transition_direction(SlideDirection::Right);
+        s.set_slide_transition_duration(0.55);
+
+        let slides = slide_list(&s.store.document);
+        assert_eq!(slides[0].transition, Transition::Slide);
+        assert_eq!(slides[1].transition, Transition::Slide);
+        let meta = s.store.document.meta.slides.as_ref().unwrap();
+        assert_eq!(meta.transition, Some(Transition::Slide));
+        assert_eq!(meta.transition_direction, SlideDirection::Right);
+        assert_eq!(meta.transition_duration, Some(0.55));
+        assert!(
+            crate::scene::required_features(&s.store.document)
+                .contains(crate::scene::SLIDE_TRANSITIONS_FEATURE)
+        );
     }
 
     fn scene_deck(scenes: Vec<Element>) -> AppState {

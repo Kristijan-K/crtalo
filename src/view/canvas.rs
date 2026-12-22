@@ -56,8 +56,173 @@ pub(super) fn grid(s: &AppState, context: &RenderContext, p: &Palette) -> El {
     })
 }
 
+/// Render one fitted, clipped slide card for a deck-stage (`Slide` or `Fade`) presentation.
+/// Static slides are memoized so GPU-only transitions never re-tessellate the drawing.
+#[allow(clippy::too_many_arguments)]
+fn deck_stage_slide_card(
+    s: &AppState,
+    doc: &Document,
+    context: &RenderContext,
+    theme: &Theme,
+    p: &Palette,
+    slide_rect: [f32; 4],
+    w: f32,
+    h: f32,
+    prefix: &str,
+    memoize: bool,
+) -> El {
+    let vp = crate::app::present_fit(crate::camera::breathing(slide_rect), [w, h]);
+    let x0 = (slide_rect[0] * vp.zoom + vp.pan_x).clamp(0.0, w);
+    let y0 = (slide_rect[1] * vp.zoom + vp.pan_y).clamp(0.0, h);
+    let x1 = (slide_rect[2] * vp.zoom + vp.pan_x).clamp(0.0, w);
+    let y1 = (slide_rect[3] * vp.zoom + vp.pan_y).clamp(0.0, h);
+    let sw = (x1 - x0).max(1.0);
+    let sh = (y1 - y0).max(1.0);
+    let local_vp = Viewport {
+        pan_x: vp.pan_x - x0,
+        pan_y: vp.pan_y - y0,
+        zoom: vp.zoom,
+    };
+    let mut slide_ctx = RenderContext::new(&local_vp, [sw, sh], p.dark, &s.assets);
+    slide_ctx.canvas = context.canvas;
+    slide_ctx.mine = s.mine_hand.as_ref();
+    slide_ctx.paper = context.paper;
+    slide_ctx.flow = context.flow;
+    slide_ctx.memo_prefix = Some(prefix);
+    let memo_key = (
+        s.store.revision,
+        doc.version,
+        slide_rect.map(f32::to_bits),
+        [w.to_bits(), h.to_bits()],
+        p.dark,
+        theme.dark,
+        doc.meta.paper.clone(),
+    );
+    let body = if memoize && context.flow.is_none() {
+        rune::memo(format!("deck-stage-{prefix}"), memo_key, || {
+            render::document(el().absolute(0.0, 0.0).size(sw, sh), doc, &slide_ctx)
+        })
+    } else {
+        render::document(el().absolute(0.0, 0.0).size(sw, sh), doc, &slide_ctx)
+    };
+    el().key(format!("deck-stage-wrap-{prefix}"))
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .child(
+            el().key(format!("deck-stage-card-{prefix}"))
+                .absolute(x0, y0)
+                .size(sw, sh)
+                .clip_soft(0.0)
+                .fill(theme.paper)
+                .border(1.0, p.border.alpha(0.7))
+                .child(body),
+        )
+}
+
+/// Canvas-independent deck stage for `Slide` and `Fade` presentation transitions.
+/// Renders the outgoing (when animating) and incoming slides as isolated clipped cards driven by
+/// `s.stage_live` offsets and opacities.
+fn deck_stage_document(
+    s: &AppState,
+    context: &RenderContext,
+    theme: &Theme,
+    p: &Palette,
+    w: f32,
+    h: f32,
+) -> El {
+    let matte_color = Color::BLACK.alpha(if p.dark { 0.55 } else { 0.42 });
+    let mut stage = el()
+        .key("document-layer")
+        .size(w, h)
+        .absolute(0.0, 0.0)
+        .clip_soft(0.0)
+        .fill(matte_color);
+    let Some(presenting) = s.slideshow.as_ref() else {
+        return stage;
+    };
+    let found = crate::app::slide_list(&s.store.document);
+    let Some(target_slide) = found.get(presenting.slide.min(found.len().saturating_sub(1))) else {
+        return stage;
+    };
+
+    let to_doc = s.drawn_document();
+    let to_is_intro = s.presentation_frame.is_some();
+
+    if let Some(st) = presenting.stage_transition.as_ref() {
+        let from_doc = s
+            .presentation_stage_from_doc
+            .as_ref()
+            .unwrap_or(&s.store.document);
+        let from_memoize = s.presentation_stage_from_doc.is_none();
+        let from_card = deck_stage_slide_card(
+            s,
+            from_doc,
+            context,
+            theme,
+            p,
+            st.from_rect,
+            w,
+            h,
+            &format!("from-{}", st.from_slide),
+            from_memoize,
+        );
+        let to_card = deck_stage_slide_card(
+            s,
+            to_doc,
+            context,
+            theme,
+            p,
+            target_slide.rect,
+            w,
+            h,
+            &format!("to-{}", presenting.slide),
+            !to_is_intro,
+        );
+        stage = stage
+            .child(
+                el().key("stage-from")
+                    .absolute(0.0, 0.0)
+                    .size(w, h)
+                    .live_offset(&s.stage_live.from_offset)
+                    .live_opacity(&s.stage_live.from_opacity)
+                    .child(from_card),
+            )
+            .child(
+                el().key("stage-to")
+                    .absolute(0.0, 0.0)
+                    .size(w, h)
+                    .live_offset(&s.stage_live.to_offset)
+                    .live_opacity(&s.stage_live.to_opacity)
+                    .child(to_card),
+            );
+    } else {
+        let card = deck_stage_slide_card(
+            s,
+            to_doc,
+            context,
+            theme,
+            p,
+            target_slide.rect,
+            w,
+            h,
+            &format!("to-{}", presenting.slide),
+            !to_is_intro,
+        );
+        stage = stage.child(
+            el().key("stage-to")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .child(card),
+        );
+    }
+    stage
+}
+
 pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: &Palette) -> El {
     let [w, h] = context.size;
+    if s.presenting_deck_stage() {
+        return deck_stage_document(s, context, theme, p, w, h);
+    }
     // Keep changing document children separate from persistent toolbar siblings.
     // Without this boundary an inserted shape can be matched to a toolbar panel.
     let mut drawing = el().key("document-layer").size(w, h).absolute(0.0, 0.0);

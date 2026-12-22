@@ -130,7 +130,7 @@ fn converts_slide_title_to_text_scene_notes_and_image_asset() {
     assert_eq!((conv.scene.x, conv.scene.y, conv.scene.w, conv.scene.h), (100.0, 200.0, 1280.0, 720.0));
     let settings = conv.scene.scene.as_ref().unwrap();
     assert_eq!(settings.order, 3);
-    assert_eq!(settings.transition, Transition::Cut);
+    assert_eq!(settings.transition, Transition::Slide);
     assert_eq!(settings.notes.as_deref(), Some("Open with the agenda."));
 
     // Locked slide-sized background is first and sits beneath the content.

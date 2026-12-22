@@ -339,17 +339,14 @@ impl AppState {
         }
     }
 
-    /// Switches a scene's transition between Glide and Cut.
+    /// Cycles a scene's transition through Glide, Slide, Fade, and Cut.
     pub fn toggle_scene_transition(&mut self, id: &str) {
         let mut next = self.store.document.clone();
         let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
             return;
         };
         let settings = e.scene.get_or_insert_with(SceneSettings::default);
-        settings.transition = match settings.transition {
-            Transition::Glide => Transition::Cut,
-            Transition::Cut => Transition::Glide,
-        };
+        settings.transition = settings.transition.cycled();
         self.commit(next);
     }
 

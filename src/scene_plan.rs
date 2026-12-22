@@ -408,7 +408,7 @@ fn build_beats(
         if i > 0 {
             let from = frames[i - 1];
             let fixed = match scene.transition {
-                Transition::Cut => 0.0,
+                Transition::Cut | Transition::Slide | Transition::Fade => 0.0,
                 Transition::Glide => move_seconds(from, camera),
             };
             beats.push(Beat::frozen(fixed, from, camera, Some(i), ink));
@@ -525,7 +525,7 @@ fn build_slides(
         let camera = frames[i];
         if let Some(from) = at {
             let fixed = match scene.transition {
-                Transition::Cut => 0.0,
+                Transition::Cut | Transition::Slide | Transition::Fade => 0.0,
                 Transition::Glide => move_seconds(from, camera),
             };
             beats.push(Beat::frozen(fixed, from, camera, Some(i), ink));

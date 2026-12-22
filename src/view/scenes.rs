@@ -7,7 +7,7 @@ use super::toolbar::icon;
 use super::{Palette, button, small};
 use crate::app::AppState;
 use crate::geometry::Point;
-use crate::scene::{Element, Transition, Viewport};
+use crate::scene::{Element, Viewport};
 use crate::scenes::{self, DEFAULT_HOLD};
 use crate::themes::Chrome;
 use rune::tok::type_;
@@ -403,10 +403,7 @@ fn scene_row(
             glyph_button(format!("scene-delete-{n}"), "trash", "Delete scene", p)
                 .on_press(move |s: &mut AppState| s.delete_scene(&delete)),
         );
-    let transition = match settings.transition {
-        Transition::Glide => "Glide",
-        Transition::Cut => "Cut",
-    };
+    let transition = settings.transition.label();
     let (toggle, less, more) = (id.clone(), id.clone(), id.clone());
     let (slower, faster) = (id.clone(), id.clone());
     let hold = settings.hold.unwrap_or(DEFAULT_HOLD);

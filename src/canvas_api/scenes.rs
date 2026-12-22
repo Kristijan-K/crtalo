@@ -53,6 +53,9 @@ const SLIDES_FIELDS: &[Field] = &[
     ("intro_pencil", &[]),
     ("intro_duration", &[]),
     ("show_notes", &[]),
+    ("transition", &[]),
+    ("transition_direction", &["direction"]),
+    ("transition_duration", &[]),
     ("narration", &[]),
 ];
 const NARRATION_FIELDS: &[Field] = &[
@@ -133,6 +136,25 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         intro_pencil: slides.flag("intro_pencil", &mut problems),
         intro_duration: slides.number("intro_duration", 0.5..=12.0, &mut problems),
         show_notes: slides.flag("show_notes", &mut problems),
+        transition: slides.one_of(
+            "transition",
+            &["slide", "fade", "glide", "cut"],
+            transition_named,
+            &[],
+            &mut problems,
+        ),
+        transition_direction: slides.one_of(
+            "transition_direction",
+            &["left", "right", "up", "down"],
+            crate::scene::SlideDirection::parse,
+            &[],
+            &mut problems,
+        ),
+        transition_duration: slides.number(
+            "transition_duration",
+            crate::scene::MIN_TRANSITION_SECS..=crate::scene::MAX_TRANSITION_SECS,
+            &mut problems,
+        ),
     };
     let narration_value = slides.get("narration").cloned().unwrap_or(Value::Null);
     let narration_object = Object::read(
@@ -171,6 +193,9 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         || slide_settings.intro_pencil.is_some()
         || slide_settings.intro_duration.is_some()
         || slide_settings.show_notes.is_some()
+        || slide_settings.transition.is_some()
+        || slide_settings.transition_direction.is_some()
+        || slide_settings.transition_duration.is_some()
         || !narration_settings.is_empty();
     let mut wanted = Vec::new();
     for (i, item) in items.iter().enumerate() {
@@ -252,12 +277,8 @@ fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted>
     );
     let transition = object.one_of(
         "transition",
-        &["glide", "cut"],
-        |word| match word {
-            "glide" => Some(Transition::Glide),
-            "cut" => Some(Transition::Cut),
-            _ => None,
-        },
+        &["glide", "cut", "slide", "fade"],
+        transition_named,
         &[],
         problems,
     );
@@ -330,6 +351,9 @@ struct SlideWanted {
     intro_pencil: Option<bool>,
     intro_duration: Option<f32>,
     show_notes: Option<bool>,
+    transition: Option<Transition>,
+    transition_direction: Option<crate::scene::SlideDirection>,
+    transition_duration: Option<f32>,
 }
 
 /// The presenter bar a `controls` value names: "full", "pages" or "none".
@@ -394,6 +418,28 @@ fn apply_slides(next: &mut Document, wanted: &SlideWanted, narration: &Narration
     }
     if let Some(show_notes) = wanted.show_notes {
         slides.show_notes = show_notes;
+    }
+    if let Some(transition) = wanted.transition {
+        slides.transition = Some(transition);
+        for e in &mut next.elements {
+            if e.kind == "scene" {
+                e.scene
+                    .get_or_insert_with(SceneSettings::default)
+                    .transition = transition;
+            }
+        }
+    }
+    if let Some(direction) = wanted.transition_direction {
+        next.meta
+            .slides
+            .get_or_insert_with(Default::default)
+            .transition_direction = direction;
+    }
+    if let Some(duration) = wanted.transition_duration {
+        next.meta
+            .slides
+            .get_or_insert_with(Default::default)
+            .transition_duration = Some(duration);
     }
     if !narration.is_empty() {
         let current = next.meta.narration.clone().unwrap_or_default();
@@ -686,6 +732,9 @@ pub(super) fn slides_json(document: &Document) -> Value {
         "intro_pencil": slides.intro_pencil,
         "intro_duration": slides.intro_duration,
         "show_notes": slides.show_notes,
+        "transition": slides.transition.map(transition_name),
+        "transition_direction": slides.transition_direction.as_str(),
+        "transition_duration": slides.transition_duration.map(geometry::round),
         "narration": {
             "voice": narration.voice,
             "rate": geometry::round(narration.rate),
@@ -696,9 +745,16 @@ pub(super) fn slides_json(document: &Document) -> Value {
 }
 
 fn transition_name(transition: Transition) -> &'static str {
-    match transition {
-        Transition::Glide => "glide",
-        Transition::Cut => "cut",
+    transition.as_str()
+}
+
+fn transition_named(word: &str) -> Option<Transition> {
+    match word {
+        "glide" => Some(Transition::Glide),
+        "cut" => Some(Transition::Cut),
+        "slide" => Some(Transition::Slide),
+        "fade" => Some(Transition::Fade),
+        _ => None,
     }
 }
 

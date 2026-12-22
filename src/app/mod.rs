@@ -46,7 +46,7 @@ pub(crate) mod paste_route;
 mod present;
 pub(crate) mod presentation_motion;
 pub mod projects;
-pub use present::HudClock;
+pub use present::{HudClock, present_fit, slide_list};
 #[cfg(test)]
 pub(crate) mod merge_tests;
 pub(crate) mod recovery;
@@ -529,6 +529,10 @@ pub struct AppState {
     /// only: never saved, never undoable. See presentation_motion.rs.
     pub presentation_motion: Option<presentation_motion::PresentationMotion>,
     pub presentation_frame: Option<Document>,
+    /// Retained outgoing slide document during a `Slide`/`Fade` transition with intros on.
+    pub presentation_stage_from_doc: Option<Document>,
+    /// GPU-driven live offsets and opacities for deck-stage slide transitions.
+    pub stage_live: present::StageLive,
     /// Named versions of this drawing: the History panel and a preview. See history.rs.
     pub versions: history::VersionState,
     /// What the last AI run changed, until the next edit. See changes.rs.
@@ -964,6 +968,8 @@ impl AppState {
             presentation_intro: None,
             presentation_intro_cache: HashMap::new(),
             presentation_frame: None,
+            presentation_stage_from_doc: None,
+            stage_live: present::StageLive::new(),
             versions: Default::default(),
             changes: Default::default(),
             recovery: Default::default(),

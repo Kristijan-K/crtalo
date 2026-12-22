@@ -33,6 +33,7 @@ pub const SMART_GRID_FEATURE: &str = "connector-smart-grid";
 pub const KNOWN_FEATURES: &[&str] = &[
     SLIDES_FEATURE,
     SLIDE_INTROS_FEATURE,
+    SLIDE_TRANSITIONS_FEATURE,
     SPEAKER_NOTES_FEATURE,
     COMPONENTS_FEATURE,
     SMART_GRID_FEATURE,
@@ -42,6 +43,8 @@ pub const KNOWN_FEATURES: &[&str] = &[
 pub const SLIDES_FEATURE: &str = "scene-slides";
 /// Saved per-presentation intro controls, understood only by builds that animate slide intros.
 pub const SLIDE_INTROS_FEATURE: &str = "scene-slide-intros";
+/// Canvas-independent deck transitions (`slide`, `fade`), direction, and duration.
+pub const SLIDE_TRANSITIONS_FEATURE: &str = "scene-slide-transitions";
 /// Speaker notes on a scene, and the saved "show notes while presenting" default: an older build
 /// would drop the text when it writes the drawing back, so it must refuse to edit instead.
 pub const SPEAKER_NOTES_FEATURE: &str = "scene-speaker-notes";
@@ -77,6 +80,18 @@ pub fn required_features(document: &Document) -> BTreeSet<String> {
         s.intro || s.intro_speed != 1.0 || !s.intro_pencil || s.intro_duration != 3.0
     }) {
         features.insert(SLIDE_INTROS_FEATURE.to_string());
+    }
+    let uses_slide_transitions = document.meta.slides.as_ref().is_some_and(|s| {
+        s.transition.is_some()
+            || s.transition_direction != SlideDirection::Left
+            || s.transition_duration.is_some()
+    }) || document.elements.iter().any(|e| {
+        e.scene
+            .as_ref()
+            .is_some_and(|s| matches!(s.transition, Transition::Slide | Transition::Fade))
+    });
+    if uses_slide_transitions {
+        features.insert(SLIDE_TRANSITIONS_FEATURE.to_string());
     }
     let uses_notes = document.meta.slides.as_ref().is_some_and(|s| s.show_notes)
         || document.elements.iter().any(|e| {
@@ -386,6 +401,22 @@ pub struct SlideSettings {
     /// them for this presentation only (N); that change is not saved.
     #[serde(default, skip_serializing_if = "is_false")]
     pub show_notes: bool,
+    /// Deck-level default transition for new/bulk-updated slides. Absent uses each scene's own
+    /// transition (default `Glide`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<Transition>,
+    /// Forward motion direction for `Slide` transitions, irrespective of canvas layout.
+    /// Absent means `Left` (forward pushes current slide left, next enters from right).
+    #[serde(default, skip_serializing_if = "is_default_direction")]
+    pub transition_direction: SlideDirection,
+    /// Transition duration in seconds (`0.15..=1.5`). Absent uses `0.35 s` for `Slide`/`Fade`
+    /// and `0.5 s` for `Glide`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition_duration: Option<f32>,
+}
+
+fn is_default_direction(d: &SlideDirection) -> bool {
+    *d == SlideDirection::Left
 }
 
 fn default_intro_speed() -> f32 {
@@ -416,6 +447,9 @@ impl Default for SlideSettings {
             intro_pencil: true,
             intro_duration: 3.0,
             show_notes: false,
+            transition: None,
+            transition_direction: SlideDirection::Left,
+            transition_duration: None,
         }
     }
 }
@@ -454,15 +488,154 @@ impl PresentControls {
     }
 }
 
-/// How the replay camera moves to a scene.
+/// Default duration in seconds for canvas-independent `Slide` / `Fade` transitions.
+pub const DEFAULT_SLIDE_TRANSITION_SECS: f32 = 0.35;
+/// Default duration in seconds for spatial `Glide` camera moves.
+pub const DEFAULT_GLIDE_SECS: f32 = 0.5;
+/// Shortest allowed slide transition duration, in seconds.
+pub const MIN_TRANSITION_SECS: f32 = 0.15;
+/// Longest allowed slide transition duration, in seconds.
+pub const MAX_TRANSITION_SECS: f32 = 1.5;
+
+/// Forward motion direction for [`Transition::Slide`], independent of canvas layout.
+/// Backward navigation mirrors this direction automatically.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SlideDirection {
+    /// Forward pushes the current slide left and brings the next slide in from the right.
+    #[default]
+    Left,
+    /// Forward pushes the current slide right and brings the next slide in from the left.
+    Right,
+    /// Forward pushes the current slide up and brings the next slide in from the bottom.
+    Up,
+    /// Forward pushes the current slide down and brings the next slide in from the top.
+    Down,
+}
+
+impl SlideDirection {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Up, Self::Down];
+
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+            Self::Up => Self::Down,
+            Self::Down => Self::Up,
+        }
+    }
+
+    /// Unit vector pointing the way the outgoing slide exits during a forward move.
+    pub fn exit_vector(self) -> [f32; 2] {
+        match self {
+            Self::Left => [-1.0, 0.0],
+            Self::Right => [1.0, 0.0],
+            Self::Up => [0.0, -1.0],
+            Self::Down => [0.0, 1.0],
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Up => "Up",
+            Self::Down => "Down",
+        }
+    }
+
+    pub fn arrow(self) -> &'static str {
+        match self {
+            Self::Left => "\u{2190}",
+            Self::Right => "\u{2192}",
+            Self::Up => "\u{2191}",
+            Self::Down => "\u{2193}",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Up => "up",
+            Self::Down => "down",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "up" => Some(Self::Up),
+            "down" => Some(Self::Down),
+            _ => None,
+        }
+    }
+}
+
+/// How the replay or presentation camera moves to a scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Transition {
-    /// An eased move, zooming out on the way when the scene is far away.
+    /// An eased 2D camera move across the canvas, zooming out when the scene is far away.
     #[default]
     Glide,
     /// An instant change of view.
     Cut,
+    /// A PowerPoint-style push transition driven by slide order, irrespective of canvas position.
+    Slide,
+    /// A smooth cross-dissolve between fitted slides, irrespective of canvas position.
+    Fade,
+}
+
+impl Transition {
+    pub const ALL: [Self; 4] = [Self::Slide, Self::Fade, Self::Glide, Self::Cut];
+
+    /// Whether this transition renders two isolated fitted slides instead of panning the canvas.
+    pub fn is_deck_stage(self) -> bool {
+        matches!(self, Self::Slide | Self::Fade)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Glide => "Glide",
+            Self::Cut => "Cut",
+            Self::Slide => "Slide",
+            Self::Fade => "Fade",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Glide => "glide",
+            Self::Cut => "cut",
+            Self::Slide => "slide",
+            Self::Fade => "fade",
+        }
+    }
+
+    pub fn cycled(self) -> Self {
+        match self {
+            Self::Glide => Self::Slide,
+            Self::Slide => Self::Fade,
+            Self::Fade => Self::Cut,
+            Self::Cut => Self::Glide,
+        }
+    }
+
+    pub fn duration_secs(self, override_: Option<f32>) -> f32 {
+        match self {
+            Self::Cut => 0.0,
+            Self::Slide | Self::Fade => override_
+                .filter(|v| v.is_finite())
+                .unwrap_or(DEFAULT_SLIDE_TRANSITION_SECS)
+                .clamp(MIN_TRANSITION_SECS, MAX_TRANSITION_SECS),
+            Self::Glide => override_
+                .filter(|v| v.is_finite())
+                .unwrap_or(DEFAULT_GLIDE_SECS)
+                .clamp(MIN_TRANSITION_SECS, MAX_TRANSITION_SECS),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
