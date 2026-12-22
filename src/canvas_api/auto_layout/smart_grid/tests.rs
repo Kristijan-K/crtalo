@@ -869,3 +869,42 @@ fn smart_route_avoids_locked_tracks_at_grid_vertices_and_collinear_overlaps() {
     );
     assert!(route.len() > 2, "expected a detour: {route:?}");
 }
+
+#[test]
+fn off_grid_stub_jog_is_straightened_to_a_single_elbow() {
+    let port = |point: P, out_dir: u8, target: Option<&str>| PortOption {
+        point,
+        out_dir,
+        target_id: target.map(str::to_string),
+        box_rect: None,
+        candidate: false,
+        bias: 0.0,
+    };
+    let start = port([100.0, 206.0], DIR_E, None);
+    let end = port([260.0, 80.0], DIR_W, None);
+    let cfg = Config::new(&smart_style(16.0), 16.0);
+    // Right -> short up stub jog (14px) -> right -> up -> left.
+    let route = vec![
+        [100.0, 206.0],
+        [128.0, 206.0],
+        [128.0, 192.0],
+        [288.0, 192.0],
+        [288.0, 80.0],
+        [260.0, 80.0],
+    ];
+    let clean = straighten_end_jogs(route, &start, &end, &[], &[], &cfg);
+    assert_eq!(
+        clean,
+        vec![
+            [100.0, 206.0],
+            [288.0, 206.0],
+            [288.0, 80.0],
+            [260.0, 80.0],
+        ]
+    );
+    // Forward collinear points are collapsed by simplify_f64.
+    assert_eq!(
+        simplify_f64(&[[0.0, 0.0], [16.0, 0.0], [48.0, 0.0]]),
+        vec![[0.0, 0.0], [48.0, 0.0]]
+    );
+}

@@ -1012,10 +1012,10 @@ fn simplify_f64(points: &[P]) -> Vec<P> {
             let (a, b, c) = (out[n - 3], out[n - 2], out[n - 1]);
             let collinear = ((a[0] - b[0]).abs() <= 1e-5
                 && (b[0] - c[0]).abs() <= 1e-5
-                && (a[1] - b[1]) * (c[1] - b[1]) >= 0.0)
+                && (a[1] - b[1]) * (c[1] - b[1]) <= 0.0)
                 || ((a[1] - b[1]).abs() <= 1e-5
                     && (b[1] - c[1]).abs() <= 1e-5
-                    && (a[0] - b[0]) * (c[0] - b[0]) >= 0.0);
+                    && (a[0] - b[0]) * (c[0] - b[0]) <= 0.0);
             if collinear {
                 out.remove(n - 2);
             } else {
@@ -1024,6 +1024,100 @@ fn simplify_f64(points: &[P]) -> Vec<P> {
         }
     }
     out
+}
+
+/// Collapses redundant off-grid stub stair-steps at the start or end of an orthogonal route
+/// (e.g. `right -> short up -> right -> up` becomes `right -> up`), keeping obstacle clearance,
+/// avoiding new crossings/overlaps with existing tracks, and never moving the route endpoints.
+fn straighten_end_jogs(
+    mut route: Vec<P>,
+    start: &PortOption,
+    end: &PortOption,
+    obstacles: &[(String, Ltrb)],
+    existing: &[Seg],
+    cfg: &Config,
+) -> Vec<P> {
+    let max_jog = cfg.base_step.max(1.0) * 2.0 + 1.0;
+    loop {
+        let mut changed = straighten_start_jog(&mut route, start, obstacles, existing, cfg, max_jog);
+        route.reverse();
+        if straighten_start_jog(&mut route, end, obstacles, existing, cfg, max_jog) {
+            changed = true;
+        }
+        route.reverse();
+        if !changed {
+            break;
+        }
+    }
+    route
+}
+
+fn straighten_start_jog(
+    route: &mut Vec<P>,
+    port: &PortOption,
+    obstacles: &[(String, Ltrb)],
+    existing: &[Seg],
+    cfg: &Config,
+    max_jog: f64,
+) -> bool {
+    if route.len() < 5 {
+        return false;
+    }
+    let (p0, p1, p2, p3, p4) = (route[0], route[1], route[2], route[3], route[4]);
+    let eq = |a: f64, b: f64| (a - b).abs() <= 1e-4;
+    let horiz = eq(p0[1], p1[1]) && eq(p1[0], p2[0]) && eq(p2[1], p3[1]) && eq(p3[0], p4[0]);
+    let vert = eq(p0[0], p1[0]) && eq(p1[1], p2[1]) && eq(p2[0], p3[0]) && eq(p3[1], p4[1]);
+    let corner = if horiz {
+        // Must continue in the same horizontal direction and only jump a short vertical stub.
+        if (p1[0] - p0[0]) * (p3[0] - p2[0]) <= 0.0 || (p2[1] - p1[1]).abs() > max_jog {
+            return false;
+        }
+        [p3[0], p0[1]]
+    } else if vert {
+        if (p1[1] - p0[1]) * (p3[1] - p2[1]) <= 0.0 || (p2[0] - p1[0]).abs() > max_jog {
+            return false;
+        }
+        [p0[0], p3[1]]
+    } else {
+        return false;
+    };
+    let free_port = port.box_rect.is_none();
+    let own_target = port.target_id.as_deref();
+    let containing: Vec<usize> = if free_port {
+        obstacles
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, rect))| point_strictly_inside_rect(p0, *rect))
+            .map(|(i, _)| i)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let blocked = |a: P, b: P, allow_own: bool| {
+        obstacles.iter().enumerate().any(|(oi, (id, rect))| {
+            if (allow_own && own_target.is_some_and(|t| t == id.as_str()))
+                || (free_port && containing.contains(&oi))
+            {
+                return false;
+            }
+            segment_hits_rect_interior(a, b, *rect)
+        })
+    };
+    if blocked(p0, corner, true) || blocked(corner, p4, false) {
+        return false;
+    }
+    let old_pen = segment_penalty(p0, p1, existing, cfg)
+        + segment_penalty(p1, p2, existing, cfg)
+        + segment_penalty(p2, p3, existing, cfg)
+        + segment_penalty(p3, p4, existing, cfg);
+    let new_pen =
+        segment_penalty(p0, corner, existing, cfg) + segment_penalty(corner, p4, existing, cfg);
+    if new_pen > old_pen + 1e-6 {
+        return false;
+    }
+    route.splice(1..4, [corner]);
+    *route = simplify_f64(route);
+    true
 }
 
 fn finish_route(route: Vec<Point>, pinned: Option<[P; 2]>) -> Vec<Point> {
@@ -2446,10 +2540,13 @@ fn search_once(
     if route.len() < 2 {
         return None;
     }
+    let start = start_opts[start_conn.port_idx].clone();
+    let end = end_opts[end_conn.port_idx].clone();
+    let route = straighten_end_jogs(route, &start, &end, &body, existing, cfg);
     Some(SearchFound {
         route,
-        start: start_opts[start_conn.port_idx].clone(),
-        end: end_opts[end_conn.port_idx].clone(),
+        start,
+        end,
         cost: best_total,
     })
 }
