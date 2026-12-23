@@ -64,7 +64,7 @@ Read only what the task needs.
 | Words: lettering vs typeset text, hierarchy, fitting labels in boxes | `typography.md` |
 | Graphs, routing, grids, gaps, alignment and lanes | `layout.md`, `examples/auto-layout-diagram.json` |
 | Reusable masters, linked instances, ports, named styles and tokens | `function-reference.md`, `examples/component-library.json` |
-| Flowchart, sequence, boxes and arrows, UI wireframe, shape packs/stencils (search `canvas.stencils`, place `kind: 'shape'`), Mermaid/D2 diagram blocks vs loose shapes, smart grid routing and connector flow | `diagrams.md`, `function-reference.md` (`canvas.shapes`/`canvas.revise` `smart_grid`/`flow`) |
+| Flowchart, sequence, boxes and arrows, UI wireframe, shape packs/stencils (search `canvas.stencils`, place `kind: 'shape'`), Mermaid/D2 diagram blocks vs loose shapes, smart grid routing, connector flows, and element effects (`style.effect`) | `diagrams.md`, `function-reference.md` (`canvas.shapes`/`canvas.revise` `smart_grid`/`flow`/`effect`) |
 | Swimlanes, database cylinder, ERD tables and cardinalities, Mermaid or SQL import | `architecture.md` |
 | UML class, sequence, use case, state and activity diagrams; UML relationships and multiplicities | `uml.md` |
 | Lanes, tracks and events over time: a life, a project history, a clock replay | `timeline.md` |

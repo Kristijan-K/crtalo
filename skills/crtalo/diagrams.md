@@ -83,6 +83,7 @@ The pattern in `examples/login-sequence.json`:
 
 - `rect` for steps, `diamond` for a decision with two labelled arrows (for example `yes` and `no`), `ellipse` for the start and end.
 - Route a loop back with `elbow`, or use `smart_grid: true` for an orthogonal route that stays clear of boxes; check the result with `canvas.look`.
+- For animated direction and emphasis in presentations or video exports, arrows support `flow` (`dots`, `dashes`, `comet`, `pulse`, `surge`, `beam`, `chevrons`, `tracer`, `glow`, with optional `end_color` gradient and `width_pulse`), and non-scene elements support `effect` (Tier A `orbit`, `ripple`, `glow`, `sheen`, `vortex`, `highlight`; Tier B `trace`, `boil`, `breathe`, `float`; triggers `always`, `enter`, `arrival`, `click`). Pair a flowing connector with an `arrival` `ripple` on its target to pulse the destination when flow arrives. See `architecture.md` and `function-reference.md`. Still exports never draw flows or effects.
 
 ## UI wireframes
 

@@ -10,17 +10,45 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## [Unreleased]
 
+### Highlights
+
+- **Next release in development.** Changes merged after `0.18.0` will be collected here.
+
+## [0.18.0] - 2026-12-23
+
+### Highlights
+
+- **Richer connector flows (`Surge`, `Beam`, `Chevrons`, `Tracer`, `Glow`).** Five new animated flow looks join the **FLOW** 2×5 grid alongside `Dots`, `Dashes`, `Comet`, and `Pulse`, with optional `end_color` gradients and `width_pulse` (`0`–`100%`) modulation.
+- **Attachable element effects (`Style.effect`).** Add animated overlays (**Orbit**, **Ripple**, **Glow**, **Sheen**, **Vortex**, **Highlight**) or live transforms (**Trace**, **Boil**, **Breathe**, **Float**) to any non-scene element with **Always**, **Enter**, **Arrival**, or **Click** triggers across the editor, presentations, replays, and MP4/GIF exports.
+- **Presentation click highlights.** Clicking a content element in presentation mode triggers ephemeral **Pulse**, **Glow**, or **Pin glow** feedback (or **Off**) and cascades a pulse along outgoing flowing connectors. Cycle live with **C**, clear pinned glows with **Shift+C**, or configure **Click on element** in **Presentation settings**.
+- **Clickable web and local file element links.** Attach `http://`/`https://` URLs or local file paths (with optional `:line[:col]` / `:start-end`) to any element via `Ctrl/Cmd+L`, the context menu, or MCP (`link`), with safe editor launching, SVG hyperlinks, and Web Share privacy stripping.
+
+### Before updating
+
+- **Run `/reload` in OpenCode chats** after updating so agents pick up the new `flow` fields, `effect` arguments, `has_effect`/`effect_kind` query filters, and `link` field.
+- **Compatibility note for older builds.** Drawings using `element.link` record `element-links` in `requires` so older builds open them read-only instead of dropping links on save.
+- No manual drawing or settings migration is required.
+
 ### Added
 
-- **Richer connector flows (`Surge`, `Beam`, `Chevrons`, `Tracer`, `Glow`).** Added five new animated flow looks alongside curve-hugging `Dashes`, optional `end_color` start-to-end gradients, and sinusoidal `width_pulse` (`0`–`100%`) modulation. Exposed in the style panel **FLOW** grid, `canvas.shapes` / `canvas.revise`, and `canvas.query`.
-- **Element effects (`Style.effect`).** Attach animated effects to any non-scene element: overlay effects (**Glow**, **Orbit**, **Ripple**, **Sheen**, **Vortex**, **Highlight**) and live-transform effects (**Trace**, **Boil**, **Breathe**, **Float**) with triggers **Always**, **Enter**, **Arrival** (reacts to incoming connector flow pulses), and **Click**. Works across the editor, presentations, replays, and MP4/GIF exports while still exports remain clean static vectors. Exposed in **More → EFFECT**, `canvas.shapes`, `canvas.draw`, `canvas.revise` (refused on `scene`), and `canvas.query` (`has_effect`, `effect_kind`).
+- **Richer connector flows (`Surge`, `Beam`, `Chevrons`, `Tracer`, `Glow`).** Added five new animated flow looks alongside curve-hugging `Dashes`, optional `end_color` start-to-end gradients, and sinusoidal `width_pulse` (`0`–`100%`) modulation. Exposed in the style panel **FLOW** 2×5 grid, `canvas.shapes` / `canvas.revise`, and `canvas.query`.
+- **Element effects (`Style.effect`).** Attach animated effects to any non-scene element: overlay effects (**Glow**, **Orbit**, **Ripple**, **Sheen**, **Vortex**, **Highlight**) and live-transform effects (**Trace**, **Boil**, **Breathe**, **Float**) with triggers **Always**, **Enter**, **Arrival** (reacts to incoming connector flow pulses), and **Click**. Works across the editor, presentations, replays, and MP4/GIF exports (CLI `--replay-effects` alias for `--replay-flow`) while still exports remain clean static vectors. Exposed in **More → EFFECT**, `canvas.shapes`, `canvas.draw`, `canvas.revise` (refused on `scene`), and `canvas.query` (`has_effect`, `effect_kind`).
 - **Presentation click highlights (`Click on element`).** Clicking a content element during a presentation triggers ephemeral **Pulse**, **Glow**, or **Pin glow** feedback (or **Off**, with `Shift+Click` still pulsing) without advancing the slide or dirtying the document, cascading a pulse along outgoing flowing connectors. Cycle modes live with **C**, clear pinned glows with **Shift+C**, or use the new presenter HUD button and **Presentation settings** row.
 - **Clickable element links (local file editor & browser).** Attach a link to any canvas element with `Ctrl/Cmd+L`, the context menu (**Add / edit link…**, **Open link**, **Remove link**), or the Command Palette. Two typed targets are supported:
   - **Web URL** (`http://` / `https://` only) — opens in the default browser.
   - **Local file** (relative to the drawing folder or project root, `~/…`, or absolute, with optional `:line[:col]` or `:start-end`) — resolves and opens safely in the user's default file editor (`Auto` checks GUI `$VISUAL`/`$EDITOR` for line/column jumping, then falls back to the OS default `text/plain` editor via `xdg-mime` / `open -t` / Windows file association; presets cover VS Code, Cursor, Zed, Sublime Text, JetBrains, Neovim/Helix in a terminal, and Custom). Legacy `code.link` cards become clickable automatically.
 - **Canvas link UX and presentation click-to-open.** Linked elements show a corner badge (`↗` web, `✎` file) with a hover tooltip showing the actual host or path, click directly on the badge or `Ctrl/Cmd+Click` (or `Ctrl/Cmd+Enter` when selected) to open, and show a compact floating selection pill (`[Open] [Edit] [Copy] [×]`). In presentation mode, clicking a linked element opens it instead of advancing the slide.
 - **SVG hyperlink export and Web Share privacy.** SVG exports wrap `LinkTarget::Web` elements in `<a href='...' target='_blank' rel='noopener noreferrer'>` and never emit local file paths. Browser Live Share (`collab::web::project_snapshot`) strips `LinkTarget::File` and `code.link` before sending snapshots to browser guests.
-- **MCP link support.** `canvas.shapes` and `canvas.revise` accept `link: { kind: "web", url, label? }` or `link: { kind: "file", path, line?, column?, end_line?, label? }` (or `link: null` on `revise` to clear), validated strictly and documented in the tool schema.
+- **MCP link support, docs, and examples.** `canvas.shapes` and `canvas.revise` accept `link: { kind: "web", url, label? }` or `link: { kind: "file", path, line?, column?, end_line?, label? }` (or `link: null` on `revise` to clear), validated strictly and documented in the tool schema and `function-reference.md`. Added `skills/crtalo/examples/effects-and-flows.json` and the **Element effects & click highlights** tutorial card.
+
+### Changed
+
+- **Skill and tutorial docs updated.** Updated `skills/crtalo/` (`SKILL.md`, `architecture.md`, `diagrams.md`, `presentations.md`, `export-and-replay.md`, `function-reference.md`, `examples/README.md`), `src/tutorials.rs`, and `docs/tutorials.md` for the new connector flows, element effects, presentation click highlights, and element links.
+
+### Fixed
+
+- **Presentation settings wheel scrolling.** Wheel events now scroll the **Presentation settings** panel properly (`fe6944b6`).
+- **Skill reference parity.** Documented `link` on `canvas.revise` in `skills/crtalo/function-reference.md`.
 
 ### Security
 
@@ -28,8 +56,9 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Upgrade notes
 
-- **Run `/reload` in OpenCode chats** after updating so agents pick up the new `link` field on `canvas.shapes` and `canvas.revise`.
+- **Run `/reload` in OpenCode chats** after updating so agents pick up the new `link`, `effect`, and `flow` (`end_color`, `width_pulse`, new looks) fields on `canvas.shapes`, `canvas.draw`, `canvas.revise`, and `canvas.query`.
 - **Compatibility note for older builds.** Drawings that use `element.link` record `element-links` in `requires` so older builds open them read-only instead of silently dropping links on save.
+- **No manual drawing or settings migration is needed.** Existing drawings and settings continue to work without changes.
 
 ## [0.17.0] - 2026-12-22
 

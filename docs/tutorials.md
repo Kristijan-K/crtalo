@@ -40,7 +40,7 @@ Start here for the everyday path from a first mark to sharing a result:
 | First steps | 3 |
 | Everyday workflows | 9 |
 | Drawing & ink | 6 |
-| Shapes & connectors | 7 |
+| Shapes & connectors | 8 |
 | Select & arrange | 4 |
 | Insert & structure | 8 |
 | Paste & import | 6 |
@@ -380,11 +380,26 @@ Route elbows around boxes on a grid, and animate direction along connectors in m
 1. Select an elbow connector and turn on Smart grid in the style panel; it implies elbow routing and leaves other drawings unchanged until enabled.
 2. Set the grid step, line spacing, shape clearance and corner radius; neighbouring routes share lanes instead of piling up.
 3. Pin a segment by dragging it (drag again to release), and choose Bridge or Gap so unavoidable crossings stay readable.
-4. Add flow to a connector (dots, dashes, comet or pulse; speed, direction, particle size 1.0×–6.0×, and line colour or custom hex) to show which way things move.
+4. Add flow to a connector in the FLOW 2×5 grid (dots, dashes, comet, pulse, surge, beam, chevrons, tracer or glow; speed, direction, size 1.0×–6.0×, start/end hex colours and width pulse).
 5. Flow animates in the editor, presentations, replays and MP4/GIF, with per-scene gating and delay where scenes are used.
-6. PNG, SVG and PDF never draw flow particles, and stills match with flow on or off; in a program give arrows smart_grid/flow and export flow: false to still a video.
+6. PNG, SVG and PDF never draw flows or effects; in a program give arrows smart_grid/flow and export flow: false to still a video.
 
 **Keywords:** smart grid, routing, elbow, grid, clearance, pinned segment, bridge, gap, crossing, flow, animated connector, dots, comet, pulse
+
+### Element effects & click highlights
+
+**ID** `effects-and-flows` · **Shortcut** `C / Shift+C` · **Icon** `flow`
+
+Attach animated effects to non-scene elements and highlight clicked shapes live during presentations.
+
+1. Select a connector and use the FLOW 2×5 grid (Dots, Dashes, Comet, Pulse, Surge, Beam, Chevrons, Tracer, Glow) with optional end hex colour gradient and Width pulse.
+2. Select any non-scene element and open More → EFFECT to pick from the 2-row grid: overlays (Orbit, Ripple, Glow, Sheen, Vortex, Highlight) or live transforms (Trace, Boil, Breathe, Float).
+3. Choose a Trigger chip: Always, Enter (when revealed or slide lands), Arrival (pulses when an incoming flowing connector arrives), or Click (during presentations).
+4. Adjust Speed, Intensity, Colour, End colour, Scene gating, and Delay; scenes cannot carry an effect.
+5. During a live presentation, click a content element for Click on element feedback (Pulse, Glow, Pin glow, or Off) and outgoing flowing connector pulse cascades; press C to cycle modes or Shift+C to clear pinned glows.
+6. Still exports (PNG, SVG, PDF) never draw flows or effects; use MP4/GIF replay exports (CLI --replay-flow / --replay-effects) to keep them moving.
+
+**Keywords:** effects, element effect, orbit, ripple, glow, sheen, vortex, highlight, trace, boil, breathe, float, arrival, trigger, click highlight, pin glow, flow, surge, beam, chevrons, tracer, width pulse, end color
 
 ### UI wireframe pieces
 
