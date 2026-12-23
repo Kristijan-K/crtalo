@@ -23,6 +23,7 @@ mod inspect_panel;
 mod layers;
 mod layoutui;
 mod lease;
+mod link_ui;
 mod live_connections;
 mod merge;
 mod minimap;
@@ -495,12 +496,17 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 || s.chart_tooltip_shown()
                 || !s.laser_trail.is_empty();
             let hint_was_shown = !needs_redraw_base && s.segment_hint_shown();
+            let link_hover_changed = s.update_link_hover([p.window_x, p.window_y], tx.mods());
             s.track_canvas_cursor(p.window_x, p.window_y);
             // A waiting connector's line follows the pointer, a chart's tooltip moves with it,
-            // a smart elbow segment hint appears or clears there, and a laser trail is drawn
-            // from the pointer, so those views are redrawn. Everything else is live-only
-            // (except ending a Space pan, which commits to settle crisp tiles).
-            if !needs_redraw_base && !hint_was_shown && !s.segment_hint_shown() {
+            // a smart elbow segment hint appears or clears there, a link badge hover changes,
+            // and a laser trail is drawn from the pointer, so those views are redrawn. Everything
+            // else is live-only (except ending a Space pan, which commits to settle crisp tiles).
+            if !needs_redraw_base
+                && !hint_was_shown
+                && !s.segment_hint_shown()
+                && !link_hover_changed
+            {
                 tx.live_only();
             }
         })
@@ -631,6 +637,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // Above the chrome, so the picture's tools are never hidden behind the title or toolbar.
     // Hidden while panning or moving elements so floating bars never force view commits mid-drag.
     if s.modal == Modal::None && !s.is_moving_or_panning() {
+        if let Some(pill) = link_ui::selection_pill(s, &viewport, w, h, &p) {
+            root = root.child(pill);
+        }
+        if let Some(tip) = link_ui::tooltip(s, &viewport, w, h, &p) {
+            root = root.child(tip);
+        }
         if let Some(tools) = image_tools::bar(s, w, &p) {
             root = root.child(tools);
         }
@@ -763,6 +775,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = chart_panel::editor(root, s, w, h, &p);
     } else if s.modal == Modal::Table {
         root = table_editor::editor(root, s, w, h, &p, &theme);
+    } else if s.modal == Modal::LinkEditor {
+        if let Some(m) = link_ui::editor_modal(s, w, h, &p) {
+            root = root.child(m);
+        }
+    } else if s.modal == Modal::ConfirmOpenLink {
+        if let Some(m) = link_ui::confirm_modal(s, w, h, &p) {
+            root = root.child(m);
+        }
     } else if s.modal == Modal::Setup {
         root = root.child(setup_wizard(s, &p, w, h));
     } else if s.modal == Modal::CommandPalette {
@@ -954,6 +974,9 @@ const MENU: &[(&str, Command)] = &[
     ),
     ("Move lane up or left", Command::MoveLane { later: false }),
     ("Move lane down or right", Command::MoveLane { later: true }),
+    ("Add / edit link…", Command::EditLink),
+    ("Open link", Command::OpenLink),
+    ("Remove link", Command::RemoveLink),
 ];
 
 fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {

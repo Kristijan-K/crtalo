@@ -108,6 +108,7 @@ Styles are guidance: the look (line, colour, light, words, composition) comes fr
 - `canvas.auto_layout({preview: true})` returns proposed positions and routes. Repeat without `preview` to apply. For a larger headless edit, run the program with `preview: true` and `on_error: "rollback"`, review the images and changed ids, then commit that exact result once with `crtalo.preview.apply({id, preview_token})`.
 - Write words only when the request asks for them. Unrequested words get an `unasked_label` warning.
 - Never invent a file path. A `canvas.place` image must be an absolute path to a real picture (not inside a hidden folder such as `~/.cache`, except a drawing's own `.crtalo/drawings` folder), or base64 data.
+- To make an element clickable, pass `link: { kind: "web", url, label? }` (`http://` / `https://` only) or `link: { kind: "file", path, line?, column?, end_line?, label? }` on `canvas.shapes` or `canvas.revise` (`link: null` clears). Prefer relative paths for local files inside the project.
 - Keep the strokes you draw as a person would: one pull of the pen per stroke, curves for organic shapes, no fringe of identical hairs.
 
 ## Do not

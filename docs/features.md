@@ -4,6 +4,19 @@
 
 The latest published release is 0.16.2; [CHANGELOG.md](../CHANGELOG.md) lists what is in each release and what is still Unreleased.
 
+## Element links
+
+Attach a clickable link to any canvas element with **Ctrl/Cmd+L**, the context menu (**Add / edit link…**, **Open link**, **Remove link**), or the Command Palette:
+
+- **Web URL** — validated `http://` or `https://` links open in your default browser.
+- **Local file** — paths relative to the drawing folder or project root (preferred), `~/…`, or absolute paths, with optional `:line[:col]` or `:start-end`, open safely in your default file editor (never executed as scripts or binaries). Legacy `code.link` code cards are clickable automatically.
+
+Linked elements show a small corner badge (`↗` web, `✎` file) with a hover tooltip showing the actual host or path. Click the badge, **Ctrl/Cmd+Click** the element, or press **Ctrl/Cmd+Enter** when selected to open. A floating selection pill offers **Open**, **Edit**, **Copy**, and **×**. In presentation mode, clicking a linked element opens it instead of advancing the slide.
+
+Files outside the current project, executable/script files, links inside shared live drawings, and non-loopback `http://` URLs ask for confirmation first. SVG exports wrap web links in `<a href='...' target='_blank' rel='noopener noreferrer'>` and never emit local paths. Browser Live Share strips local file links before sending snapshots to guests.
+
+From scripts and MCP, `canvas.shapes` and `canvas.revise` accept `link: { kind: "web", url, label? }` or `link: { kind: "file", path, line?, column?, end_line?, label? }` (or `link: null` on `revise` to clear). Drawings that use `element.link` record `element-links` in `requires`.
+
 ## Drawing and ink
 
 ![The fox drawing in the dark theme](../demo/fox-dark.png)

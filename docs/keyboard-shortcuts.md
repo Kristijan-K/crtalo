@@ -67,6 +67,8 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Delete or Backspace | Delete the selection |
 | Shift+Delete or Shift+Backspace | Delete container shell only, keeping its inner elements |
 | Ctrl+G / Ctrl+Shift+G | Group / ungroup |
+| Ctrl+L | Add or edit link on the selected element (web URL or local file) |
+| Ctrl+Enter | Open the selected element's link in the default browser or file editor |
 | Ctrl+Shift+L | Lock / unlock selection |
 | Ctrl+Shift+H | Hide / show selection |
 | Shift+H / Shift+V | Flip horizontally / vertically |

@@ -906,6 +906,22 @@ fn element_svg(
     mine: Option<&ink::HandProfile>,
     source: &crate::source_element::Ctx,
 ) {
+    // Only validated web links are emitted into SVG exports; local file paths are never leaked.
+    let web_link = e.link.as_ref().and_then(|l| match &l.target {
+        crate::scene::LinkTarget::Web { url } if crate::links::validate_web_url(url).is_ok() => {
+            Some((url.as_str(), l.label.as_deref()))
+        }
+        _ => None,
+    });
+    if let Some((url, lbl)) = web_link {
+        out.push_str(&format!(
+            "<a href='{}' target='_blank' rel='noopener noreferrer'>\n",
+            esc(url)
+        ));
+        if let Some(lbl) = lbl {
+            out.push_str(&format!("<title>{}</title>\n", esc(lbl)));
+        }
+    }
     match e.kind.as_str() {
         "freehand" => {
             freehand(out, e, theme, mine);
@@ -967,6 +983,9 @@ fn element_svg(
             outline_element(out, &r, theme, mine);
             label_text(out, e, theme);
         }
+    }
+    if web_link.is_some() {
+        out.push_str("</a>\n");
     }
 }
 

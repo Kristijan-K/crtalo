@@ -62,6 +62,7 @@ const SHAPE: &[Field] = &[
     ("keep_aspect", &[]),
     ("label_at", &[]),
     ("label_box", &[]),
+    ("link", &[]),
 ];
 
 const ARROW: &[Field] = &[
@@ -78,8 +79,37 @@ const ARROW: &[Field] = &[
     ("end_label", &["end_text"]),
     ("via", &["points", "waypoints"]),
     ("flow", &[]),
+    ("link", &[]),
     ("style", &[]),
 ];
+
+/// Parses an element `link` value from MCP script JSON.
+/// Accepts `null` (clears), or `{ kind: "web", url, label? }`, or `{ kind: "file", path, line?, column?, end_line?, label? }`.
+pub(super) fn parse_link_value(
+    value: &Value,
+    path: &str,
+    problems: &mut Problems,
+) -> Option<Option<crate::scene::ElementLink>> {
+    if value.is_null() {
+        return Some(None);
+    }
+    match serde_json::from_value::<crate::scene::ElementLink>(value.clone()) {
+        Ok(link) => match crate::links::validate_link(&link) {
+            Ok(()) => Some(Some(link)),
+            Err(err) => {
+                problems.add(path, format!("invalid link: {err}"));
+                None
+            }
+        },
+        Err(err) => {
+            problems.add(
+                path,
+                format!("expected {{kind: 'web', url, label?}} or {{kind: 'file', path, line?, column?, end_line?, label?}} or null: {err}"),
+            );
+            None
+        }
+    }
+}
 
 /// Read a UML relationship name. Present as "none" (or empty) clears the relationship; present
 /// as one of the ten names sets it with its preset; absent leaves it alone.
@@ -783,6 +813,12 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 e.ports = ports;
             } else {
                 continue;
+            }
+        }
+        if let Some(link_value) = object.get("link") {
+            match parse_link_value(link_value, &object.path("link"), &mut problems) {
+                Some(parsed) => e.link = parsed,
+                None => continue,
             }
         }
         if kind == "text" {

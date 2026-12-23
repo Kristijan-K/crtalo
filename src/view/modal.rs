@@ -475,7 +475,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     ),
                 )
         }
-        Modal::None => body,
+        Modal::None | Modal::LinkEditor | Modal::ConfirmOpenLink => body,
     };
     shade = shade.child(centred(w, h, body));
     shade

@@ -50,6 +50,8 @@ pub(crate) mod import;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod ink;
 #[cfg(target_arch = "wasm32")]
+pub(crate) mod links;
+#[cfg(target_arch = "wasm32")]
 pub mod merge {
     //! Only the lineage record (and its hash helper) the document model carries.
     //! The merge engine and CLI stay native-only.

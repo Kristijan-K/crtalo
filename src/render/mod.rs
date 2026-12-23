@@ -2035,6 +2035,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         uml_sequence,
         stencil,
         ports,
+        link,
         source: _,
     } = e;
     let Style {
@@ -2199,6 +2200,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     for port in ports {
         (&port.name, port.at.map(f32::to_bits)).hash(state);
     }
+    link.hash(state);
 }
 
 #[cfg(test)]

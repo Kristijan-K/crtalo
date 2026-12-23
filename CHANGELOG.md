@@ -8,6 +8,26 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## [Unreleased]
+
+### Added
+
+- **Clickable element links (local file editor & browser).** Attach a link to any canvas element with `Ctrl/Cmd+L`, the context menu (**Add / edit link…**, **Open link**, **Remove link**), or the Command Palette. Two typed targets are supported:
+  - **Web URL** (`http://` / `https://` only) — opens in the default browser.
+  - **Local file** (relative to the drawing folder or project root, `~/…`, or absolute, with optional `:line[:col]` or `:start-end`) — resolves and opens safely in the user's default file editor (`Auto` checks GUI `$VISUAL`/`$EDITOR` for line/column jumping, then falls back to the OS default `text/plain` editor via `xdg-mime` / `open -t` / Windows file association; presets cover VS Code, Cursor, Zed, Sublime Text, JetBrains, Neovim/Helix in a terminal, and Custom). Legacy `code.link` cards become clickable automatically.
+- **Canvas link UX and presentation click-to-open.** Linked elements show a corner badge (`↗` web, `✎` file) with a hover tooltip showing the actual host or path, click directly on the badge or `Ctrl/Cmd+Click` (or `Ctrl/Cmd+Enter` when selected) to open, and show a compact floating selection pill (`[Open] [Edit] [Copy] [×]`). In presentation mode, clicking a linked element opens it instead of advancing the slide.
+- **SVG hyperlink export and Web Share privacy.** SVG exports wrap `LinkTarget::Web` elements in `<a href='...' target='_blank' rel='noopener noreferrer'>` and never emit local file paths. Browser Live Share (`collab::web::project_snapshot`) strips `LinkTarget::File` and `code.link` before sending snapshots to browser guests.
+- **MCP link support.** `canvas.shapes` and `canvas.revise` accept `link: { kind: "web", url, label? }` or `link: { kind: "file", path, line?, column?, end_line?, label? }` (or `link: null` on `revise` to clear), validated strictly and documented in the tool schema.
+
+### Security
+
+- **Typed link validation and non-execution guards.** Rejects non-`http`/`https` URL schemes, Windows UNC/device paths, and reserved device names. Local paths are canonicalized before project-boundary checks (catching symlink escapes), spawned directly as argv without a shell, and checked for executable/script extensions so generic OS openers never run them. External files, executables, shared live drawings, and non-loopback `http://` URLs prompt confirmation via **Confirm open link**.
+
+### Upgrade notes
+
+- **Run `/reload` in OpenCode chats** after updating so agents pick up the new `link` field on `canvas.shapes` and `canvas.revise`.
+- **Compatibility note for older builds.** Drawings that use `element.link` record `element-links` in `requires` so older builds open them read-only instead of silently dropping links on save.
+
 ## [0.17.0] - 2026-12-22
 
 ### Highlights

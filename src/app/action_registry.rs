@@ -283,6 +283,30 @@ pub fn extension_actions() -> Vec<Action> {
             ActionKind::Ui(UiAction::OpenExternal),
         ),
         Action::plain(
+            "element.edit_link",
+            "Add / edit link…",
+            "Edit",
+            "link url web browser file editor open path line",
+            Some("Ctrl+L"),
+            C(Command::EditLink),
+        ),
+        Action::plain(
+            "element.open_link",
+            "Open link",
+            "Edit",
+            "open link browser file editor redirect launch",
+            Some("Ctrl+Enter"),
+            C(Command::OpenLink),
+        ),
+        Action::plain(
+            "element.remove_link",
+            "Remove link",
+            "Edit",
+            "remove clear delete unlink element",
+            None,
+            C(Command::RemoveLink),
+        ),
+        Action::plain(
             "components.insert",
             "Insert component",
             "Components",
@@ -2232,6 +2256,31 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
         Command::ToggleAutomation | Command::OpenAutomationRecipes => s
             .presenting()
             .then(|| "Close the presentation first".into()),
+        Command::EditLink => {
+            if selected.len() != 1 {
+                Some("Select a single element".into())
+            } else if selected.iter().any(|e| e.locked) {
+                Some("Unlock this element first".into())
+            } else {
+                None
+            }
+        }
+        Command::OpenLink => {
+            if selected.len() != 1 {
+                Some("Select a single element".into())
+            } else if !s.can_open_link() {
+                Some("Selected element has no link".into())
+            } else {
+                None
+            }
+        }
+        Command::RemoveLink => {
+            if !s.can_remove_link() {
+                Some("Select an unlocked element with a link".into())
+            } else {
+                None
+            }
+        }
     }
 }
 

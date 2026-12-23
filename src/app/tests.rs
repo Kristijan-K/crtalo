@@ -41,6 +41,7 @@ pub(crate) fn state() -> AppState {
         table_edit: table::TableEditor::default(),
         diagram: super::diagram::DiagramUi::default(),
         uml: super::uml::UmlUi::default(),
+        link_ui: Box::new(super::links::LinkUi::default()),
         layoutui: super::layoutui::LayoutUi::default(),
         draft_text: None,
         popover: None,

@@ -438,6 +438,9 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
         overlays = overlays.child(layer);
     }
     overlays = super::scenes::overlay(overlays, s, p, w, h, &overlay_viewport);
+    if let Some(badges) = super::link_ui::badges(s, &overlay_viewport, w, h, p) {
+        overlays = overlays.child(badges);
+    }
     overlays = layout_root_overlay(overlays, s, doc, p, w, h, &overlay_viewport);
     overlays = changes(overlays, s, p, w, h, &overlay_viewport);
     overlays = gesture_preview(overlays, s, context, theme, p, w, h, &overlay_viewport);

@@ -175,6 +175,28 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.modal == Modal::CommandPalette {
         return s.palette_key(ev, tx);
     }
+    if s.modal == Modal::LinkEditor {
+        if matches!(ev.key, Key::Escape) {
+            s.close_link_editor();
+            return true;
+        }
+        if matches!(ev.key, Key::Enter) && !has_cmd(ev) {
+            s.save_link_editor();
+            return true;
+        }
+        return false;
+    }
+    if s.modal == Modal::ConfirmOpenLink {
+        if matches!(ev.key, Key::Escape) {
+            s.cancel_open_link();
+            return true;
+        }
+        if matches!(ev.key, Key::Enter) && !has_cmd(ev) {
+            s.confirm_open_link(tx);
+            return true;
+        }
+        return true;
+    }
     // Escape leaves the tour before a canvas shortcut sees it; the tour never traps the
     // keyboard, so the real controls stay usable while it is open.
     if s.modal == Modal::None
@@ -464,6 +486,14 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('r') if !ev.mods.alt && !ev.mods.shift => {
             s.popover = None;
             s.open_replay();
+            true
+        }
+        Key::Command('l') if !ev.mods.shift && !ev.mods.alt => {
+            s.run(Command::EditLink, tx);
+            true
+        }
+        Key::Enter if has_cmd(ev) && !ev.mods.shift && !ev.mods.alt && s.can_open_link() => {
+            s.run(Command::OpenLink, tx);
             true
         }
         Key::Command('l') if ev.mods.shift && !ev.mods.alt => {

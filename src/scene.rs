@@ -25,6 +25,9 @@ pub const EMBEDDED_VERSION: u32 = 3;
 /// `pinned_segment`, `line_jump`). An older build would drop them when it writes the drawing, so
 /// a drawing that uses them records this tag.
 pub const SMART_GRID_FEATURE: &str = "connector-smart-grid";
+/// The tag for clickable element links (`Element::link`): web URLs and local file editor links.
+/// An older build would drop them on save, so a drawing that uses them records this tag.
+pub const ELEMENT_LINKS_FEATURE: &str = "element-links";
 /// The feature tags this build understands. A feature is a field, or a value of a field, that an
 /// older build would silently drop when it writes the drawing back. Such a field gets a tag here.
 /// Whenever a document uses the field, [`required_features`] adds the tag to `requires`, so an
@@ -37,6 +40,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     SPEAKER_NOTES_FEATURE,
     COMPONENTS_FEATURE,
     SMART_GRID_FEATURE,
+    ELEMENT_LINKS_FEATURE,
 ];
 
 /// The tag for slide timing and presenter-bar settings: a scene's `show_for` and `meta.slides`.
@@ -112,6 +116,9 @@ pub fn required_features(document: &Document) -> BTreeSet<String> {
         .any(|e| e.style.has_smart_grid_settings())
     {
         features.insert(SMART_GRID_FEATURE.to_string());
+    }
+    if document.elements.iter().any(|e| e.link.is_some()) {
+        features.insert(ELEMENT_LINKS_FEATURE.to_string());
     }
     features
 }
@@ -859,6 +866,42 @@ pub struct Element {
     /// The palette entries this element's colours came from, when it was saved in a stamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<PaletteTags>,
+    /// Optional clickable external target (web URL or local file in editor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<ElementLink>,
+}
+
+/// A clickable link attached to any canvas element.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct ElementLink {
+    #[serde(flatten)]
+    pub target: LinkTarget,
+    /// Optional short display label / tooltip (<= 200 chars).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// Discriminated link destination. Keeping Web and File separate prevents scheme
+/// confusion and lets exports and browser Web Share strip local paths cleanly.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LinkTarget {
+    /// Opens in the user's default browser (`http://` or `https://` only).
+    Web { url: String },
+    /// Opens in the user's local file editor.
+    File {
+        /// Relative to drawing folder or project root (preferred), `~/...`, or absolute path.
+        path: String,
+        /// Optional 1-based line number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
+        /// Optional 1-based column number (requires `line`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        column: Option<u32>,
+        /// Optional 1-based inclusive end line (aligns with `CodeData.link`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_line: Option<u32>,
+    },
 }
 
 /// The names of the palette entries an element's colours came from, and the stamp it was saved in.
@@ -1800,6 +1843,10 @@ impl Document {
                 .is_some_and(|connector| !valid_connector(element, connector))
             || !valid_content(element)
             || !valid_scene_narration(element)
+            || element
+                .link
+                .as_ref()
+                .is_some_and(|link| crate::links::validate_link(link).is_err())
         {
             return Err(format!(
                 "Invalid geometry, style or content for {}",

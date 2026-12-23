@@ -39,6 +39,8 @@ mod ink;
 mod install;
 #[cfg(target_os = "linux")]
 mod linux_backend;
+mod links;
+mod links_os;
 mod mcp;
 mod merge;
 mod migrate;

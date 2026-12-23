@@ -162,6 +162,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("boolean", &["combine"]),
             ("ports", &[]),
             ("stencil", &[]),
+            ("link", &[]),
             ("ids", &["id", "elements"]),
         ],
         &mut problems,
@@ -734,6 +735,22 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             }
         }
     }
+    // Setting or clearing clickable element links (web URL or local file).
+    if let Some(link_value) = call.get("link") {
+        let parsed = super::shapes::parse_link_value(link_value, &call.path("link"), &mut problems);
+        if !call.has("ids") {
+            problems.add(call.path("link"), "give ids with link");
+        } else if let Some(new_link) = parsed {
+            for id in main_ids(&next, top_ids.clone()) {
+                if let Some(el) = next.elements.iter_mut().find(|e| e.id == id) {
+                    if el.link != new_link {
+                        el.link = new_link.clone();
+                        touched.push(id);
+                    }
+                }
+            }
+        }
+    }
     // Replacing a shape or icon with another stencil (Change shape...).
     if let Some(stencil_value) = call.get("stencil") {
         let mut ops: Vec<(String, Vec<String>, String, Option<crate::ai::IconLook>)> = Vec::new();
@@ -1023,13 +1040,14 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         "boolean",
         "ports",
         "stencil",
+        "link",
     ]
     .iter()
     .any(|name| call.has(name));
     if problems.is_empty() && !acted && touched.is_empty() && gone.is_empty() {
         problems.add(
             "arguments",
-            "nothing to do: give move, scale, rotate, style, recolor, replace, delete, duplicate, group, ungroup, lock, unlock, hide, show, flip, match, forward, backward, front, back, boolean, ports or stencil",
+            "nothing to do: give move, scale, rotate, style, recolor, replace, delete, duplicate, group, ungroup, lock, unlock, hide, show, flip, match, forward, backward, front, back, boolean, ports, stencil or link",
         );
     }
     problems.check()?;

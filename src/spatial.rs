@@ -177,6 +177,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         uml_sequence,
         stencil,
         ports,
+        link: _,
     } = e;
     f.string(id);
     f.string(kind);

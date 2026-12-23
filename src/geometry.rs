@@ -2545,6 +2545,7 @@ fn ink_key(e: &Element) -> u64 {
         uml_sequence,
         stencil: _,
         ports: _,
+        link: _,
         source: _,
     } = e;
     let Style {

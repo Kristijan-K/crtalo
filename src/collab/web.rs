@@ -254,7 +254,29 @@ pub fn project_snapshot(document: &Document) -> Document {
     projected.meta.lineage = None;
     projected.embedded_assets.clear();
     projected.embed_assets = false;
+    // Strip local filesystem links so browser guests never see owner paths.
+    for el in &mut projected.elements {
+        strip_local_links_element(el);
+    }
+    for master in &mut projected.components {
+        for el in &mut master.elements {
+            strip_local_links_element(el);
+        }
+    }
     projected
+}
+
+/// Removes `LinkTarget::File` and legacy `code.link` from an element before sending to browser guests.
+pub fn strip_local_links_element(el: &mut crate::scene::Element) {
+    if matches!(
+        el.link.as_ref().map(|l| &l.target),
+        Some(crate::scene::LinkTarget::File { .. })
+    ) {
+        el.link = None;
+    }
+    if let Some(code) = el.code.as_mut() {
+        code.link = None;
+    }
 }
 
 struct AssetFx {

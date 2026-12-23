@@ -1588,7 +1588,7 @@ impl AppState {
     /// CLICK_SLOP is a click and advances, unless it ends on the HUD. A press that travels further
     /// draws a laser stroke and never advances. Nothing else (panning, selecting, editing) reaches
     /// the drawing, and a press that starts on the HUD never draws or advances.
-    pub(super) fn present_drag(&mut self, drag: &Drag) -> bool {
+    pub(super) fn present_drag(&mut self, drag: &Drag, tx: &mut rune::Tx) -> bool {
         if !self.presenting() {
             return false;
         }
@@ -1634,6 +1634,14 @@ impl AppState {
                 let was_click = press.is_some_and(|s| !lasering && dist(s, here) < CLICK_SLOP);
                 self.set_press(None, false);
                 if was_click && !on_hud {
+                    let now = Instant::now();
+                    if let Some(v) = self.presented_viewport(self.canvas_size, now) {
+                        let world = [(here[0] - v.pan_x) / v.zoom, (here[1] - v.pan_y) / v.zoom];
+                        if let Some(id) = self.linked_element_at(world).map(|e| e.id.clone()) {
+                            self.trigger_element_link(&id, tx);
+                            return true;
+                        }
+                    }
                     self.present_next();
                 }
             }

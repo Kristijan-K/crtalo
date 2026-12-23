@@ -37,6 +37,7 @@ pub mod inspect;
 mod keys;
 pub mod layoutui;
 mod lease;
+pub mod links;
 pub mod merge;
 pub mod merge_queue;
 pub(crate) mod office_clipboard;
@@ -194,6 +195,10 @@ pub enum Modal {
     DropChoice,
     /// Smart Import: choose units of a document, review the result, then Import once. See doc_import.
     DocImport,
+    /// Add or edit a clickable element link (web URL or local file).
+    LinkEditor,
+    /// Confirm before opening an external/executable local file or insecure http:// link.
+    ConfirmOpenLink,
 }
 
 /// A drawing is moved once per open or new document, so boxing its document would only add an
@@ -352,6 +357,8 @@ pub struct AppState {
     pub diagram: diagram::DiagramUi,
     /// UML class editing state: inline member row and Insert submenu.
     pub uml: uml::UmlUi,
+    /// Clickable element link state: editor form, confirm dialog, hover & background launch outcomes.
+    pub link_ui: Box<links::LinkUi>,
     /// The auto-layout panel, its captured scope and its canvas preview. Window state only: never saved or undone. See layoutui.rs.
     pub layoutui: layoutui::LayoutUi,
     draft_text: Option<Box<Element>>,
@@ -873,6 +880,7 @@ impl AppState {
             table_edit: table::TableEditor::default(),
             diagram: diagram::DiagramUi::default(),
             uml: uml::UmlUi::default(),
+            link_ui: Box::new(links::LinkUi::default()),
             layoutui: layoutui::LayoutUi::default(),
             draft_text: None,
             popover: None,
@@ -1318,7 +1326,9 @@ impl AppState {
                     && self.selected_timeline().is_none()
                     && self.selected_chart().is_none()
                     && self.selected_diagram().is_none()
-                    && !self.chart_tooltip_shown()))
+                    && !self.chart_tooltip_shown()
+                    && !self.can_open_link()
+                    && !self.link_ui.tooltip_shown.get()))
             && self.guide.tour.is_none()
             // The region's bar is placed beside the region with `world_to_screen`.
             && self.region.is_none()
@@ -1371,6 +1381,7 @@ impl AppState {
             && self.selected.is_empty()
             && !self.scenes_layer
             && !self.changes.shown
+            && !self.link_ui.badges_shown.get()
             && self.region.is_none()
             && self.scene_suggestions.is_none()
             && self.merge.is_none()
@@ -1887,6 +1898,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let collab = s.collab_poll(tx);
     let shares = s.share_links_poll(tx);
     let imported = s.poll_doc_import();
+    let link_done = s.poll_link_outcomes();
     let previews = s.files_poll() | s.projects_poll() | s.tick_image_thumbs();
     // A presentation's auto-advance clock: wakes at its deadline rather than polling. See present.rs.
     let clock = s.tick_presentation(now);
@@ -1903,7 +1915,8 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || previews
         || clock.changed
         || shares
-        || imported;
+        || imported
+        || link_done;
     // A laser trail fades over its lifetime, so it needs frames while any point remains; the
     // trail also clears itself here once the last point is older than LASER_LIFETIME.
     s.prune_laser();

@@ -444,6 +444,12 @@ impl SnapAxis {
 }
 
 pub(super) enum Gesture {
+    /// Clicking a link badge or Ctrl/Cmd+clicking a linked element.
+    LinkClick {
+        element_id: String,
+        start_screen: [f32; 2],
+        moved: bool,
+    },
     Move {
         before: Document,
         ids: Vec<String>,
@@ -1894,7 +1900,7 @@ impl AppState {
         if self.modal != Modal::None {
             return;
         }
-        if self.present_drag(drag) {
+        if self.present_drag(drag, tx) {
             return;
         }
         self.cursor = Some([drag.x, drag.y]);
@@ -1911,7 +1917,7 @@ impl AppState {
                     tx.live_only();
                 }
             }
-            Phase::Up => self.drag_up(drag, mods, point),
+            Phase::Up => self.drag_up(drag, mods, point, tx),
         }
     }
 
@@ -1996,6 +2002,27 @@ impl AppState {
         if crate::tablet::eraser_down() {
             self.begin_erase(mods, point, [drag.x, drag.y]);
             return;
+        }
+        if self.tool == Tool::Select {
+            if let Some(id) = self.badge_at_screen([drag.x, drag.y]) {
+                self.gesture = Some(Gesture::LinkClick {
+                    element_id: id,
+                    start_screen: [drag.x, drag.y],
+                    moved: false,
+                });
+                return;
+            }
+            if (mods.ctrl || mods.cmd) && !mods.shift && !mods.alt {
+                if let Some(el) = self.linked_element_at(point) {
+                    let id = el.id.clone();
+                    self.gesture = Some(Gesture::LinkClick {
+                        element_id: id,
+                        start_screen: [drag.x, drag.y],
+                        moved: false,
+                    });
+                    return;
+                }
+            }
         }
         if self.tool == Tool::Laser {
             self.add_laser_point(drag.x, drag.y);
@@ -3072,18 +3099,37 @@ impl AppState {
                 live = true;
             }
             Some(Gesture::Laser) => self.push_laser_point(point),
+            Some(Gesture::LinkClick {
+                start_screen,
+                moved,
+                ..
+            }) => {
+                if let Some(cur) = self.cursor {
+                    let dx = cur[0] - start_screen[0];
+                    let dy = cur[1] - start_screen[1];
+                    if (dx * dx + dy * dy).sqrt() > 5.0 {
+                        *moved = true;
+                    }
+                }
+            }
             Some(Gesture::ShapeDrop { .. }) => {}
             None => {}
         }
         live
     }
 
-    fn drag_up(&mut self, drag: &mut Drag, mods: rune::Mods, point: Point) {
-        self.drag_up_gesture(drag, mods, point);
+    fn drag_up(&mut self, drag: &mut Drag, mods: rune::Mods, point: Point, tx: &mut rune::Tx) {
+        self.drag_up_gesture(drag, mods, point, tx);
         self.apply_pending_commits();
     }
 
-    fn drag_up_gesture(&mut self, drag: &mut Drag, mods: rune::Mods, point: Point) {
+    fn drag_up_gesture(
+        &mut self,
+        drag: &mut Drag,
+        mods: rune::Mods,
+        point: Point,
+        tx: &mut rune::Tx,
+    ) {
         self.snap_guides.clear();
         self.camera.clear_snap_guides();
         self.camera.clear_drag_offset();
@@ -3104,6 +3150,13 @@ impl AppState {
             }
         }
         match gesture {
+            Some(Gesture::LinkClick {
+                element_id, moved, ..
+            }) => {
+                if !drag.cancelled() && !moved {
+                    self.trigger_element_link(&element_id, tx);
+                }
+            }
             Some(Gesture::Move { before, ids, .. }) => {
                 let mut after = std::mem::replace(&mut self.store.document, before);
                 if !drag.cancelled() {
@@ -4827,15 +4880,18 @@ impl AppState {
 
     /// The pointer shape while Space is held: an open hand, closed while a pan drag holds it.
     pub fn pan_cursor(&self) -> Option<Cursor> {
-        if !self.space_held {
-            return None;
+        if self.space_held {
+            let panning = matches!(self.gesture, Some(Gesture::Pan { .. })) || self.space_pan.is_some();
+            return Some(if panning {
+                Cursor::Grabbing
+            } else {
+                Cursor::Grab
+            });
         }
-        let panning = matches!(self.gesture, Some(Gesture::Pan { .. })) || self.space_pan.is_some();
-        Some(if panning {
-            Cursor::Grabbing
-        } else {
-            Cursor::Grab
-        })
+        if self.link_ui.link_hover_active() {
+            return Some(Cursor::Pointer);
+        }
+        None
     }
 
     /// The connector a drag or a waiting click is placing, as its preview shows it.

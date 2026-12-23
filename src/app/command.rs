@@ -482,6 +482,12 @@ pub enum Command {
     Boolean(BooleanOp),
     Lock,
     Unlock,
+    /// Open the link editor modal for the selected element (web URL or local file).
+    EditLink,
+    /// Open the selected element's link in the default browser or file editor.
+    OpenLink,
+    /// Remove explicit links from the selected unlocked elements.
+    RemoveLink,
     Hide,
     Show,
     BringToFront,
@@ -585,6 +591,9 @@ impl AppState {
             Command::Delete => !busy && !self.selected.is_empty(),
             Command::Lock => !busy && unlocked(),
             Command::Unlock => !busy && self.selected_any(|e| e.locked),
+            Command::EditLink => !busy && self.can_edit_link(),
+            Command::OpenLink => !busy && self.can_open_link(),
+            Command::RemoveLink => !busy && self.can_remove_link(),
             Command::Hide => !busy && self.selected_any(|e| !e.hidden && e.kind != "scene"),
             Command::Show => !busy && self.selected_any(|e| e.hidden && e.kind != "scene"),
             Command::BringToFront | Command::BringForward => !busy && self.can_reorder(true),
@@ -695,6 +704,13 @@ impl AppState {
             Command::Ungroup => self.ungroup_selected(),
             Command::Lock => self.set_locked(true),
             Command::Unlock => self.set_locked(false),
+            Command::EditLink => self.open_link_editor(),
+            Command::OpenLink => {
+                if let Some(id) = self.selected.first().cloned() {
+                    self.trigger_element_link(&id, tx);
+                }
+            }
+            Command::RemoveLink => self.remove_selected_links(),
             Command::Hide => self.set_hidden(true),
             Command::Show => self.set_hidden(false),
             Command::BringToFront => self.reorder_selected(super::selection::Order::ToFront),

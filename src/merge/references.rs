@@ -248,6 +248,10 @@ mod tests {
         "palette.stamp",
         "palette.fill",
         "palette.stroke",
+        "link.kind",
+        "link.url",
+        "link.path",
+        "link.label",
         "palette.text",
     ];
 

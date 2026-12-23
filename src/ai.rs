@@ -152,6 +152,85 @@ pub struct Settings {
     /// Last-used connector/arrow defaults remembered across sessions.
     #[serde(default)]
     pub arrow_defaults: SavedArrowDefaults,
+    /// Preferences for opening clickable element links (local file editor & browser safety prompts).
+    #[serde(default)]
+    pub links: LinkSettings,
+}
+
+/// Settings for opening element links (local file editor choice & trust prompts).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct LinkSettings {
+    pub editor_mode: EditorMode,
+    /// Binary name or absolute path used when `editor_mode == EditorMode::Custom`. Never run via a shell.
+    pub custom_editor_cmd: String,
+    /// Argv template tokens supporting `{path}`, `{line}`, `{col}`, `{end_line}`.
+    pub custom_editor_args: Vec<String>,
+    /// Prompt before opening local files outside the current drawing's project folder.
+    pub confirm_external_files: bool,
+    /// Prompt before opening non-HTTPS (`http://`) links to non-loopback hosts.
+    pub confirm_insecure_http: bool,
+}
+
+impl Default for LinkSettings {
+    fn default() -> Self {
+        Self {
+            editor_mode: EditorMode::Auto,
+            custom_editor_cmd: String::new(),
+            custom_editor_args: vec!["{path}".into()],
+            confirm_external_files: true,
+            confirm_insecure_http: true,
+        }
+    }
+}
+
+/// Which editor opens local file element links.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorMode {
+    /// Recognized GUI `$VISUAL`/`$EDITOR` (for line/column jump), else OS default file editor.
+    #[default]
+    Auto,
+    /// Always hand off to the OS default file editor (`text/plain` handler / `open -t` / Windows assoc).
+    SystemDefault,
+    VsCode,
+    Cursor,
+    Zed,
+    Sublime,
+    JetBrains,
+    NeovimTerminal,
+    HelixTerminal,
+    Custom,
+}
+
+impl EditorMode {
+    pub const ALL: [Self; 10] = [
+        Self::Auto,
+        Self::SystemDefault,
+        Self::VsCode,
+        Self::Cursor,
+        Self::Zed,
+        Self::Sublime,
+        Self::JetBrains,
+        Self::NeovimTerminal,
+        Self::HelixTerminal,
+        Self::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (default editor)",
+            Self::SystemDefault => "System default",
+            Self::VsCode => "VS Code",
+            Self::Cursor => "Cursor",
+            Self::Zed => "Zed",
+            Self::Sublime => "Sublime Text",
+            Self::JetBrains => "JetBrains",
+            Self::NeovimTerminal => "Neovim (terminal)",
+            Self::HelixTerminal => "Helix (terminal)",
+            Self::Custom => "Custom…",
+        }
+    }
 }
 
 /// Persisted connector & arrow style defaults, remembered across tool switches and restarts.
@@ -303,6 +382,7 @@ impl Default for Settings {
             project_scan_roots: default_scan_roots(),
             voice: Box::default(),
             arrow_defaults: SavedArrowDefaults::default(),
+            links: LinkSettings::default(),
         }
     }
 }

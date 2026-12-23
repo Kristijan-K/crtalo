@@ -224,6 +224,12 @@ fn kitchen_sink() -> Document {
         component: None,
         style_ref: None,
         palette: None,
+        link: Some(crate::scene::ElementLink {
+            target: crate::scene::LinkTarget::Web {
+                url: "https://example.com".into(),
+            },
+            label: Some("Example".into()),
+        }),
     };
     // One element per anchor variant that a binding can hold, so each variant key is written.
     let anchored = |id: &str, start: Option<Anchor>, end: Option<Anchor>| Element {
