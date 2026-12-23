@@ -5,7 +5,7 @@ use super::headless::fitted;
 use super::selection::{self, HANDLES, Handle};
 use super::smart_grid;
 use super::snapping::{self, set_point_guides, snap_point};
-use super::{AppState, Modal};
+use super::{AppState, Modal, Popover};
 use crate::geometry::{self, Point};
 use crate::scene::{Arrowhead, Author, Bindings, Brush, Document, Element, Viewport};
 use crate::spatial::DocCache;
@@ -3613,7 +3613,10 @@ impl AppState {
         }
         // A wheel left unhandled is what lets rune's own scroll views turn. An open dialog and
         // the panels over the canvas scroll that way, so the canvas must leave their wheel alone.
-        if self.modal != Modal::None || self.wheel_over_chrome(e.x, e.y) {
+        if self.modal != Modal::None
+            || self.popover == Some(Popover::PresentationSettings)
+            || self.wheel_over_chrome(e.x, e.y)
+        {
             return false;
         }
         if e.mods.cmd || e.mods.ctrl {

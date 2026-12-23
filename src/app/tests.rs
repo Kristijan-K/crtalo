@@ -4587,6 +4587,18 @@ fn the_wheel_scrolls_an_open_dialog_and_leaves_the_canvas_still() {
 }
 
 #[test]
+fn the_wheel_scrolls_presentation_settings_and_leaves_the_canvas_still() {
+    let mut s = wheel_state();
+    s.popover = Some(Popover::PresentationSettings);
+    let before = s.store.document.viewport.clone();
+    assert!(!s.wheel(WheelEvent::new(0.0, -40.0).at(200.0, 180.0)));
+    assert_eq!(
+        s.store.document.viewport, before,
+        "presentation settings takes the wheel"
+    );
+}
+
+#[test]
 fn a_wheel_over_a_side_panel_scrolls_the_panel_and_not_the_canvas() {
     let mut s = wheel_state();
     s.chrome.borrow_mut().push([600.0, 0.0, 900.0, 400.0]);
