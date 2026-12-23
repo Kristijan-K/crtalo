@@ -201,7 +201,7 @@ pub fn video(
     let rendered = run(command, &part, VIDEO_TIMEOUT);
     let result = rendered.and_then(|()| {
         super::finish_narration(&part, out, prepared.as_ref(), with_audio)
-            .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()))
+            .and_then(|()| super::move_file(&part, out))
     });
     if let Some(prepared) = &prepared {
         let _ = fs::remove_file(&prepared.timing_path);

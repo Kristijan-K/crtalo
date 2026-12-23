@@ -12,7 +12,21 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Highlights
 
-- **Next release in development.** Changes merged after `0.18.0` will be collected here.
+- **Next release in development.** Changes merged after `0.18.1` will be collected here.
+
+## [0.18.1] - 2026-12-23
+
+### Highlights
+
+- **Fixed cross-device export failure (`os error 18`).** Exporting SVG, PDF, MP4, or GIF when the runtime directory (for example `/run/user/$UID` or `/tmp` on `tmpfs`) and the destination folder live on different filesystems now succeeds cleanly via an atomic private copy fallback.
+
+### Fixed
+
+- **Cross-device export (`Invalid cross-device link (os error 18)`).** Replaced direct `fs::rename` calls in the render export paths (`video`, `mp4_to_gif`, `pdf_pages`, `vector`, and `chrome::video`) with `render::move_file`, which falls back to copying into a private (`0o600`) temporary sibling file, syncing, atomically renaming into place, and removing the source when `rename` fails with `CrossesDevices`.
+
+### Upgrade notes
+
+- Nothing to do. No drawing or settings migration is required.
 
 ## [0.18.0] - 2026-12-23
 

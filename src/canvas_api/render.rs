@@ -508,7 +508,7 @@ fn encode_video(
     let rendered = run(command, &part, VIDEO_TIMEOUT);
     let result = rendered.and_then(|()| {
         finish_narration(&part, out, prepared.as_ref(), with_audio)
-            .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()))
+            .and_then(|()| move_file(&part, out))
     });
     if let Some(prepared) = &prepared {
         let _ = fs::remove_file(&prepared.timing_path);
@@ -889,7 +889,7 @@ pub(crate) fn mp4_to_gif(video_path: &Path, part: &Path, out: &Path) -> Result<(
         .args(["-vf", "fps=15,scale='min(800,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"])
         .arg(part);
     run(command, part, VIDEO_TIMEOUT)?;
-    fs::rename(part, out).map_err(|e| e.to_string())
+    move_file(part, out)
 }
 
 /// The single hook for SVG export, through the renderer's --export flag.
@@ -925,8 +925,7 @@ fn pdf_pages(
         .args(pages_arguments(shot, request, &scene.path))
         .arg("--export")
         .arg(&part);
-    let result = run(command, &part, timeout)
-        .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));
+    let result = run(command, &part, timeout).and_then(|()| move_file(&part, out));
     let _ = fs::remove_file(&part);
     result
 }
@@ -975,8 +974,7 @@ fn vector(shot: &Shot, out: &Path, directory: &Path, extension: &str) -> Result<
         .args(arguments(shot, &scene.path))
         .arg("--export")
         .arg(&part);
-    let result = run(command, &part, PICTURE_TIMEOUT)
-        .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));
+    let result = run(command, &part, PICTURE_TIMEOUT).and_then(|()| move_file(&part, out));
     let _ = fs::remove_file(&part);
     result
 }
@@ -1166,6 +1164,40 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .and_then(|()| fs::rename(&temp, path).map_err(|e| e.to_string()));
     let _ = fs::remove_file(&temp);
     result
+}
+
+/// Moves a rendered file to its destination, falling back to an atomic private copy when `from`
+/// and `to` live on different filesystems (e.g. a tmpfs runtime directory and a user's folder).
+pub(crate) fn move_file(from: &Path, to: &Path) -> Result<(), String> {
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            let parent = to.parent().ok_or("Missing directory")?;
+            let temp = parent.join(format!(".{}.tmp", Uuid::new_v4().simple()));
+            let result = (|| -> Result<(), String> {
+                let mut source = fs::File::open(from).map_err(|e| e.to_string())?;
+                let mut options = fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                let mut target = options.open(&temp).map_err(|e| e.to_string())?;
+                std::io::copy(&mut source, &mut target).map_err(|e| e.to_string())?;
+                target.sync_all().map_err(|e| e.to_string())?;
+                drop(target);
+                fs::rename(&temp, to).map_err(|e| e.to_string())
+            })();
+            if result.is_err() {
+                let _ = fs::remove_file(&temp);
+            } else {
+                let _ = fs::remove_file(from);
+            }
+            result
+        }
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// The host used while a draft lives in this process: renders here, keeps new images in one folder
@@ -2028,5 +2060,33 @@ mod narration_tests {
             "{:?}",
             timing.cues[0]
         );
+    }
+
+    #[test]
+    fn move_file_moves_within_directory_and_across_filesystems() {
+        let dir = std::env::temp_dir().join(format!("crtalo-move-test-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("from.svg");
+        let dst = dir.join("to.svg");
+        write_private(&src, b"<svg/>").unwrap();
+        move_file(&src, &dst).unwrap();
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).unwrap(), b"<svg/>");
+
+        let other_dir = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!("crtalo-move-test-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&other_dir).unwrap();
+        let cross_src = crate::paths::runtime_base()
+            .join(format!("crtalo-move-src-{}.svg", Uuid::new_v4().simple()));
+        let cross_dst = other_dir.join("out.svg");
+        write_private(&cross_src, b"<svg>cross</svg>").unwrap();
+        move_file(&cross_src, &cross_dst).unwrap();
+        assert!(!cross_src.exists());
+        assert_eq!(fs::read(&cross_dst).unwrap(), b"<svg>cross</svg>");
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&other_dir);
     }
 }
