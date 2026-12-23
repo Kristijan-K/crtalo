@@ -9,7 +9,7 @@
 use super::args::{Object, Problems, arguments, at, closest};
 use super::geometry::{self, Rect};
 use super::{Draft, colour};
-use crate::scene::{Dash, Element, Font, KINDS, Route};
+use crate::scene::{Dash, EffectKind, Element, Font, KINDS, Route};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -132,6 +132,10 @@ pub struct Filters {
     related_to: Option<String>,
     /// Whether the element's connector has an animated flow.
     has_flow: Option<bool>,
+    /// Whether the element has an attached visual effect.
+    has_effect: Option<bool>,
+    /// Match elements with a specific effect kind.
+    effect_kind: Option<EffectKind>,
 }
 
 /// One parsed query: its filters and its paging, each paging field only when the caller gave it.
@@ -161,6 +165,8 @@ const QUERY_FIELDS: &[super::args::Field] = &[
     ("bound", &[]),
     ("related_to", &["relatedTo", "related"]),
     ("has_flow", &["flow"]),
+    ("has_effect", &["effect"]),
+    ("effect_kind", &["effectKind"]),
     ("offset", &[]),
     ("limit", &["count", "page_size"]),
     ("projection", &["format"]),
@@ -288,6 +294,9 @@ pub fn parse(value: &Value, path: &str, problems: &mut Problems) -> QuerySpec {
     filters.bound = call.flag("bound", problems);
     filters.related_to = call.id("related_to", problems);
     filters.has_flow = call.flag("has_flow", problems);
+    filters.has_effect = call.flag("has_effect", problems);
+    filters.effect_kind =
+        call.one_of("effect_kind", EffectKind::NAMES, EffectKind::parse, &[], problems);
     let offset = call
         .integer("offset", 0..=u64::MAX, problems)
         .map(|n| n as usize);
@@ -517,6 +526,16 @@ fn matches(ctx: &Context, index: usize, e: &Element, f: &Filters) -> bool {
     {
         return false;
     }
+    if let Some(want) = f.has_effect
+        && e.style.effect.is_some() != want
+    {
+        return false;
+    }
+    if let Some(kind) = f.effect_kind
+        && e.style.effect.as_ref().map(|eff| eff.kind) != Some(kind)
+    {
+        return false;
+    }
     if let Some(id) = &f.related_to {
         let parent_of_target = ctx
             .by_id
@@ -618,6 +637,9 @@ pub fn brief(ctx: &Context, index: usize, e: &Element) -> Value {
     }
     if let Some(flow) = &e.style.flow {
         value["flow"] = serde_json::to_value(flow).unwrap_or(Value::Null);
+    }
+    if let Some(effect) = &e.style.effect {
+        value["effect"] = serde_json::to_value(effect).unwrap_or(Value::Null);
     }
     if e.locked {
         value["locked"] = json!(true);

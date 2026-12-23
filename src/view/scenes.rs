@@ -530,10 +530,10 @@ fn scene_row(
         let open = id.clone();
         card = card.child(
             row().w_full().child(
-                button(p, "Flows in this scene…", false)
+                button(p, "Flows & effects in this scene…", false)
                     .key(format!("scene-flows-{n}"))
-                    .label("Flows in this scene…")
-                    .help("Choose which flowing connectors run on this slide")
+                    .label("Flows & effects in this scene…")
+                    .help("Choose which flowing connectors and element effects run on this slide")
                     .on_press(move |s: &mut AppState| s.open_scene_flows(&open)),
             ),
         );

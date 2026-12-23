@@ -2000,7 +2000,7 @@ fn presentation_settings_show_a_scene_notes_field_and_save_it() {
     let mut e = scene_at("s", 1, 0.0, 0.0, 300.0, 200.0);
     e.scene.as_mut().unwrap().notes = Some("Opening".into());
     s.store.document.elements.push(e);
-    let mut rt = rt_sized(s, 1440.0, 900.0);
+    let mut rt = rt_sized(s, 1440.0, 1600.0);
     click(&mut rt, "scene-notes-1");
     assert!(has(&rt, "presentation-settings-dialog"));
     assert!(has(&rt, "presentation-notes-input"));

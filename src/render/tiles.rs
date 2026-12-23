@@ -2934,6 +2934,63 @@ mod scene_cache_tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn tier_a_effects_never_change_tile_keys_over_time() {
+        let mut doc = Document::default();
+        let mut r = Element::new("rect", 40.0, 40.0);
+        r.id = "glow-rect".into();
+        r.w = 120.0;
+        r.h = 80.0;
+        r.style.effect = Some(crate::scene::Effect {
+            kind: crate::scene::EffectKind::Glow,
+            ..crate::scene::Effect::default()
+        });
+        doc.elements.push(r);
+
+        let assets = Assets::in_memory();
+        let viewport = Viewport::default();
+        let size = [800.0, 600.0];
+        let none = HashSet::new();
+        let source = TileSource::new();
+
+        let mut selected = HashSet::new();
+        selected.insert("glow-rect".to_owned());
+
+        let mut ctx0 = RenderContext::new(&viewport, size, false, &assets);
+        ctx0.flow = Some(crate::render::FlowFrame {
+            seconds: 0.0,
+            clock: crate::flow::FlowClock::Always,
+            effect_clock: Some(crate::effects::EffectClock::Editor {
+                selected: &selected,
+            }),
+            highlights: &[],
+            triggered_flows: None,
+        });
+        source.sync_content_with_key(&doc, &ctx0, 1.0, 1.0, &none, &viewport, size, Some(1));
+        let gen0 = source.content_gen();
+        let key0 = source.state.borrow().last_sync_key;
+
+        for t in [0.25_f32, 0.75, 1.5, 4.2, 12.8] {
+            let mut ctx = RenderContext::new(&viewport, size, false, &assets);
+            ctx.flow = Some(crate::render::FlowFrame {
+                seconds: t,
+                clock: crate::flow::FlowClock::Always,
+                effect_clock: Some(crate::effects::EffectClock::Editor {
+                    selected: &selected,
+                }),
+                highlights: &[],
+                triggered_flows: None,
+            });
+            source.sync_content_with_key(&doc, &ctx, 1.0, 1.0, &none, &viewport, size, Some(1));
+            assert_eq!(source.content_gen(), gen0, "tile content_gen changed at t={t}");
+            assert_eq!(
+                source.state.borrow().last_sync_key,
+                key0,
+                "tile sync_key changed at t={t}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

@@ -401,6 +401,11 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         crate::scene::FlowLook::Dashes => "Dashes",
                         crate::scene::FlowLook::Comet => "Comet",
                         crate::scene::FlowLook::Pulse => "Pulse",
+                        crate::scene::FlowLook::Surge => "Surge",
+                        crate::scene::FlowLook::Beam => "Beam",
+                        crate::scene::FlowLook::Chevrons => "Chevrons",
+                        crate::scene::FlowLook::Tracer => "Tracer",
+                        crate::scene::FlowLook::Glow => "Glow",
                     };
                     let state = if flow.scenes.is_empty() {
                         "runs in every scene"
@@ -417,11 +422,43 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     Some((e.id.clone(), name, member, detail))
                 })
                 .collect();
+            let effects: Vec<(String, String, bool, String)> = s
+                .store
+                .document
+                .elements
+                .iter()
+                .filter(|e| !e.hidden && e.kind != "scene" && e.style.effect.is_some())
+                .filter_map(|e| {
+                    let effect = e.style.effect.as_ref()?;
+                    let name = e
+                        .label
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|label| !label.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| e.id.clone());
+                    let member = s.effect_runs_in_scene(&e.id, &scene_id);
+                    let kind = effect.kind.name();
+                    let state = if effect.scenes.is_empty() {
+                        "runs in every scene"
+                    } else if member {
+                        "runs in this scene"
+                    } else {
+                        "not in this scene"
+                    };
+                    let detail = if effect.delay > 0.0 {
+                        format!("Effect: {kind} · {state} · {:.1}s delay", effect.delay)
+                    } else {
+                        format!("Effect: {kind} · {state}")
+                    };
+                    Some((e.id.clone(), name, member, detail))
+                })
+                .collect();
             let mut list = col().gap(6.0).w_full();
-            if flows.is_empty() {
+            if flows.is_empty() && effects.is_empty() {
                 list = list.child(super::muted_wrap(
                     p,
-                    "No connectors have flow yet. Select a line or arrow, open More in the style panel and choose a look under FLOW.",
+                    "No connectors have flow or elements have effects yet. Open More in the style panel and choose a look under FLOW or EFFECT.",
                 ));
             }
             for (i, (id, name, member, detail)) in flows.into_iter().enumerate() {
@@ -460,11 +497,47 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         ),
                 );
             }
-            body.child(small(p, "CONNECTOR FLOW"))
-                .child(title(p, format!("Flows in {scene_name}")))
+            for (i, (id, name, member, detail)) in effects.into_iter().enumerate() {
+                let toggle_id = id.clone();
+                let scene_for_toggle = scene_id.clone();
+                list = list.child(
+                    row()
+                        .key(format!("scene-effect-row-{i}"))
+                        .w_full()
+                        .gap(8.0)
+                        .items_center()
+                        .px(8.0)
+                        .py(6.0)
+                        .radius(6.0)
+                        .fill(p.wash.alpha(0.6))
+                        .child(
+                            button(p, if member { "✓" } else { "—" }, member)
+                                .key(format!("scene-effect-toggle-{id}"))
+                                .label(format!("{name} effect in this scene"))
+                                .help(if member {
+                                    "Exclude this element's effect from this scene"
+                                } else {
+                                    "Run this element's effect in this scene"
+                                })
+                                .on_press(move |s: &mut AppState| {
+                                    s.toggle_effect_in_scene(&toggle_id, &scene_for_toggle);
+                                }),
+                        )
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(1.0)
+                                .child(text(name).font(p.font_body()).color(p.ink).truncate())
+                                .child(small(p, detail)),
+                        ),
+                );
+            }
+            body.child(small(p, "FLOWS & EFFECTS"))
+                .child(title(p, format!("Flows & effects in {scene_name}")))
                 .child(super::muted_wrap(
                     p,
-                    "Choose which flowing connectors run while this scene is on screen. A flow with no scenes chosen runs in every scene; unticking one here makes its scene list explicit.",
+                    "Choose which flowing connectors and element effects run while this scene is on screen. An empty scene list runs in every scene; unticking one here makes its scene list explicit.",
                 ))
                 .child(scroll_body("scene-flows-scroll", list))
                 .child(
@@ -1177,7 +1250,7 @@ fn animate_flow_row(s: &AppState, p: &Palette) -> El {
                 .gap(2.0)
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text("Animate connector flow").font(p.font_body()).color(p.ink))
+                .child(text("Animate flows & effects").font(p.font_body()).color(p.ink))
                 .child(super::muted_wrap(
                     p,
                     "On by default. Particles move along connectors in the editor and presentations. Turn off to keep them still. Saves at once.",
@@ -1186,7 +1259,7 @@ fn animate_flow_row(s: &AppState, p: &Palette) -> El {
         .child(
             button(p, if on { "On" } else { "Off" }, on)
                 .key("settings-animate-flow")
-                .label("Animate connector flow")
+                .label("Animate flows & effects")
                 .help("Toggle connector flow animation; saves immediately")
                 .on_press(|s: &mut AppState| s.toggle_animate_flow()),
         )

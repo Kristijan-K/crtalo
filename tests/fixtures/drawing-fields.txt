@@ -96,6 +96,15 @@ elements[].style.bold baseline
 elements[].style.clearance connector-smart-grid
 elements[].style.corner_radius baseline
 elements[].style.dash baseline
+elements[].style.effect baseline
+elements[].style.effect.color baseline
+elements[].style.effect.delay baseline
+elements[].style.effect.end_color baseline
+elements[].style.effect.intensity baseline
+elements[].style.effect.kind baseline
+elements[].style.effect.scenes baseline
+elements[].style.effect.speed baseline
+elements[].style.effect.trigger baseline
 elements[].style.fill baseline
 elements[].style.fill_angle baseline
 elements[].style.fill_style baseline
@@ -103,11 +112,13 @@ elements[].style.flow baseline
 elements[].style.flow.color baseline
 elements[].style.flow.delay baseline
 elements[].style.flow.direction baseline
+elements[].style.flow.end_color baseline
 elements[].style.flow.look baseline
 elements[].style.flow.scenes baseline
 elements[].style.flow.size baseline
 elements[].style.flow.spacing baseline
 elements[].style.flow.speed baseline
+elements[].style.flow.width_pulse baseline
 elements[].style.font baseline
 elements[].style.font_size baseline
 elements[].style.italic baseline
@@ -144,6 +155,7 @@ meta.narration.tail baseline
 meta.narration.voice baseline
 meta.slides scene-slides
 meta.slides.auto_advance scene-slides
+meta.slides.click_highlight baseline
 meta.slides.loop scene-slides
 meta.slides.show_for scene-slides
 meta.palette baseline

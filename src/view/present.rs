@@ -2,14 +2,14 @@
 //! auto-hiding presenter HUD, and the replay's and hidden-bar hints. The matte is drawn with
 //! `canvas`, so it is purely visual and never blocks a click or a drag from reaching the drawing.
 use super::{Palette, button, panel, small};
-use crate::app::{AppState, HudClock, Modal};
-use crate::scene::PresentControls;
+use crate::app::{AppState, HudClock, Modal, click_highlight_button_label};
+use crate::scene::{ClickHighlight, PresentControls};
 use rune::tok::type_;
 use rune::{Color, El, Shape, canvas, col, el, row, text};
 use std::time::Instant;
 
 /// The HUD's widest width, height, and how far its bottom sits above the window's bottom edge.
-const HUD_WIDTH: f32 = 720.0;
+const HUD_WIDTH: f32 = 820.0;
 /// The Pages bar holds only the slide navigation and the cycle button, so it is narrower.
 const PAGES_WIDTH: f32 = 340.0;
 /// The width of the "Presenter bar hidden" hint's panel.
@@ -138,6 +138,7 @@ fn full_bar(
     count: usize,
     counter: String,
     clock: HudClock,
+    click_mode: ClickHighlight,
     alpha: f32,
 ) -> El {
     let playing = clock.auto_advance && !clock.paused && !clock.ended;
@@ -239,6 +240,17 @@ fn full_bar(
             )
             .on_press(|s: &mut AppState| s.replay_slide()),
         )
+        .child(
+            hud_button(
+                p,
+                click_highlight_button_label(click_mode),
+                "present-click-highlight",
+                click_mode != ClickHighlight::Off,
+                true,
+                "Cycle click highlight mode: Pulse, Glow, Pin, Off (C; Shift+C clears)",
+            )
+            .on_press(|s: &mut AppState| s.cycle_click_highlight()),
+        )
         .child(cycle_button(p, PresentControls::Full))
         .child(
             hud_button(
@@ -318,6 +330,8 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
             hud_y,
             1.0,
         ));
+    } else if let Some(toast) = s.click_toast(now) {
+        root = root.child(hint(p, "present-click-toast", toast, w, hud_y, 1.0));
     }
     // The hidden bar's hint sits where the bar was, on a small panel of its own so it reads over
     // any slide. A replay's own hint takes that place while the replay is open.
@@ -385,10 +399,11 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
         show_notes: false,
         has_notes: false,
     });
+    let click_mode = s.current_click_highlight();
     let bar = if pages {
         pages_bar(p, index, count, counter, alpha)
     } else {
-        full_bar(p, index, count, counter, clock, alpha)
+        full_bar(p, index, count, counter, clock, click_mode, alpha)
     };
     // A thin strip along the HUD's foot shows how much of the slide's time is left. It is part of
     // the HUD, so it is drawn only while the HUD is, and never keeps the window busy by itself.

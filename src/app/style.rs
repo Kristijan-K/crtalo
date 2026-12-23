@@ -3,8 +3,9 @@
 use super::AppState;
 use super::command::{Defaults, Tool};
 use crate::scene::{
-    Align, Arrowhead, Author, Brush, ConnectorExtras, Dash, Element, FillStyle, Flow,
-    FlowDirection, FlowLook, Font, Hand, LineJump, Relation, Route, Style,
+    Align, Arrowhead, Author, Brush, ConnectorExtras, Dash, Effect, EffectKind, EffectTrigger,
+    Element, FillStyle, Flow, FlowDirection, FlowLook, Font, Hand, LineJump, Relation, Route,
+    Style,
 };
 use rune::{Phase, TextEdit};
 
@@ -524,6 +525,47 @@ impl AppState {
         self.sync_hex();
     }
 
+    /// Sets the optional end colour of an existing flow for a start-to-end gradient.
+    /// `None` (or `"auto"` / `"same"`) clears the override.
+    pub fn set_flow_end_color(&mut self, color: Option<String>) {
+        let color = color.filter(|c| !matches!(c.as_str(), "" | "auto" | "same"));
+        self.apply_connectors(
+            {
+                let color = color.clone();
+                move |e| {
+                    if let Some(flow) = &mut e.style.flow {
+                        flow.end_color = color.clone();
+                    }
+                }
+            },
+            move |d| {
+                if let Some(flow) = &mut d.flow {
+                    flow.end_color = color;
+                }
+            },
+        );
+    }
+
+    /// Sets the width-pulse amplitude (0.0..=1.0) of an existing flow.
+    pub fn set_flow_width_pulse(&mut self, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        let value = value.clamp(0.0, 1.0);
+        self.apply_connectors(
+            move |e| {
+                if let Some(flow) = &mut e.style.flow {
+                    flow.width_pulse = value;
+                }
+            },
+            move |d| {
+                if let Some(flow) = &mut d.flow {
+                    flow.width_pulse = value;
+                }
+            },
+        );
+    }
+
     /// Gives each selected connector that has no flow the default flow, as one undo step.
     pub fn add_flow_to_selected_connectors(&mut self) {
         if self.selected.is_empty() {
@@ -534,6 +576,238 @@ impl AppState {
         for e in &mut next.elements {
             if self.selected.contains(&e.id) && is_connector(e) && e.style.flow.is_none() {
                 e.style.flow = Some(Flow::default());
+                e.author.get_or_insert(Author::User);
+                any = true;
+            }
+        }
+        if any {
+            self.commit(next);
+        }
+    }
+
+    /// Applies a change to `style.effect` on every selected non-scene element, or to `defaults`.
+    fn apply_effect(
+        &mut self,
+        change: impl Fn(&mut Element),
+        default: impl FnOnce(&mut Defaults),
+    ) {
+        if self.selected.is_empty() {
+            default(&mut self.defaults);
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let mut any = false;
+        for e in &mut next.elements {
+            if self.selected.contains(&e.id) && e.kind != "scene" && !e.locked {
+                change(e);
+                e.author.get_or_insert(Author::User);
+                any = true;
+            }
+        }
+        if any {
+            self.commit(next);
+        }
+    }
+
+    /// A style.effect value across selected non-scene elements, or `default` when nothing is selected.
+    pub fn effect_style_value<T: PartialEq>(
+        &self,
+        get: impl Fn(&Style) -> T,
+        default: T,
+    ) -> Mixed<T> {
+        if self.selected.is_empty() {
+            return Mixed::Value(default);
+        }
+        mixed(
+            self.store
+                .document
+                .elements
+                .iter()
+                .filter(|e| self.selected.contains(&e.id) && e.kind != "scene")
+                .map(|e| get(&e.style)),
+            default,
+        )
+    }
+
+    /// Updates an effect slider across selected non-scene elements, coalescing a drag into one undo step.
+    pub fn effect_style_slider(
+        &mut self,
+        phase: Phase,
+        change: impl Fn(&mut Style),
+        default: impl FnOnce(&mut Defaults),
+    ) {
+        if self.selected.is_empty() {
+            default(&mut self.defaults);
+            return;
+        }
+        match phase {
+            Phase::Down => {
+                if self.style_drag.is_none() {
+                    self.style_drag = Some(self.store.document.clone());
+                }
+                for e in &mut self.store.document.elements {
+                    if self.selected.contains(&e.id) && e.kind != "scene" && !e.locked {
+                        change(&mut e.style);
+                    }
+                }
+            }
+            Phase::Move => {
+                for e in &mut self.store.document.elements {
+                    if self.selected.contains(&e.id) && e.kind != "scene" && !e.locked {
+                        change(&mut e.style);
+                    }
+                }
+            }
+            Phase::Up => {
+                for e in &mut self.store.document.elements {
+                    if self.selected.contains(&e.id) && e.kind != "scene" && !e.locked {
+                        change(&mut e.style);
+                        e.author.get_or_insert(Author::User);
+                    }
+                }
+                if let Some(before) = self.style_drag.take() {
+                    let after = self.store.document.clone();
+                    self.store.document = before;
+                    if after != self.store.document {
+                        self.commit(after);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sets the effect kind on selected non-scene elements (or defaults). `None` clears the effect.
+    pub fn set_effect_kind(&mut self, kind: Option<EffectKind>) {
+        self.apply_effect(
+            move |e| match kind {
+                Some(kind) => {
+                    let effect = e.style.effect.get_or_insert_with(Effect::default);
+                    effect.kind = kind;
+                }
+                None => e.style.effect = None,
+            },
+            move |d| match kind {
+                Some(kind) => {
+                    let effect = d.effect.get_or_insert_with(Effect::default);
+                    effect.kind = kind;
+                }
+                None => d.effect = None,
+            },
+        );
+    }
+
+    /// Sets the trigger of an existing effect on selected non-scene elements (or defaults).
+    pub fn set_effect_trigger(&mut self, trigger: EffectTrigger) {
+        self.apply_effect(
+            move |e| {
+                if let Some(effect) = &mut e.style.effect {
+                    effect.trigger = trigger;
+                }
+            },
+            move |d| {
+                if let Some(effect) = &mut d.effect {
+                    effect.trigger = trigger;
+                }
+            },
+        );
+    }
+
+    /// Sets the speed multiplier (0.1..=5.0) of an existing effect.
+    pub fn set_effect_speed(&mut self, speed: f32) {
+        if !speed.is_finite() {
+            return;
+        }
+        let speed = speed.clamp(0.1, 5.0);
+        self.apply_effect(
+            move |e| {
+                if let Some(effect) = &mut e.style.effect {
+                    effect.speed = speed;
+                }
+            },
+            move |d| {
+                if let Some(effect) = &mut d.effect {
+                    effect.speed = speed;
+                }
+            },
+        );
+    }
+
+    /// Sets the visual intensity (0.1..=2.0) of an existing effect.
+    pub fn set_effect_intensity(&mut self, intensity: f32) {
+        if !intensity.is_finite() {
+            return;
+        }
+        let intensity = intensity.clamp(0.1, 2.0);
+        self.apply_effect(
+            move |e| {
+                if let Some(effect) = &mut e.style.effect {
+                    effect.intensity = intensity;
+                }
+            },
+            move |d| {
+                if let Some(effect) = &mut d.effect {
+                    effect.intensity = intensity;
+                }
+            },
+        );
+    }
+
+    /// Sets the colour of an existing effect. `None` (or `"auto"`) clears the override.
+    pub fn set_effect_color(&mut self, color: Option<String>) {
+        let color = color.filter(|c| !matches!(c.as_str(), "" | "auto"));
+        self.apply_effect(
+            {
+                let color = color.clone();
+                move |e| {
+                    if let Some(effect) = &mut e.style.effect {
+                        effect.color = color.clone();
+                    }
+                }
+            },
+            move |d| {
+                if let Some(effect) = &mut d.effect {
+                    effect.color = color;
+                }
+            },
+        );
+    }
+
+    /// Sets the optional end colour of an existing effect (for Orbit/Vortex/Glow gradients).
+    pub fn set_effect_end_color(&mut self, color: Option<String>) {
+        let color = color.filter(|c| !matches!(c.as_str(), "" | "auto" | "same"));
+        self.apply_effect(
+            {
+                let color = color.clone();
+                move |e| {
+                    if let Some(effect) = &mut e.style.effect {
+                        effect.end_color = color.clone();
+                    }
+                }
+            },
+            move |d| {
+                if let Some(effect) = &mut d.effect {
+                    effect.end_color = color;
+                }
+            },
+        );
+    }
+
+    /// Clears `style.effect` from all selected non-scene elements.
+    pub fn clear_effect(&mut self) {
+        self.set_effect_kind(None);
+    }
+
+    /// Attaches an effect of `kind` to every selected non-scene element as one undo step.
+    pub fn add_effect_to_selected(&mut self, kind: EffectKind) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let mut any = false;
+        for e in &mut next.elements {
+            if self.selected.contains(&e.id) && e.kind != "scene" && !e.locked {
+                let effect = e.style.effect.get_or_insert_with(Effect::default);
+                effect.kind = kind;
                 e.author.get_or_insert(Author::User);
                 any = true;
             }

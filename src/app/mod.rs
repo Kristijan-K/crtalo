@@ -47,7 +47,7 @@ pub(crate) mod paste_route;
 mod present;
 pub(crate) mod presentation_motion;
 pub mod projects;
-pub use present::{HudClock, present_fit, slide_list};
+pub use present::{HudClock, click_highlight_button_label, present_fit, slide_list};
 #[cfg(test)]
 pub(crate) mod merge_tests;
 pub(crate) mod recovery;
@@ -111,7 +111,7 @@ use gesture::Gesture;
 use headless::Headless;
 use rune::{TextEdit, Tx};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -260,15 +260,47 @@ pub(crate) struct FlowCache {
     pub items: Vec<FlowCacheItem>,
 }
 
+/// One element with an attached `Style.effect` prepared for the editor overlay or live layer.
+#[derive(Clone, Debug)]
+pub(crate) struct EffectCacheItem {
+    pub id: String,
+    pub geom: crate::effects::EffectGeometry,
+    pub effect: crate::scene::Effect,
+    pub stroke: String,
+    pub stroke_width: f32,
+    pub opacity: f32,
+    /// World-space `[left, top, right, bottom]` padded for effect halos / motion.
+    pub bounds: [f32; 4],
+}
+
+/// Reference to an incoming flowing connector targeting an element with `EffectTrigger::Arrival`.
+#[derive(Clone, Debug)]
+pub(crate) struct IncomingFlowRef {
+    pub id: String,
+    pub path_len: f32,
+    pub flow: Flow,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EffectCache {
+    pub revision: u64,
+    pub overlay_items: Vec<EffectCacheItem>,
+    pub live_items: Vec<EffectCacheItem>,
+    pub incoming_map: HashMap<String, Vec<IncomingFlowRef>>,
+}
+
 /// Boxed per-window flow state, keeping `AppState` small for deep test frames.
 pub(crate) struct FlowState {
     pub cache: RefCell<FlowCache>,
+    pub effect_cache: RefCell<EffectCache>,
+    pub effect_selected: HashSet<String>,
     pub clock_start: Instant,
     pub last_activity: Instant,
     /// Editor flow seconds frozen while the setting is off; cleared when it comes back on.
     pub frozen_seconds: Cell<Option<f32>>,
     pub opacity: rune::Live<f32>,
     pub warned: bool,
+    pub live_warned: bool,
     /// Whether the editor window currently has focus. Gates steady 30 Hz flow animation ticks.
     pub window_focused: bool,
     /// Cached smart-elbow segment handles for the current selection, keyed on `store.cache_key()`
@@ -281,11 +313,14 @@ impl Default for FlowState {
     fn default() -> Self {
         Self {
             cache: RefCell::new(FlowCache::default()),
+            effect_cache: RefCell::new(EffectCache::default()),
+            effect_selected: HashSet::new(),
             clock_start: Instant::now(),
             last_activity: Instant::now(),
             frozen_seconds: Cell::new(None),
             opacity: rune::Live::new(1.0),
             warned: false,
+            live_warned: false,
             window_focused: true,
             segment_handles_cache: RefCell::new(None),
         }
@@ -296,6 +331,10 @@ impl Default for FlowState {
 const FLOW_IDLE: Duration = Duration::from_secs(60);
 /// The most flowing connectors one editor frame draws.
 pub(crate) const FLOW_FRAME_CAP: usize = 300;
+/// The most Tier-A overlay element effects one editor frame draws.
+pub(crate) const EFFECT_OVERLAY_CAP: usize = 300;
+/// The most Tier-B live-excluded element effects one editor frame animates.
+pub(crate) const EFFECT_LIVE_CAP: usize = 64;
 
 /// A headless document replay: the source drawing, the prepared plan, the optional scene plan and
 /// the frame time `poll` last drew. See `replay_frame` and `replay_flow_frame`.
@@ -685,6 +724,12 @@ fn fits_opened_drawings(snapshot_only: bool, canvas_only: bool, headless_run: bo
 fn arg_value(flag: &str) -> Option<String> {
     let args: Vec<_> = std::env::args().collect();
     args.windows(2).find(|a| a[0] == flag).map(|a| a[1].clone())
+}
+
+/// Static empty click map for replays where interactive clicks do not happen.
+pub(super) fn empty_clicked_at() -> &'static HashMap<String, f32> {
+    static EMPTY: std::sync::OnceLock<HashMap<String, f32>> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(HashMap::new)
 }
 
 impl AppState {
@@ -1553,13 +1598,114 @@ impl AppState {
         *self.flow.cache.borrow_mut() = FlowCache { revision, items };
     }
 
-    /// Whether any cached flowing connector's padded bounds meet the editor viewport.
-    pub(crate) fn flow_in_view(&self) -> bool {
-        self.ensure_flow_cache();
-        let cache = self.flow.cache.borrow();
-        if cache.items.is_empty() {
-            return false;
+    /// Rebuilds the cached element-effect lists when `store.cache_key()` changes.
+    pub(crate) fn ensure_effect_cache(&self) {
+        let revision = self.store.cache_key();
+        if self.flow.effect_cache.borrow().revision == revision {
+            return;
         }
+        let document = &self.store.document;
+        let index = crate::geometry::Index::new(document);
+        let mut overlay_items = Vec::new();
+        let mut live_items = Vec::new();
+        let mut incoming_map: HashMap<String, Vec<IncomingFlowRef>> = HashMap::new();
+
+        for e in &document.elements {
+            if e.hidden || e.kind == "scene" {
+                continue;
+            }
+            if crate::geometry::is_connector(e)
+                && let Some(flow) = e.style.flow.as_ref()
+            {
+                let path = crate::render::connector_flow_path(&index, e);
+                if path.length > 0.0 && path.length.is_finite() {
+                    if let Some(bindings) = e.bindings.as_ref() {
+                        if let Some(end_id) = bindings.end_id.as_deref()
+                            && matches!(
+                                flow.direction,
+                                crate::scene::FlowDirection::Forward
+                                    | crate::scene::FlowDirection::Both
+                            )
+                        {
+                            incoming_map
+                                .entry(end_id.to_owned())
+                                .or_default()
+                                .push(IncomingFlowRef {
+                                    id: e.id.clone(),
+                                    path_len: path.length,
+                                    flow: flow.clone(),
+                                });
+                        }
+                        if let Some(start_id) = bindings.start_id.as_deref()
+                            && matches!(
+                                flow.direction,
+                                crate::scene::FlowDirection::Reverse
+                                    | crate::scene::FlowDirection::Both
+                            )
+                        {
+                            incoming_map
+                                .entry(start_id.to_owned())
+                                .or_default()
+                                .push(IncomingFlowRef {
+                                    id: e.id.clone(),
+                                    path_len: path.length,
+                                    flow: flow.clone(),
+                                });
+                        }
+                    }
+                }
+            }
+            let Some(effect) = e.style.effect.clone() else {
+                continue;
+            };
+            let geom = crate::effects::EffectGeometry::for_element(&index, e);
+            let width = if e.style.stroke_width.is_finite() {
+                e.style.stroke_width.max(0.0)
+            } else {
+                2.0
+            };
+            let intensity = if effect.intensity.is_finite() {
+                effect.intensity.clamp(0.1, 2.0)
+            } else {
+                1.0
+            };
+            let pad = (24.0 * intensity + width * 2.0 + 6.0).max(8.0);
+            let bounds = [
+                geom.bounds[0] - pad,
+                geom.bounds[1] - pad,
+                geom.bounds[2] + pad,
+                geom.bounds[3] + pad,
+            ];
+            if !bounds.iter().all(|v| v.is_finite())
+                || bounds[2] < bounds[0]
+                || bounds[3] < bounds[1]
+            {
+                continue;
+            }
+            let item = EffectCacheItem {
+                id: e.id.clone(),
+                geom,
+                effect,
+                stroke: e.style.stroke.clone(),
+                stroke_width: width,
+                opacity: e.style.opacity,
+                bounds,
+            };
+            if item.effect.kind.is_tier_b() {
+                live_items.push(item);
+            } else {
+                overlay_items.push(item);
+            }
+        }
+        *self.flow.effect_cache.borrow_mut() = EffectCache {
+            revision,
+            overlay_items,
+            live_items,
+            incoming_map,
+        };
+    }
+
+    fn editor_visible_world_bounds(&self) -> [f32; 4] {
         let viewport = &self.store.document.viewport;
         let zoom = if viewport.zoom.is_finite() && viewport.zoom > 0.0 {
             viewport.zoom
@@ -1567,26 +1713,104 @@ impl AppState {
             1.0
         };
         let size = [self.canvas_size[0].max(1.0), self.canvas_size[1].max(1.0)];
-        let visible = [
+        [
             -viewport.pan_x / zoom,
             -viewport.pan_y / zoom,
             (size[0] - viewport.pan_x) / zoom,
             (size[1] - viewport.pan_y) / zoom,
-        ];
-        cache.items.iter().any(|item| {
-            item.bounds[2] >= visible[0]
-                && item.bounds[0] <= visible[2]
-                && item.bounds[3] >= visible[1]
-                && item.bounds[1] <= visible[3]
-        })
+        ]
+    }
+
+    fn bounds_intersect(a: [f32; 4], b: [f32; 4]) -> bool {
+        a[2] >= b[0] && a[0] <= b[2] && a[3] >= b[1] && a[1] <= b[3]
+    }
+
+    /// Whether any cached flowing connector's padded bounds meet the editor viewport.
+    pub(crate) fn flow_in_view(&self) -> bool {
+        self.ensure_flow_cache();
+        let cache = self.flow.cache.borrow();
+        if cache.items.is_empty() {
+            return false;
+        }
+        let visible = self.editor_visible_world_bounds();
+        cache
+            .items
+            .iter()
+            .any(|item| Self::bounds_intersect(item.bounds, visible))
+    }
+
+    /// Whether any cached Tier-A overlay or Tier-B live element effect meets the editor viewport.
+    pub(crate) fn effects_in_view(&self) -> (bool, bool) {
+        self.ensure_effect_cache();
+        let cache = self.flow.effect_cache.borrow();
+        if cache.overlay_items.is_empty() && cache.live_items.is_empty() {
+            return (false, false);
+        }
+        let visible = self.editor_visible_world_bounds();
+        let overlay = cache
+            .overlay_items
+            .iter()
+            .any(|item| Self::bounds_intersect(item.bounds, visible));
+        let live = cache
+            .live_items
+            .iter()
+            .any(|item| Self::bounds_intersect(item.bounds, visible));
+        (overlay, live)
+    }
+
+    /// Visible Tier-B element IDs (capped at `EFFECT_LIVE_CAP`) that should be excluded from
+    /// static tiles and drawn on the live overlay while editor animation is active.
+    pub(crate) fn live_effect_excludes(&self) -> HashSet<String> {
+        let mut out = HashSet::new();
+        if !self.tiled_view()
+            || !self.settings.animate_flow
+            || !self.flow.window_focused
+            || self.presenting()
+            || self.gesture.is_some()
+            || self.is_moving_or_panning()
+            || self.camera.is_zoom_settling()
+            || self.camera.is_pan_draft()
+        {
+            return out;
+        }
+        let now = Instant::now();
+        if now.saturating_duration_since(self.flow.last_activity) >= FLOW_IDLE {
+            return out;
+        }
+        self.ensure_effect_cache();
+        let cache = self.flow.effect_cache.borrow();
+        if cache.live_items.is_empty() {
+            return out;
+        }
+        let visible = self.editor_visible_world_bounds();
+        for item in &cache.live_items {
+            if out.len() >= EFFECT_LIVE_CAP {
+                break;
+            }
+            if Self::bounds_intersect(item.bounds, visible) {
+                out.insert(item.id.clone());
+            }
+        }
+        out
     }
 
     /// The editor frame's animation state: hides the overlay while panning or zooming and
-    /// schedules a 30 fps wake while any flowing connector is in view and the window is active.
-    /// Returns `(active, state_changed)` so steady 30 Hz ticks do not starve idle tile prewarming.
+    /// schedules a 30 fps wake while any flowing connector or element effect is in view and the
+    /// window is active. Returns `(active, state_changed)` so steady 30 Hz ticks do not starve
+    /// idle tile prewarming.
     pub(crate) fn tick_editor_flow_detail(&mut self, now: Instant, tx: &mut Tx) -> (bool, bool) {
+        self.flow.effect_selected.clear();
+        self.flow
+            .effect_selected
+            .extend(self.selected.iter().cloned());
         self.ensure_flow_cache();
-        if self.flow.cache.borrow().items.is_empty() {
+        self.ensure_effect_cache();
+        let flow_empty = self.flow.cache.borrow().items.is_empty();
+        let (effect_overlay_empty, effect_live_len) = {
+            let fx = self.flow.effect_cache.borrow();
+            (fx.overlay_items.is_empty(), fx.live_items.len())
+        };
+        if flow_empty && effect_overlay_empty && effect_live_len == 0 {
             if (self.flow.opacity.get() - 1.0).abs() > 0.001 {
                 self.flow.opacity.set(1.0);
             }
@@ -1607,14 +1831,21 @@ impl AppState {
             self.status = format!("Too many animated connectors; showing {FLOW_FRAME_CAP}");
             warned = true;
         }
+        if effect_live_len > EFFECT_LIVE_CAP && !self.flow.live_warned {
+            self.flow.live_warned = true;
+            self.status = format!("Too many live effects; animating {EFFECT_LIVE_CAP}");
+            warned = true;
+        }
         let idle = now.saturating_duration_since(self.flow.last_activity) >= FLOW_IDLE;
+        let (overlay_in_view, live_in_view) = self.effects_in_view();
+        let any_in_view = self.flow_in_view() || overlay_in_view || live_in_view;
         let active = self.tiled_view()
             && self.flow.window_focused
             && self.settings.animate_flow
             && !idle
             && !moving
             && self.gesture.is_none()
-            && self.flow_in_view();
+            && any_in_view;
         if active {
             tx.wake_after(Duration::from_millis(33));
         }
@@ -1708,29 +1939,49 @@ impl AppState {
             context.flow = Some(crate::render::FlowFrame {
                 seconds: self.editor_flow_seconds(now),
                 clock: crate::flow::FlowClock::Always,
+                effect_clock: Some(crate::effects::EffectClock::Editor {
+                    selected: &self.flow.effect_selected,
+                }),
+                highlights: &[],
+                triggered_flows: None,
             });
         }
         context
     }
 
-    /// The connector-flow clock for a headless document replay, or `None` outside one or when
-    /// `--replay-flow off` turned particles off. The frame time was recorded by `poll`.
+    /// The connector-flow and element-effect clock for a headless document replay, or `None`
+    /// outside one or when `--replay-flow off` (or `--replay-effects off`) turned them off.
+    /// The frame time was recorded by `poll`.
     fn replay_flow_frame(&self) -> Option<crate::render::FlowFrame<'_>> {
         let replay = self.replay.as_ref()?;
         if !self.headless.replay_flow {
             return None;
         }
-        let clock = match &replay.scenes {
-            Some(scene) => crate::flow::FlowClock::Scenes {
-                starts: scene.plan.flow_starts(),
-            },
-            None => crate::flow::FlowClock::Replay {
-                drawn_at: replay.plan.drawn_at(),
-            },
+        let (clock, effect_clock) = match &replay.scenes {
+            Some(scene) => (
+                crate::flow::FlowClock::Scenes {
+                    starts: scene.plan.flow_starts(),
+                },
+                crate::effects::EffectClock::Scenes {
+                    starts: scene.plan.flow_starts(),
+                    clicked_at: empty_clicked_at(),
+                },
+            ),
+            None => (
+                crate::flow::FlowClock::Replay {
+                    drawn_at: replay.plan.drawn_at(),
+                },
+                crate::effects::EffectClock::Replay {
+                    drawn_at: replay.plan.drawn_at(),
+                },
+            ),
         };
         Some(crate::render::FlowFrame {
             seconds: replay.seconds.get(),
             clock,
+            highlights: &[],
+            effect_clock: Some(effect_clock),
+            triggered_flows: None,
         })
     }
 

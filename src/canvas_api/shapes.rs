@@ -7,8 +7,8 @@ use crate::icons::{DEFAULT_STROKE_WIDTH, IconStyle};
 use crate::packs::Registry;
 use crate::render::text::{fit_text_box, height_needed};
 use crate::scene::{
-    Arrowhead, Author, Bindings, ConnectorExtras, Document, Element, FillStyle, Flow,
-    FlowDirection, FlowLook, Font, LineJump, Relation, Route,
+    Arrowhead, Author, Bindings, ConnectorExtras, Document, Effect, EffectKind, EffectTrigger,
+    Element, FillStyle, Flow, FlowDirection, FlowLook, Font, LineJump, Relation, Route,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -63,6 +63,7 @@ const SHAPE: &[Field] = &[
     ("label_at", &[]),
     ("label_box", &[]),
     ("link", &[]),
+    ("effect", &[]),
 ];
 
 const ARROW: &[Field] = &[
@@ -79,6 +80,7 @@ const ARROW: &[Field] = &[
     ("end_label", &["end_text"]),
     ("via", &["points", "waypoints"]),
     ("flow", &[]),
+    ("effect", &[]),
     ("link", &[]),
     ("style", &[]),
 ];
@@ -215,10 +217,48 @@ const FLOW_FIELDS: &[Field] = &[
     ("spacing", &[]),
     ("direction", &["dir"]),
     ("color", &["colour"]),
+    ("end_color", &["endColor", "end_colour"]),
+    ("width_pulse", &["widthPulse"]),
     ("size", &[]),
     ("scenes", &[]),
     ("delay", &[]),
 ];
+
+const EFFECT_FIELDS: &[Field] = &[
+    ("kind", &[]),
+    ("trigger", &[]),
+    ("speed", &[]),
+    ("intensity", &[]),
+    ("color", &["colour"]),
+    ("end_color", &["endColor", "end_colour"]),
+    ("scenes", &[]),
+    ("delay", &[]),
+];
+
+fn read_effect_color(
+    nested: &Object,
+    key: &str,
+    problems: &mut Problems,
+) -> Option<Option<String>> {
+    let color = nested.text(key, 64, problems)?;
+    let trimmed = color.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        return Some(None);
+    }
+    let ok = crate::scene::valid_color(&color)
+        || color
+            .strip_prefix('$')
+            .is_some_and(|name| !name.is_empty() && name.len() <= 64);
+    if ok {
+        Some(Some(color))
+    } else {
+        problems.add(
+            nested.path(key),
+            format!("{color:?} is not a colour; use #rrggbb or a $token"),
+        );
+        None
+    }
+}
 
 /// An arrow's or revise style's `flow`: absent leaves it alone, true gives the defaults, false
 /// removes it, and an object sets its fields. Unknown keys are refused with the list.
@@ -251,24 +291,14 @@ pub(super) fn read_flow(object: &Object, problems: &mut Problems) -> Option<Opti
             ) {
                 flow.direction = direction;
             }
-            if let Some(color) = nested.text("color", 64, problems) {
-                let trimmed = color.trim();
-                if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
-                    flow.color = None;
-                } else {
-                    let ok = crate::scene::valid_color(&color)
-                        || color
-                            .strip_prefix('$')
-                            .is_some_and(|name| !name.is_empty() && name.len() <= 64);
-                    if ok {
-                        flow.color = Some(color);
-                    } else {
-                        problems.add(
-                            nested.path("color"),
-                            format!("{color:?} is not a colour; use #rrggbb or a $token"),
-                        );
-                    }
-                }
+            if let Some(color) = read_effect_color(&nested, "color", problems) {
+                flow.color = color;
+            }
+            if let Some(end_color) = read_effect_color(&nested, "end_color", problems) {
+                flow.end_color = end_color;
+            }
+            if let Some(width_pulse) = nested.number("width_pulse", 0.0..=1.0, problems) {
+                flow.width_pulse = width_pulse;
             }
             if let Some(size) = nested.number("size", 1.0..=6.0, problems) {
                 flow.size = size;
@@ -286,6 +316,64 @@ pub(super) fn read_flow(object: &Object, problems: &mut Problems) -> Option<Opti
                 path,
                 format!(
                     "expected true, false, or an object of flow settings, got {}",
+                    other
+                ),
+            );
+            None
+        }
+    }
+}
+
+/// An element's `effect`: absent leaves it alone, true gives the defaults, false removes it, and
+/// an object sets its fields. Unknown keys are refused with the list.
+pub(super) fn read_effect(object: &Object, problems: &mut Problems) -> Option<Option<Effect>> {
+    let value = object.get("effect")?;
+    let path = object.path("effect");
+    match value {
+        Value::Bool(true) => Some(Some(Effect::default())),
+        Value::Bool(false) => Some(None),
+        Value::Object(_) => {
+            let nested = Object::read(value, &path, EFFECT_FIELDS, problems);
+            let mut effect = Effect::default();
+            if let Some(kind) =
+                nested.one_of("kind", EffectKind::NAMES, EffectKind::parse, &[], problems)
+            {
+                effect.kind = kind;
+            }
+            if let Some(trigger) = nested.one_of(
+                "trigger",
+                EffectTrigger::NAMES,
+                EffectTrigger::parse,
+                &[],
+                problems,
+            ) {
+                effect.trigger = trigger;
+            }
+            if let Some(speed) = nested.number("speed", 0.1..=5.0, problems) {
+                effect.speed = speed;
+            }
+            if let Some(intensity) = nested.number("intensity", 0.1..=2.0, problems) {
+                effect.intensity = intensity;
+            }
+            if let Some(color) = read_effect_color(&nested, "color", problems) {
+                effect.color = color;
+            }
+            if let Some(end_color) = read_effect_color(&nested, "end_color", problems) {
+                effect.end_color = end_color;
+            }
+            if nested.has("scenes") {
+                effect.scenes = nested.strings("scenes", 64, problems);
+            }
+            if let Some(delay) = nested.number("delay", 0.0..=60.0, problems) {
+                effect.delay = delay;
+            }
+            Some(Some(effect))
+        }
+        other => {
+            problems.add(
+                path,
+                format!(
+                    "expected true, false, or an object of effect settings, got {}",
                     other
                 ),
             );
@@ -599,6 +687,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let text_color = object.colour("text_color", &mut problems);
         let radius = object.number("corner_radius", 0.0..=1_000.0, &mut problems);
         let rotation = object.number("rotation", -360.0..=360.0, &mut problems);
+        let effect = read_effect(&object, &mut problems);
         let id = object.id("id", &mut problems);
         if let Some(id) = &id {
             check_taken(id, object.path("id"), &mut fresh, &mut problems);
@@ -867,6 +956,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         e.style.align = align.or(e.style.align);
         e.style.text_color = text_color;
         e.style.corner_radius = radius.unwrap_or(e.style.corner_radius);
+        if let Some(effect) = effect {
+            e.style.effect = effect;
+        }
         e.rotation = rotation.unwrap_or(0.0).rem_euclid(360.0);
         if let Some(parent) = &shape_parent {
             lane_parents.push((e.id.clone(), parent.clone()));
@@ -1077,6 +1169,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let corner_radius = object.number("corner_radius", 0.0..=1_000.0, &mut problems);
         let smart = SmartGridStyle::read(&object, &mut problems);
         let flow = read_flow(&object, &mut problems);
+        let effect = read_effect(&object, &mut problems);
         let head = object.arrowhead("head", &mut problems);
         let tail = object.arrowhead("tail", &mut problems);
         let relation_edit = read_relation(&object, &mut problems);
@@ -1186,6 +1279,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         smart.apply(&mut e.style);
         if let Some(flow) = flow {
             e.style.flow = flow;
+        }
+        if let Some(effect) = effect {
+            e.style.effect = effect;
         }
         if explicit_non_smart {
             e.style.smart_grid = false;
@@ -2249,7 +2345,9 @@ mod mark_tests {
 mod connector_extras_api_tests {
     use super::super::testing::{fails, run};
     use super::super::{Draft, Mode, Profile};
-    use crate::scene::{Arrowhead, Dash, Document, Relation};
+    use crate::scene::{
+        Arrowhead, Dash, Document, EffectKind, EffectTrigger, Element, FlowLook, Relation,
+    };
     use serde_json::json;
 
     fn diagram() -> Draft {
@@ -2405,5 +2503,167 @@ mod connector_extras_api_tests {
         assert_eq!(b.end_port, None);
         assert_eq!(b.start_anchor, Some(crate::scene::Anchor::At([1.0, 0.5])));
         assert_eq!(b.end_anchor, Some(crate::scene::Anchor::At([0.0, 0.5])));
+    }
+
+    #[test]
+    fn flow_accepts_new_looks_end_color_and_width_pulse() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [
+                    {"id": "a", "kind": "rect", "at": [0, 0], "box": [80, 40]},
+                    {"id": "b", "kind": "rect", "at": [200, 0], "box": [80, 40]}
+                ],
+                "arrows": [
+                    {
+                        "id": "surge_arrow",
+                        "from": "a",
+                        "to": "b",
+                        "flow": {
+                            "look": "surge",
+                            "color": "#339af0",
+                            "end_color": "#51cf66",
+                            "width_pulse": 0.6
+                        }
+                    },
+                    {
+                        "id": "clear_end",
+                        "from": "a",
+                        "to": "b",
+                        "flow": {"look": "beam", "end_color": "auto", "width_pulse": 0.0}
+                    }
+                ]
+            }),
+        );
+        let surge = d.element("surge_arrow").unwrap().style.flow.as_ref().unwrap();
+        assert_eq!(surge.look, FlowLook::Surge);
+        assert_eq!(surge.color.as_deref(), Some("#339af0"));
+        assert_eq!(surge.end_color.as_deref(), Some("#51cf66"));
+        assert!((surge.width_pulse - 0.6).abs() < 1e-4);
+
+        let cleared = d.element("clear_end").unwrap().style.flow.as_ref().unwrap();
+        assert_eq!(cleared.look, FlowLook::Beam);
+        assert_eq!(cleared.end_color, None);
+        assert_eq!(cleared.width_pulse, 0.0);
+
+        let bad_pulse = fails(
+            &mut d,
+            "shapes",
+            json!({
+                "arrows": [{"from": "a", "to": "b", "flow": {"width_pulse": 1.5}}]
+            }),
+        );
+        assert!(bad_pulse.contains("width_pulse"), "{bad_pulse}");
+    }
+
+    #[test]
+    fn effect_round_trips_and_refuses_scenes() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [
+                    {
+                        "id": "pill",
+                        "kind": "rect",
+                        "at": [0, 0],
+                        "box": [120, 60],
+                        "effect": {
+                            "kind": "ripple",
+                            "trigger": "arrival",
+                            "speed": 1.5,
+                            "intensity": 1.2,
+                            "color": "#339af0",
+                            "end_color": "#51cf66",
+                            "scenes": ["s1"],
+                            "delay": 0.5
+                        }
+                    },
+                    {"id": "plain", "kind": "rect", "at": [200, 0], "box": [120, 60]}
+                ],
+                "arrows": [
+                    {
+                        "id": "conn",
+                        "from": "pill",
+                        "to": "plain",
+                        "effect": true
+                    }
+                ]
+            }),
+        );
+        run(
+            &mut d,
+            "draw",
+            json!({
+                "strokes": [
+                    {
+                        "id": "spiral",
+                        "points": [[0, 100], [40, 100], [40, 140], [10, 140]],
+                        "effect": {"kind": "trace"}
+                    }
+                ]
+            }),
+        );
+
+        let pill_effect = d.element("pill").unwrap().style.effect.as_ref().unwrap();
+        assert_eq!(pill_effect.kind, EffectKind::Ripple);
+        assert_eq!(pill_effect.trigger, EffectTrigger::Arrival);
+        assert!((pill_effect.speed - 1.5).abs() < 1e-4);
+        assert!((pill_effect.intensity - 1.2).abs() < 1e-4);
+        assert_eq!(pill_effect.color.as_deref(), Some("#339af0"));
+        assert_eq!(pill_effect.end_color.as_deref(), Some("#51cf66"));
+        assert_eq!(pill_effect.scenes, vec!["s1"]);
+        assert!((pill_effect.delay - 0.5).abs() < 1e-4);
+
+        assert_eq!(
+            d.element("conn").unwrap().style.effect.as_ref().unwrap().kind,
+            EffectKind::Glow
+        );
+        assert_eq!(
+            d.element("spiral").unwrap().style.effect.as_ref().unwrap().kind,
+            EffectKind::Trace
+        );
+
+        // Revise can set and clear effects on regular elements.
+        run(
+            &mut d,
+            "revise",
+            json!({"style": [{"ids": ["plain"], "effect": {"kind": "orbit"}}]}),
+        );
+        assert_eq!(
+            d.element("plain").unwrap().style.effect.as_ref().unwrap().kind,
+            EffectKind::Orbit
+        );
+        run(
+            &mut d,
+            "revise",
+            json!({"style": [{"ids": ["conn"], "effect": false}]}),
+        );
+        assert!(d.element("conn").unwrap().style.effect.is_none());
+
+        // Query filters match has_effect and effect_kind.
+        let res = super::super::query::script_query(
+            &d,
+            &json!({"has_effect": true, "effect_kind": "ripple"}),
+        )
+        .unwrap();
+        let items = res.as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], "pill");
+        assert_eq!(items[0]["effect"]["kind"], "ripple");
+
+        // Scenes cannot carry effects.
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "scene1".into();
+        std::sync::Arc::make_mut(&mut d.document).elements.push(scene);
+        let refused = fails(
+            &mut d,
+            "revise",
+            json!({"style": [{"ids": ["scene1"], "effect": true}]}),
+        );
+        assert!(refused.contains("scene"), "{refused}");
     }
 }

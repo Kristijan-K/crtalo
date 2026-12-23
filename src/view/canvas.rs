@@ -247,11 +247,13 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
             (None, Some(e)) => (e.before, Some(e.before_key)),
             _ => (doc, s.render_doc_key()),
         };
-        if active.is_some() {
-            exclude = s.active_move_excludes();
+        exclude = if active.is_some() {
+            s.active_move_excludes()
         } else if let Some(e) = &edit {
-            exclude = e.exclude_ids.iter().cloned().collect();
-        }
+            e.exclude_ids.iter().cloned().collect()
+        } else {
+            s.live_effect_excludes()
+        };
         if s.camera.is_pan_draft() {
             // Leave crisp tiles frozen during a draft pan and keep overview tiles aligned with
             // the live range so any deferred debug `view()` check sees the exact same overview tiles.
@@ -455,6 +457,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = remote_presence(overlays, s, doc, p, w, h, &overlay_viewport);
     overlays = image_drag(overlays, s, p, w, h, &overlay_viewport);
     overlays = snap_guides(overlays, s, p, w, h, &overlay_viewport);
+    overlays = live_effects_overlay(overlays, s, context, w, h, &overlay_viewport);
     overlays = flow_overlay(overlays, s, context, theme, w, h, &overlay_viewport);
     overlays = laser(overlays, s, p, w, h, &overlay_viewport);
     drawing.child(overlays)
@@ -1764,8 +1767,9 @@ fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport
     root
 }
 
-/// Moving particles along flowing connectors, drawn as one uncached overlay above the static
-/// tiles. The tiles never see flow time, so animated flow never invalidates a tile.
+/// Moving particles along flowing connectors and Tier-A element effects, drawn as one uncached
+/// overlay above the static tiles. The tiles never see flow/effect time, so animated overlays
+/// never invalidate a tile.
 fn flow_overlay(
     mut root: El,
     s: &AppState,
@@ -1782,8 +1786,10 @@ fn flow_overlay(
         return root;
     };
     s.ensure_flow_cache();
+    s.ensure_effect_cache();
     let cache = s.flow.cache.borrow();
-    if cache.items.is_empty() {
+    let fx_cache = s.flow.effect_cache.borrow();
+    if cache.items.is_empty() && fx_cache.overlay_items.is_empty() {
         return root;
     }
     let document = &s.store.document;
@@ -1837,6 +1843,74 @@ fn flow_overlay(
             |point| to_screen(viewport, point[0], point[1]),
         );
     }
+
+    // Batch Tier-A element effect overlays (zero tile invalidation).
+    let selected_set: HashSet<String> = s.selected.iter().cloned().collect();
+    let effect_clock = frame
+        .effect_clock
+        .unwrap_or(crate::effects::EffectClock::Editor {
+            selected: &selected_set,
+        });
+    let mut fx_drawn = 0usize;
+    for item in &fx_cache.overlay_items {
+        if fx_drawn >= crate::app::EFFECT_OVERLAY_CAP {
+            break;
+        }
+        if active.contains(&item.id) {
+            continue;
+        }
+        if item.bounds[2] < visible[0]
+            || item.bounds[0] > visible[2]
+            || item.bounds[3] < visible[1]
+            || item.bounds[1] > visible[3]
+        {
+            continue;
+        }
+        let arrivals = if item.effect.trigger == crate::scene::EffectTrigger::Arrival {
+            fx_cache
+                .incoming_map
+                .get(&item.id)
+                .map(|refs| {
+                    refs.iter()
+                        .filter_map(|r| {
+                            let t = crate::flow::flow_time_for(
+                                &r.id,
+                                &r.flow,
+                                &frame.clock,
+                                frame.seconds,
+                            )?;
+                            crate::flow::since_last_arrival(r.path_len, &r.flow, t)
+                        })
+                        .collect::<Vec<f32>>()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let Some(sample) = crate::effects::effect_time_for(
+            &item.id,
+            &item.effect,
+            &arrivals,
+            &effect_clock,
+            frame.seconds,
+        ) else {
+            continue;
+        };
+        let prims =
+            crate::effects::overlay_primitives(&item.geom, &item.effect, item.stroke_width, sample);
+        if prims.is_empty() {
+            continue;
+        }
+        fx_drawn += 1;
+        let start_color =
+            render::highlight_color(document, theme, &item.stroke, item.effect.color.as_deref());
+        let end_color =
+            render::resolve_optional_color(document, theme, item.effect.end_color.as_deref());
+        batch.add_primitives(&prims, start_color, end_color, item.opacity, zoom, |point| {
+            to_screen(viewport, point[0], point[1])
+        });
+    }
+
     if batch.is_empty() {
         return root;
     }
@@ -1849,6 +1923,57 @@ fn flow_overlay(
             .pixel_snap(false)
             .live_opacity(&s.flow.opacity),
     );
+    root
+}
+
+/// Live overlay for active Tier-B element effects (`Trace`, `Boil`, `Breathe`, `Float`).
+/// Only those element IDs are excluded from static tiles; the rest of the canvas stays cached.
+fn live_effects_overlay(
+    mut root: El,
+    s: &AppState,
+    context: &RenderContext,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
+    if !s.tiled_view() || !std::ptr::eq(s.drawn_document(), &s.store.document) {
+        return root;
+    }
+    let Some(frame) = context.flow else {
+        return root;
+    };
+    let live_ids = s.live_effect_excludes();
+    if live_ids.is_empty() {
+        return root;
+    }
+    let selected_set: HashSet<String> = s.selected.iter().cloned().collect();
+    let effect_clock = frame
+        .effect_clock
+        .unwrap_or(crate::effects::EffectClock::Editor {
+            selected: &selected_set,
+        });
+    let mut live_context = RenderContext::new(viewport, [w, h], context.dark, context.assets);
+    live_context.mine = context.mine;
+    live_context.scroll = context.scroll;
+    live_context.paper = context.paper;
+    live_context.only = Some(&live_ids);
+    live_context.memo_prefix = Some("live-fx");
+    live_context.flow = Some(render::FlowFrame {
+        seconds: frame.seconds,
+        clock: frame.clock,
+        effect_clock: Some(effect_clock),
+        highlights: &[],
+        triggered_flows: None,
+    });
+    let layer = render::document(
+        el().key("live-effects-overlay")
+            .size(w, h)
+            .absolute(0.0, 0.0)
+            .live_opacity(&s.flow.opacity),
+        &s.store.document,
+        &live_context,
+    );
+    root = root.child(layer);
     root
 }
 

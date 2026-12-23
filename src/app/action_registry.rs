@@ -1196,9 +1196,9 @@ pub fn builtin_actions() -> Vec<Action> {
         ),
         Action::plain(
             "drawing.animate-flow",
-            "Toggle connector flow animation",
+            "Toggle flow & effect animation",
             "Drawing",
-            "flow particles moving dots arrows connectors animation motion setting",
+            "flow effect particles moving dots arrows connectors animation motion setting glow trace",
             None,
             C(Command::ToggleAnimateFlow),
         ),
@@ -1209,6 +1209,30 @@ pub fn builtin_actions() -> Vec<Action> {
             "flow animate particles moving dots dashes comet pulse arrows connectors",
             None,
             C(Command::AddConnectorFlow),
+        ),
+        Action::plain(
+            "edit.add-effect-glow",
+            "Add glow effect to selection",
+            "Edit",
+            "effect glow halo pulse highlight animate",
+            None,
+            C(Command::AddGlowEffect),
+        ),
+        Action::plain(
+            "edit.add-effect-trace",
+            "Add self-draw trace to selection",
+            "Edit",
+            "effect trace draw self-draw spiral freehand animate",
+            None,
+            C(Command::AddTraceEffect),
+        ),
+        Action::plain(
+            "edit.clear-effects",
+            "Clear effects from selection",
+            "Edit",
+            "effect clear remove glow trace orbit ripple boil breathe float",
+            None,
+            C(Command::ClearEffects),
         ),
         Action::plain(
             "view.layers",
@@ -2218,6 +2242,27 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
                 None
             }
         }
+        Command::AddGlowEffect | Command::AddTraceEffect => {
+            if selected.is_empty() {
+                no_selection()
+            } else if !selected.iter().any(|e| !e.locked && e.kind != "scene") {
+                Some("Select an element".into())
+            } else {
+                None
+            }
+        }
+        Command::ClearEffects => {
+            if selected.is_empty() {
+                no_selection()
+            } else if !selected
+                .iter()
+                .any(|e| !e.locked && e.kind != "scene" && e.style.effect.is_some())
+            {
+                Some("No effect on selection".into())
+            } else {
+                None
+            }
+        }
         Command::Boolean(_) => (!s.can_boolean()).then(|| {
             if selected.len() < 2 {
                 "Select at least two closed shapes".into()
@@ -2665,7 +2710,7 @@ mod cf2_flow_tests {
             .iter()
             .find(|a| a.id == "drawing.animate-flow")
             .expect("toggle animation action");
-        assert_eq!(flow.title, "Toggle connector flow animation");
+        assert_eq!(flow.title, "Toggle flow & effect animation");
         assert_eq!(flow.kind, ActionKind::Command(Command::ToggleAnimateFlow));
         let add = actions
             .iter()
@@ -2673,6 +2718,24 @@ mod cf2_flow_tests {
             .expect("add flow action");
         assert_eq!(add.title, "Add flow to selected connectors");
         assert_eq!(add.kind, ActionKind::Command(Command::AddConnectorFlow));
+        let glow = actions
+            .iter()
+            .find(|a| a.id == "edit.add-effect-glow")
+            .expect("add glow effect action");
+        assert_eq!(glow.title, "Add glow effect to selection");
+        assert_eq!(glow.kind, ActionKind::Command(Command::AddGlowEffect));
+        let trace = actions
+            .iter()
+            .find(|a| a.id == "edit.add-effect-trace")
+            .expect("add trace effect action");
+        assert_eq!(trace.title, "Add self-draw trace to selection");
+        assert_eq!(trace.kind, ActionKind::Command(Command::AddTraceEffect));
+        let clear = actions
+            .iter()
+            .find(|a| a.id == "edit.clear-effects")
+            .expect("clear effects action");
+        assert_eq!(clear.title, "Clear effects from selection");
+        assert_eq!(clear.kind, ActionKind::Command(Command::ClearEffects));
     }
 
     #[test]

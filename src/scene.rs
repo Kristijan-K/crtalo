@@ -421,7 +421,17 @@ pub struct SlideSettings {
     /// and `0.5 s` for `Glide`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition_duration: Option<f32>,
+    /// What clicking a content element does during a presentation. Absent means `Pulse`.
+    #[serde(default, skip_serializing_if = "ClickHighlight::is_default")]
+    pub click_highlight: ClickHighlight,
 }
+
+names!(ClickHighlight {
+    Pulse = "pulse",
+    Glow = "glow",
+    PinGlow = "pin_glow",
+    Off = "off",
+});
 
 fn is_default_direction(d: &SlideDirection) -> bool {
     *d == SlideDirection::Left
@@ -458,6 +468,7 @@ impl Default for SlideSettings {
             transition: None,
             transition_direction: SlideDirection::Left,
             transition_duration: None,
+            click_highlight: ClickHighlight::Pulse,
         }
     }
 }
@@ -1252,7 +1263,17 @@ pub struct SourceData {
     pub text: String,
 }
 
-names!(FlowLook { Dots = "dots", Dashes = "dashes", Comet = "comet", Pulse = "pulse" });
+names!(FlowLook {
+    Dots = "dots",
+    Dashes = "dashes",
+    Comet = "comet",
+    Pulse = "pulse",
+    Surge = "surge",
+    Beam = "beam",
+    Chevrons = "chevrons",
+    Tracer = "tracer",
+    Glow = "glow",
+});
 names!(FlowDirection { Forward = "forward", Reverse = "reverse", Both = "both" });
 
 /// Particles moving along a connector. Absent means no flow.
@@ -1271,6 +1292,14 @@ pub struct Flow {
     /// Particle colour; absent = the connector's stroke. `#rrggbb` or `$token`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Optional end colour for a start→end gradient along the shaft. `#rrggbb` or `$token`.
+    /// Absent keeps a uniform `color` (or stroke colour).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_color: Option<String>,
+    /// Sinusoidal thickness modulation amplitude (0.0..=1.0, default 0.0).
+    /// At 1.0, width breathes between 0.5x and 1.5x along the travel cycle.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub width_pulse: f32,
     /// Particle size as a multiple of the stroke width. 1..=6, default 2.2.
     #[serde(default = "flow_size")]
     pub size: f32,
@@ -1291,6 +1320,8 @@ impl Default for Flow {
             spacing: flow_spacing(),
             direction: FlowDirection::Forward,
             color: None,
+            end_color: None,
+            width_pulse: 0.0,
             size: flow_size(),
             scenes: Vec::new(),
             delay: 0.0,
@@ -1306,6 +1337,85 @@ fn flow_spacing() -> f32 {
 }
 fn flow_size() -> f32 {
     2.2
+}
+
+names!(EffectKind {
+    // Tier A — pure overlay (zero tile invalidation)
+    Glow = "glow",
+    Orbit = "orbit",
+    Ripple = "ripple",
+    Sheen = "sheen",
+    Vortex = "vortex",
+    Highlight = "highlight",
+    // Tier B — live element (tile-excluded while animating)
+    Trace = "trace",
+    Boil = "boil",
+    Breathe = "breathe",
+    Float = "float",
+});
+
+impl EffectKind {
+    /// Returns `true` for Tier B effects that replace or transform the element itself
+    /// and must be excluded from static tiles while animating.
+    pub fn is_tier_b(&self) -> bool {
+        matches!(self, Self::Trace | Self::Boil | Self::Breathe | Self::Float)
+    }
+}
+
+names!(EffectTrigger {
+    Always = "always",
+    Enter = "enter",
+    Arrival = "arrival",
+    Click = "click",
+});
+
+/// Visual animation effect attached to any element. Absent means no effect.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Effect {
+    #[serde(default, skip_serializing_if = "EffectKind::is_default")]
+    pub kind: EffectKind,
+    #[serde(default, skip_serializing_if = "EffectTrigger::is_default")]
+    pub trigger: EffectTrigger,
+    /// Cycles per second (or path speed multiplier for Orbit/Trace/Vortex). 0.1..=5.0, default 1.0.
+    #[serde(default = "effect_speed", skip_serializing_if = "is_one")]
+    pub speed: f32,
+    /// Visual strength (halo width, ripple reach, float amplitude, scale). 0.1..=2.0, default 1.0.
+    #[serde(default = "effect_intensity", skip_serializing_if = "is_one")]
+    pub intensity: f32,
+    /// Effect colour; absent = element's stroke (or accent for Highlight). `#rrggbb` or `$token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Optional secondary colour (used by Orbit/Vortex/Glow gradients). `#rrggbb` or `$token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_color: Option<String>,
+    /// Scene ids during which this effect runs in presentations and scene replays. Empty = always.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<String>,
+    /// Seconds after scene start (or element reveal in replay) before starting. 0..=60, default 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub delay: f32,
+}
+
+impl Default for Effect {
+    fn default() -> Self {
+        Self {
+            kind: EffectKind::Glow,
+            trigger: EffectTrigger::Always,
+            speed: effect_speed(),
+            intensity: effect_intensity(),
+            color: None,
+            end_color: None,
+            scenes: Vec::new(),
+            delay: 0.0,
+        }
+    }
+}
+
+fn effect_speed() -> f32 {
+    1.0
+}
+fn effect_intensity() -> f32 {
+    1.0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -1385,6 +1495,9 @@ pub struct Style {
     /// Particles moving along this connector. Only on lines and arrows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<Flow>,
+    /// Visual animation effect attached to this element. Allowed on any element except `"scene"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<Effect>,
 }
 fn stroke_default() -> String {
     "#5541bf".into()
@@ -1440,6 +1553,7 @@ impl Default for Style {
             align: None,
             text_color: None,
             flow: None,
+            effect: None,
         }
     }
 }
@@ -1720,7 +1834,8 @@ impl Document {
         Ok(())
     }
 
-    /// Whether any connector's flow names a scene id that is not a scene element in this drawing.
+    /// Whether any connector's flow or element's effect names a scene id that is not a scene
+    /// element in this drawing.
     pub fn has_dangling_flow_scenes(&self) -> bool {
         let scenes: HashSet<&str> = self
             .elements
@@ -1733,12 +1848,18 @@ impl Document {
                 .flow
                 .as_ref()
                 .is_some_and(|flow| flow.scenes.iter().any(|id| !scenes.contains(id.as_str())))
+                || e.style
+                    .effect
+                    .as_ref()
+                    .is_some_and(|effect| {
+                        effect.scenes.iter().any(|id| !scenes.contains(id.as_str()))
+                    })
         })
     }
 
-    /// Drops flow scene ids that name no scene element, returning a warning for each dropped id.
-    /// Saves call this so a dangling id never makes the document invalid and never survives into
-    /// the file.
+    /// Drops flow and effect scene ids that name no scene element, returning a warning for each
+    /// dropped id. Saves call this so a dangling id never makes the document invalid and never
+    /// survives into the file.
     pub fn drop_dangling_flow_scenes(&mut self) -> Vec<String> {
         let scenes: HashSet<String> = self
             .elements
@@ -1748,23 +1869,39 @@ impl Document {
             .collect();
         let mut warnings = Vec::new();
         for e in &mut self.elements {
-            let Some(flow) = &mut e.style.flow else {
-                continue;
-            };
-            let mut dropped = Vec::new();
-            flow.scenes.retain(|id| {
-                if scenes.contains(id) {
-                    true
-                } else {
-                    dropped.push(id.clone());
-                    false
+            if let Some(flow) = &mut e.style.flow {
+                let mut dropped = Vec::new();
+                flow.scenes.retain(|id| {
+                    if scenes.contains(id) {
+                        true
+                    } else {
+                        dropped.push(id.clone());
+                        false
+                    }
+                });
+                for id in dropped {
+                    warnings.push(format!(
+                        "Connector {}: dropped flow scene {id:?}, which is not a scene in this drawing",
+                        e.id
+                    ));
                 }
-            });
-            for id in dropped {
-                warnings.push(format!(
-                    "Connector {}: dropped flow scene {id:?}, which is not a scene in this drawing",
-                    e.id
-                ));
+            }
+            if let Some(effect) = &mut e.style.effect {
+                let mut dropped = Vec::new();
+                effect.scenes.retain(|id| {
+                    if scenes.contains(id) {
+                        true
+                    } else {
+                        dropped.push(id.clone());
+                        false
+                    }
+                });
+                for id in dropped {
+                    warnings.push(format!(
+                        "Element {}: dropped effect scene {id:?}, which is not a scene in this drawing",
+                        e.id
+                    ));
+                }
             }
         }
         warnings
@@ -1835,6 +1972,11 @@ impl Document {
                 .flow
                 .as_ref()
                 .is_some_and(|flow| !valid_flow(element, flow))
+            || element
+                .style
+                .effect
+                .as_ref()
+                .is_some_and(|effect| !valid_effect(element, effect))
             || !element.rotation.is_finite()
             || !valid_stroke(element)
             || element
@@ -2156,9 +2298,12 @@ fn valid_flow(element: &Element, flow: &Flow) -> bool {
         && (8.0..=2000.0).contains(&flow.spacing)
         && flow.size.is_finite()
         && (1.0..=6.0).contains(&flow.size)
+        && flow.width_pulse.is_finite()
+        && (0.0..=1.0).contains(&flow.width_pulse)
         && flow.delay.is_finite()
         && (0.0..=60.0).contains(&flow.delay)
-        && flow.color.as_deref().is_none_or(valid_flow_color)
+        && flow.color.as_deref().is_none_or(valid_effect_color)
+        && flow.end_color.as_deref().is_none_or(valid_effect_color)
         && flow.scenes.len() <= 64
         && flow
             .scenes
@@ -2166,7 +2311,24 @@ fn valid_flow(element: &Element, flow: &Flow) -> bool {
             .all(|id| !id.is_empty() && id.len() <= 128)
 }
 
-fn valid_flow_color(s: &str) -> bool {
+fn valid_effect(element: &Element, effect: &Effect) -> bool {
+    element.kind != "scene"
+        && effect.speed.is_finite()
+        && (0.1..=5.0).contains(&effect.speed)
+        && effect.intensity.is_finite()
+        && (0.1..=2.0).contains(&effect.intensity)
+        && effect.delay.is_finite()
+        && (0.0..=60.0).contains(&effect.delay)
+        && effect.color.as_deref().is_none_or(valid_effect_color)
+        && effect.end_color.as_deref().is_none_or(valid_effect_color)
+        && effect.scenes.len() <= 64
+        && effect
+            .scenes
+            .iter()
+            .all(|id| !id.is_empty() && id.len() <= 128)
+}
+
+fn valid_effect_color(s: &str) -> bool {
     valid_color(s)
         || s.strip_prefix('$')
             .is_some_and(|name| !name.is_empty() && name.len() <= 64)
@@ -2624,6 +2786,9 @@ pub fn detach_deleted(
     }
     if let Some(flow) = &mut e.style.flow {
         flow.scenes.retain(|id| !deleted.contains(id.as_str()));
+    }
+    if let Some(effect) = &mut e.style.effect {
+        effect.scenes.retain(|id| !deleted.contains(id.as_str()));
     }
     crate::chart_source::unlink_deleted(document, e, deleted)?;
     let Some(bindings) = &e.bindings else {
@@ -3491,6 +3656,8 @@ mod timeline_serde_tests {
             spacing: 40.0,
             direction: FlowDirection::Both,
             color: Some("#ff8800".into()),
+            end_color: Some("#00aaff".into()),
+            width_pulse: 0.6,
             size: 3.0,
             scenes: vec!["s1".into()],
             delay: 0.5,
@@ -3518,6 +3685,8 @@ mod timeline_serde_tests {
         assert_eq!(flow.size, 2.2);
         assert_eq!(flow.delay, 0.0);
         assert_eq!(flow.color, None);
+        assert_eq!(flow.end_color, None);
+        assert_eq!(flow.width_pulse, 0.0);
         assert!(flow.scenes.is_empty());
     }
 
@@ -3623,8 +3792,217 @@ mod timeline_serde_tests {
         // A dangling scene id is tolerated: scenes can vanish without invalidating the drawing.
         assert!(valid(Flow {
             scenes: vec!["gone".into()],
+            ..base.clone()
+        }));
+        // New Flow fields: end_color and width_pulse validation.
+        assert!(valid(Flow {
+            end_color: Some("#339af0".into()),
+            width_pulse: 0.5,
+            ..base.clone()
+        }));
+        assert!(valid(Flow {
+            end_color: Some("$accent".into()),
+            width_pulse: 1.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            end_color: Some("blue".into()),
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            width_pulse: -0.1,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            width_pulse: 1.1,
+            ..base.clone()
+        }));
+        assert!(!valid(Flow {
+            width_pulse: f32::NAN,
             ..base
         }));
+    }
+
+    #[test]
+    fn effect_round_trips_and_defaults_from_empty_object() {
+        let mut document = Document::default();
+        let mut shape = Element::new("rect", 10.0, 20.0);
+        shape.style.effect = Some(Effect {
+            kind: EffectKind::Orbit,
+            trigger: EffectTrigger::Arrival,
+            speed: 2.0,
+            intensity: 1.5,
+            color: Some("#339af0".into()),
+            end_color: Some("#51cf66".into()),
+            scenes: vec!["s1".into()],
+            delay: 0.75,
+        });
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        document.elements.push(shape.clone());
+        document.elements.push(scene);
+        document.validate().unwrap();
+        let bytes = crate::persistence::document_bytes(&document).unwrap();
+        let saved = String::from_utf8(bytes).unwrap();
+        assert!(saved.contains("\"effect\""), "{saved}");
+        let loaded: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.elements[0].style.effect, shape.style.effect);
+        loaded.validate().unwrap();
+
+        // A defaulted effect reads back from `{}` and omits default fields on save.
+        let text = r#"{"version":2,"meta":{"title":""},"elements":[{"id":"r","kind":"rect","x":0.0,"y":0.0,"w":40.0,"h":40.0,"style":{"effect":{}}}]}"#;
+        let doc: Document = serde_json::from_str(text).unwrap();
+        let effect = doc.elements[0].style.effect.as_ref().unwrap();
+        assert_eq!(effect.kind, EffectKind::Glow);
+        assert_eq!(effect.trigger, EffectTrigger::Always);
+        assert_eq!(effect.speed, 1.0);
+        assert_eq!(effect.intensity, 1.0);
+        assert_eq!(effect.color, None);
+        assert_eq!(effect.end_color, None);
+        assert!(effect.scenes.is_empty());
+        assert_eq!(effect.delay, 0.0);
+        assert!(!effect.kind.is_tier_b());
+        assert!(EffectKind::Trace.is_tier_b());
+        assert!(EffectKind::Boil.is_tier_b());
+        assert!(EffectKind::Breathe.is_tier_b());
+        assert!(EffectKind::Float.is_tier_b());
+    }
+
+    #[test]
+    fn invalid_effect_is_refused() {
+        let validate = |kind: &str, effect: Effect| {
+            let mut document = Document::default();
+            let mut e = Element::new(kind, 10.0, 10.0);
+            e.style.effect = Some(effect);
+            document.elements.push(e);
+            document.validate()
+        };
+        let valid = |effect: Effect| validate("rect", effect).is_ok();
+        let base = Effect::default();
+        assert!(validate("rect", base.clone()).is_ok());
+        assert!(validate("arrow", base.clone()).is_ok());
+        assert!(validate("freehand", base.clone()).is_ok());
+        assert!(validate("text", base.clone()).is_ok());
+        assert!(validate("scene", base.clone()).is_err());
+        assert!(!valid(Effect {
+            speed: 0.05,
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            speed: 5.1,
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            speed: f32::NAN,
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            intensity: 0.05,
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            intensity: 2.1,
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            delay: -0.1,
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            delay: 61.0,
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            color: Some("red".into()),
+            ..base.clone()
+        }));
+        assert!(valid(Effect {
+            color: Some("$brand".into()),
+            end_color: Some("#51cf66".into()),
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            end_color: Some("green".into()),
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            scenes: vec!["s".repeat(129)],
+            ..base.clone()
+        }));
+        assert!(!valid(Effect {
+            scenes: vec!["s".into(); 65],
+            ..base.clone()
+        }));
+        assert!(valid(Effect {
+            scenes: vec!["s".into(); 64],
+            ..base
+        }));
+    }
+
+    #[test]
+    fn click_highlight_round_trips_and_defaults_to_pulse() {
+        let text = r#"{"version":2,"meta":{"title":"","slides":{}},"elements":[]}"#;
+        let doc: Document = serde_json::from_str(text).unwrap();
+        assert_eq!(
+            doc.meta.slides.as_ref().unwrap().click_highlight,
+            ClickHighlight::Pulse
+        );
+        let bytes = crate::persistence::document_bytes(&doc).unwrap();
+        let saved = String::from_utf8(bytes).unwrap();
+        assert!(!saved.contains("click_highlight"), "{saved}");
+
+        for mode in [
+            ClickHighlight::Glow,
+            ClickHighlight::PinGlow,
+            ClickHighlight::Off,
+        ] {
+            let mut document = Document::default();
+            document.meta.slides = Some(SlideSettings {
+                click_highlight: mode,
+                ..Default::default()
+            });
+            let json = serde_json::to_string(&document).unwrap();
+            assert!(json.contains("click_highlight"), "{json}");
+            let back: Document = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.meta.slides.unwrap().click_highlight, mode);
+        }
+    }
+
+    #[test]
+    fn deleting_a_scene_drops_it_from_effect_scenes() {
+        let mut document = Document::default();
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        let mut shape = Element::new("rect", 10.0, 10.0);
+        shape.id = "r1".into();
+        shape.style.effect = Some(Effect {
+            scenes: vec!["s1".into(), "s2".into()],
+            ..Effect::default()
+        });
+        document.elements.push(scene);
+        document.elements.push(shape);
+        let before = document.clone();
+        let deleted: HashSet<&str> = ["s1"].into_iter().collect();
+        detach_deleted(&before, &mut document.elements[1], &deleted).unwrap();
+        assert_eq!(
+            document.elements[1].style.effect.as_ref().unwrap().scenes,
+            vec!["s2".to_string()]
+        );
+
+        assert!(document.has_dangling_flow_scenes());
+        let warnings = document.drop_dangling_flow_scenes();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("s2"));
+        assert!(
+            document.elements[1]
+                .style
+                .effect
+                .as_ref()
+                .unwrap()
+                .scenes
+                .is_empty()
+        );
+        assert!(!document.has_dangling_flow_scenes());
     }
 
     #[test]

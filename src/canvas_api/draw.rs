@@ -393,6 +393,7 @@ pub(super) fn draw(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         ("d", &["path", "svg", "svg_path"]),
         ("pressure", &["pressures"]),
         ("style", &[]),
+        ("effect", &[]),
         ("kind", &["type"]),
         ("label", &["name", "comment"]),
         ("x", &[]),
@@ -436,6 +437,7 @@ pub(super) fn draw(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             ignored_boxes += 1;
         }
         let look = Look::read(&object, &mut problems).or(&defaults);
+        let effect = super::shapes::read_effect(&object, &mut problems);
         let line = read_line(&object, &mut problems);
         let id = object.id("id", &mut problems);
         if let Some(id) = &id {
@@ -461,6 +463,9 @@ pub(super) fn draw(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
                 None => draft.new_id(),
             };
             let mut e = stroke(id, &line, &look, draft);
+            if let Some(effect) = &effect {
+                e.style.effect = effect.clone();
+            }
             e.parent = on.clone().or_else(|| anchor(draft, &e));
             made.push(e);
         }

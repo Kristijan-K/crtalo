@@ -236,6 +236,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         align,
         text_color,
         flow,
+        effect,
         smart_grid,
         grid_step,
         line_spacing,
@@ -287,12 +288,31 @@ fn hash_element(f: &mut Fp, e: &Element) {
             f.f32(flow.spacing);
             f.string(flow.direction.name());
             f.opt_string(flow.color.as_deref());
+            f.opt_string(flow.end_color.as_deref());
+            f.f32(flow.width_pulse);
             f.f32(flow.size);
             f.word(flow.scenes.len() as u64);
             for scene in &flow.scenes {
                 f.string(scene);
             }
             f.f32(flow.delay);
+        }
+        None => f.word(0),
+    }
+    match effect {
+        Some(effect) => {
+            f.word(1);
+            f.string(effect.kind.name());
+            f.string(effect.trigger.name());
+            f.f32(effect.speed);
+            f.f32(effect.intensity);
+            f.opt_string(effect.color.as_deref());
+            f.opt_string(effect.end_color.as_deref());
+            f.word(effect.scenes.len() as u64);
+            for scene in &effect.scenes {
+                f.string(scene);
+            }
+            f.f32(effect.delay);
         }
         None => f.word(0),
     }

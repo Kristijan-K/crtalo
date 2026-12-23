@@ -2567,6 +2567,7 @@ fn ink_key(e: &Element) -> u64 {
         align: _,
         text_color: _,
         flow,
+        effect,
         ..
     } = style;
     let mut state = DefaultHasher::new();
@@ -2577,6 +2578,7 @@ fn ink_key(e: &Element) -> u64 {
         .map(|s| s.text.as_str())
         .hash(&mut state);
     crate::flow::hash_optional_flow(flow.as_ref(), &mut state);
+    crate::flow::hash_optional_effect(effect.as_ref(), &mut state);
     connector.hash(&mut state);
     [*x, *y, *w, *h, *rotation, *stroke_width]
         .map(f32::to_bits)

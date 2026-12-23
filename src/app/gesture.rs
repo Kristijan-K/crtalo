@@ -1900,7 +1900,7 @@ impl AppState {
         if self.modal != Modal::None {
             return;
         }
-        if self.present_drag(drag, tx) {
+        if self.present_drag(drag, mods, tx) {
             return;
         }
         self.cursor = Some([drag.x, drag.y]);

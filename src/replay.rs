@@ -1357,8 +1357,8 @@ pub struct ReplayPlan {
     solid: Vec<Option<Solid>>,
     /// Per part: the flat colour its pass covers, in document coordinates (solid fills only).
     covered: Vec<Vec<Vec<Point>>>,
-    /// Per connector id: the time its last reveal part finishes (0.0 when it has no timed parts).
-    /// Connector flow starts after this moment in a document replay.
+    /// Per element id: the time its last reveal part finishes (0.0 when it has no timed parts).
+    /// Connector flow and element effects start after this moment in a document replay.
     drawn_at: HashMap<String, f32>,
 }
 
@@ -1485,13 +1485,11 @@ impl ReplayPlan {
         let mut drawn_at: HashMap<String, f32> = document
             .elements
             .iter()
-            .filter(|e| geometry::is_connector(e))
             .map(|e| (e.id.clone(), 0.0_f32))
             .collect();
         for (i, part) in parts.iter().enumerate() {
             if let Some((_, end)) = line.stroke(i)
                 && let Some(element) = document.elements.get(part.source)
-                && geometry::is_connector(element)
             {
                 let entry = drawn_at.entry(element.id.clone()).or_insert(0.0);
                 *entry = entry.max(end);
@@ -1509,8 +1507,8 @@ impl ReplayPlan {
         }
     }
 
-    /// When each connector's pen reveal finishes in this plan, by connector id. Connector flow
-    /// waits for this moment before it starts.
+    /// When each element's pen reveal finishes in this plan, by element id. Connector flow and
+    /// element effects wait for this moment before they start.
     pub fn drawn_at(&self) -> &HashMap<String, f32> {
         &self.drawn_at
     }
@@ -1909,6 +1907,85 @@ mod flow_replay_tests {
             flow_time_for("second", flow, &clock, first + 1.0),
             None,
             "the later connector waits for its own reveal"
+        );
+    }
+
+    #[test]
+    fn replay_records_when_non_connector_elements_finish_revealing() {
+        use crate::effects::{EffectClock, effect_time_for};
+        use crate::scene::{Effect, EffectKind, EffectTrigger};
+
+        let mut doc = Document::default();
+        let mut rect = Element::new("rect", 0.0, 0.0);
+        rect.id = "card".into();
+        (rect.w, rect.h) = (120.0, 80.0);
+        rect.style.corner_radius = 16.0;
+        rect.style.effect = Some(Effect {
+            kind: EffectKind::Glow,
+            trigger: EffectTrigger::Always,
+            delay: 0.4,
+            ..Effect::default()
+        });
+        doc.elements.push(rect);
+
+        let mut spiral = Element::new("freehand", 200.0, 0.0);
+        spiral.id = "spiral".into();
+        (spiral.w, spiral.h) = (80.0, 80.0);
+        spiral.points = (0..18)
+            .map(|i| {
+                let a = i as f32 * 0.6;
+                let r = 4.0 + i as f32 * 2.0;
+                [40.0 + a.cos() * r, 40.0 + a.sin() * r]
+            })
+            .collect();
+        spiral.style.effect = Some(Effect {
+            kind: EffectKind::Trace,
+            trigger: EffectTrigger::Enter,
+            delay: 0.25,
+            ..Effect::default()
+        });
+        doc.elements.push(spiral);
+
+        let plan = ReplayPlan::new(&doc, Some(4.0), None);
+        let card_drawn = plan.drawn_at().get("card").copied().expect("card reveal");
+        let spiral_drawn = plan
+            .drawn_at()
+            .get("spiral")
+            .copied()
+            .expect("spiral reveal");
+        assert!(card_drawn > 0.0, "card should have a positive reveal time");
+        assert!(
+            spiral_drawn > card_drawn,
+            "spiral reveals after card: {spiral_drawn} <= {card_drawn}"
+        );
+
+        let clock = EffectClock::Replay {
+            drawn_at: plan.drawn_at(),
+        };
+        let card_effect = doc.elements[0].style.effect.as_ref().expect("card effect");
+        assert_eq!(
+            effect_time_for("card", card_effect, &[], &clock, card_drawn + 0.39),
+            None
+        );
+        let card_sample = effect_time_for("card", card_effect, &[], &clock, card_drawn + 0.4)
+            .expect("card effect active at drawn_at + delay");
+        assert!((card_sample.local_seconds - 0.0).abs() < 1e-4);
+        let card_later = effect_time_for("card", card_effect, &[], &clock, card_drawn + 1.4)
+            .expect("card effect running");
+        assert!((card_later.local_seconds - 1.0).abs() < 1e-4);
+
+        let spiral_effect = doc.elements[1]
+            .style
+            .effect
+            .as_ref()
+            .expect("spiral effect");
+        assert_eq!(
+            effect_time_for("spiral", spiral_effect, &[], &clock, spiral_drawn + 0.24),
+            None
+        );
+        assert!(
+            effect_time_for("spiral", spiral_effect, &[], &clock, spiral_drawn + 0.25).is_some(),
+            "spiral effect starts at drawn_at + delay"
         );
     }
 }

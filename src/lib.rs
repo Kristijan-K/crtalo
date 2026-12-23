@@ -40,6 +40,8 @@ pub(crate) mod contrast;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod diagram;
 #[cfg(target_arch = "wasm32")]
+pub mod effects;
+#[cfg(target_arch = "wasm32")]
 pub(crate) mod flow;
 #[cfg(target_arch = "wasm32")]
 pub mod geometry;

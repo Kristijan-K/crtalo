@@ -28,6 +28,10 @@ mod display;
 // Smart Import core, format readers, provenance, refresh planning and source retention.
 #[allow(dead_code)]
 mod doc_import;
+// The element effects engine is pure and complete here; EF4–EF6 mount it in the editor,
+// presentations and replays.
+#[allow(dead_code)]
+pub mod effects;
 mod export;
 mod file_lease;
 // The flow engine is pure and complete here; CF2/CF3 mount it in the editor and replays.

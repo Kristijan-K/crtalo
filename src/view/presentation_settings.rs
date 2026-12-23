@@ -12,7 +12,7 @@ use super::scene_preview::{SlidePicture, fit_rect, framed_picture, scene_preview
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::AppState;
 use crate::app::presentation_motion::MotionFrame;
-use crate::scene::{PresentControls, SlideDirection, SlideSettings, Transition};
+use crate::scene::{ClickHighlight, PresentControls, SlideDirection, SlideSettings, Transition};
 use crate::scenes;
 use crate::themes::Chrome;
 use rune::{Color, El, Key, col, el, row, text};
@@ -310,6 +310,39 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                 .label("No presenter bar")
                 .on_press(|s: &mut AppState| s.set_present_controls(PresentControls::None)),
         );
+    let click_highlight_row = row()
+        .gap(4.0)
+        .items_center()
+        .child(small(p, "Click on element"))
+        .child(el().grow(1.0))
+        .child(
+            button(p, "Pulse", slides.click_highlight == ClickHighlight::Pulse)
+                .key("presentation-click-pulse")
+                .label("Pulse clicked element")
+                .help("Clicking a content element pulses it without advancing the slide")
+                .on_press(|s: &mut AppState| s.set_click_highlight(ClickHighlight::Pulse)),
+        )
+        .child(
+            button(p, "Glow", slides.click_highlight == ClickHighlight::Glow)
+                .key("presentation-click-glow")
+                .label("Glow clicked element")
+                .help("Clicking a content element highlights it with a single breathing glow")
+                .on_press(|s: &mut AppState| s.set_click_highlight(ClickHighlight::Glow)),
+        )
+        .child(
+            button(p, "Pin glow", slides.click_highlight == ClickHighlight::PinGlow)
+                .key("presentation-click-pin-glow")
+                .label("Pin glow on clicked elements")
+                .help("Clicking content elements toggles persistent glows on multiple items")
+                .on_press(|s: &mut AppState| s.set_click_highlight(ClickHighlight::PinGlow)),
+        )
+        .child(
+            button(p, "Off", slides.click_highlight == ClickHighlight::Off)
+                .key("presentation-click-off")
+                .label("Advance on any click")
+                .help("Clicking any element advances the slide (Shift+click still pulses)")
+                .on_press(|s: &mut AppState| s.set_click_highlight(ClickHighlight::Off)),
+        );
     let timing =
         col()
             .gap(6.0)
@@ -369,7 +402,8 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                         .on_press(|s: &mut AppState| s.toggle_loop()),
                     ),
             )
-            .child(controls_row);
+            .child(controls_row)
+            .child(click_highlight_row);
 
     // Intro and transitions.
     let mut intro_section = col()

@@ -5,7 +5,8 @@ use super::{AppState, Modal};
 use crate::boolean_ops::BooleanOp;
 use crate::scene::{
     Align, Arrowhead, Brush, DEFAULT_CLEARANCE, DEFAULT_ELBOW_CORNER_RADIUS, DEFAULT_GRID_STEP,
-    DEFAULT_LINE_SPACING, Dash, Element, FillStyle, Flow, Font, Hand, LineJump, Route, Style,
+    DEFAULT_LINE_SPACING, Dash, Effect, EffectKind, Element, FillStyle, Flow, Font, Hand,
+    LineJump, Route, Style,
 };
 
 /// The active tool: what a canvas gesture does. Replaces the old three-way `Mode`.
@@ -105,6 +106,8 @@ pub struct Defaults {
     pub avoid_crossings: bool,
     /// Flow particles new connectors start with; `None` means none.
     pub flow: Option<Flow>,
+    /// Visual effect new non-scene elements start with; `None` means none.
+    pub effect: Option<Effect>,
     /// How a crossing is drawn where two routed lines meet.
     pub line_jump: LineJump,
     pub arrow_start: Option<Arrowhead>,
@@ -180,6 +183,7 @@ impl Default for Defaults {
             clearance: DEFAULT_CLEARANCE,
             avoid_crossings: s.avoid_crossings,
             flow: None,
+            effect: None,
             line_jump: s.line_jump,
             arrow_start: s.arrow_start,
             arrow_end: s.arrow_end,
@@ -536,10 +540,16 @@ pub enum Command {
     TogglePenPressure,
     /// Turn recorded freehand stroke smoothing on or off. The choice is persisted.
     ToggleStrokeSmoothing,
-    /// Turn the persisted "Animate connector flow" setting on or off.
+    /// Turn the persisted "Animate flows & effects" setting on or off.
     ToggleAnimateFlow,
     /// Give every selected connector without a flow the default flow.
     AddConnectorFlow,
+    /// Attach a glow effect to every selected non-scene element.
+    AddGlowEffect,
+    /// Attach a self-draw trace effect to every selected non-scene element.
+    AddTraceEffect,
+    /// Remove effects from every selected element.
+    ClearEffects,
     /// Toggle the auto-layout panel (opening previews the layout on the canvas).
     /// Alt+Shift+L. See layoutui.rs.
     ToggleAutoLayout,
@@ -640,6 +650,14 @@ impl AppState {
                 !busy
                     && self
                         .selected_any(|e| !e.locked && matches!(e.kind.as_str(), "line" | "arrow"))
+            }
+            Command::AddGlowEffect | Command::AddTraceEffect => {
+                !busy && self.selected_any(|e| !e.locked && e.kind != "scene")
+            }
+            Command::ClearEffects => {
+                !busy
+                    && self
+                        .selected_any(|e| !e.locked && e.kind != "scene" && e.style.effect.is_some())
             }
             Command::ToggleInspect => !busy,
             Command::InspectNext | Command::InspectPrev => {
@@ -744,6 +762,9 @@ impl AppState {
             Command::ToggleStrokeSmoothing => self.toggle_stroke_smoothing(),
             Command::ToggleAnimateFlow => self.toggle_animate_flow(),
             Command::AddConnectorFlow => self.add_flow_to_selected_connectors(),
+            Command::AddGlowEffect => self.add_effect_to_selected(EffectKind::Glow),
+            Command::AddTraceEffect => self.add_effect_to_selected(EffectKind::Trace),
+            Command::ClearEffects => self.clear_effect(),
             Command::ToggleInspect => self.toggle_inspect_panel(),
             Command::InspectNext => self.inspect_next(),
             Command::InspectPrev => self.inspect_prev(),

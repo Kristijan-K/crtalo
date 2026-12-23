@@ -518,6 +518,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("start_label", &["start_text"]),
             ("end_label", &["end_text"]),
             ("flow", &[]),
+            ("effect", &[]),
         ];
         own.extend_from_slice(SMART_GRID_FIELDS);
         let own = fields(&own);
@@ -539,6 +540,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let route = object.route(&mut problems);
         let smart = SmartGridStyle::read(&object, &mut problems);
         let flow = super::shapes::read_flow(&object, &mut problems);
+        let effect = super::shapes::read_effect(&object, &mut problems);
         let head = object.arrowhead("head", &mut problems);
         let tail = object.arrowhead("tail", &mut problems);
         let relation = super::shapes::read_relation(&object, &mut problems);
@@ -558,6 +560,13 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                     && !matches!(e.kind.as_str(), "line" | "arrow")
                 {
                     problems.add(&path, format!("{} is not a connector", e.id));
+                    continue;
+                }
+                if effect.is_some() && e.kind == "scene" {
+                    problems.add(
+                        &path,
+                        format!("{} is a scene; scenes cannot have an effect", e.id),
+                    );
                     continue;
                 }
                 let was_smart = e.style.smart_grid;
@@ -636,6 +645,9 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 smart.apply(&mut e.style);
                 if let Some(flow) = &flow {
                     e.style.flow = flow.clone();
+                }
+                if let Some(effect) = &effect {
+                    e.style.effect = effect.clone();
                 }
                 if let Some(route) = route {
                     e.style.route = route;

@@ -62,7 +62,15 @@ fn list(items: Value) -> Value {
 /// An arrow's animated flow: true for the defaults, false to remove it, or an object of settings.
 fn flow() -> Value {
     json!({
-        "description":"true|false|{look,speed,spacing,direction,color,size,scenes,delay}",
+        "description":"true|false|{look,speed,spacing,direction,color,end_color,width_pulse,size,scenes,delay}",
+        "type":["boolean","object"],
+    })
+}
+
+/// An element's animated effect: true for defaults (glow), false to remove it, or an object of settings.
+fn effect() -> Value {
+    json!({
+        "description":"true|false|{kind,trigger,speed,intensity,color,end_color,scenes,delay}",
         "type":["boolean","object"],
     })
 }
@@ -112,6 +120,7 @@ pub(crate) fn draw_tool(_profile: Profile) -> Tool {
                         "pressure": {"type":"array","items":{"type":"number"}},
                         "label": {"type":"string"},
                         "id": {"type":"string"},
+                        "effect": effect(),
                     }), &["stage","hand"])})),
                     "behind": text("Stack behind this element or group"),
                     "on": text("Element these marks belong to"),
@@ -254,6 +263,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
                     "dash":choice(Dash::NAMES),
                     "fill_angle":{"type":"number","description":"Hatch direction in degrees"},
                     "flow":flow(),
+                    "effect":effect(),
                     "head":choice(Arrowhead::NAMES),
                     "tail":choice(Arrowhead::NAMES),
                     "relation":relation(),
@@ -486,6 +496,7 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
                     "keep_aspect": {"type":"boolean"},
                     "label_at": choice(&["inside","below","above","right","none"]),
                     "label_box": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},
+                    "effect": effect(),
                 }))),
                 "on": text("Optional existing parent for the whole call"),
                 "arrows": list(object(&["from", "to"], json!({
@@ -511,6 +522,7 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
                     "dash": choice(crate::scene::Dash::NAMES),
                     "via": points(),
                     "flow": flow(),
+                    "effect": effect(),
                 }))),
             }),
         ),
@@ -1802,8 +1814,9 @@ mod tests {
         // measured 85,816 bytes.
         // Slide/Fade transitions, revise replace stencil/look, and sequence_edit description:
         // measured 87,977 bytes.
+        // EF7 element effects and flow end_color/width_pulse: measured 88,938 bytes.
         assert!(
-            catalogue_headless <= 88_500,
+            catalogue_headless <= 89_500,
             "catalogue (every tool's schema): {catalogue_headless}"
         );
         for tool in super::super::registry::catalogue(Profile::Headless) {
@@ -1946,6 +1959,7 @@ mod tests {
             "dash",
             "fill_angle",
             "flow",
+            "effect",
         ] {
             assert!(properties.get(field).is_some(), "style has no {field}");
         }

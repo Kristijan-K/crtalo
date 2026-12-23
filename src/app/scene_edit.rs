@@ -842,6 +842,84 @@ impl AppState {
         }
     }
 
+    /// Whether an element's effect runs while `scene_id` is on screen. An empty `effect.scenes`
+    /// list means every scene.
+    pub fn effect_runs_in_scene(&self, element_id: &str, scene_id: &str) -> bool {
+        self.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == element_id && e.kind != "scene")
+            .and_then(|e| e.style.effect.as_ref())
+            .is_some_and(|effect| {
+                effect.scenes.is_empty() || effect.scenes.iter().any(|id| id == scene_id)
+            })
+    }
+
+    /// Adds or removes an element's effect from one scene as one undo step, writing
+    /// `effect.scenes`.
+    pub fn toggle_effect_in_scene(&mut self, element_id: &str, scene_id: &str) {
+        if self.gesture.is_some() {
+            return;
+        }
+        let scene_ids = self.scene_ids();
+        if !scene_ids.iter().any(|id| id == scene_id) {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let Some(e) = next
+            .elements
+            .iter_mut()
+            .find(|e| e.id == element_id && !e.hidden && e.kind != "scene")
+        else {
+            return;
+        };
+        let Some(effect) = e.style.effect.as_mut() else {
+            return;
+        };
+        let member = effect.scenes.is_empty() || effect.scenes.iter().any(|id| id == scene_id);
+        let message = if member {
+            if effect.scenes.is_empty() {
+                let others: Vec<String> = scene_ids
+                    .iter()
+                    .filter(|id| id.as_str() != scene_id)
+                    .cloned()
+                    .collect();
+                if others.is_empty() {
+                    self.status =
+                        "An effect always runs in at least one scene; turn it off in the style panel"
+                            .into();
+                    return;
+                }
+                if others.len() > 64 {
+                    self.status = "An effect can name at most 64 scenes".into();
+                    return;
+                }
+                effect.scenes = others;
+            } else {
+                effect.scenes.retain(|id| id != scene_id);
+                if effect.scenes.is_empty() {
+                    self.status =
+                        "An effect always runs in at least one scene; turn it off in the style panel"
+                            .into();
+                    return;
+                }
+            }
+            "Effect excluded from this scene"
+        } else {
+            if effect.scenes.len() >= 64 {
+                self.status = "An effect can name at most 64 scenes".into();
+                return;
+            }
+            effect.scenes.push(scene_id.to_owned());
+            "Effect runs in this scene"
+        };
+        e.author.get_or_insert(crate::scene::Author::User);
+        if self.commit(next) {
+            self.status = message.into();
+        }
+    }
+
     /// Opens the Presentation settings popover previewing the given scene, and starts its notes
     /// field from what the scene holds. Window state only.
     pub fn preview_scene_in_presentation(&mut self, id: &str) {

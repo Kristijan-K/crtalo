@@ -269,12 +269,13 @@ impl Headless {
                     out.dark = needed()? == "dark";
                     i += 1;
                 }
-                "--replay-flow" => {
+                "--replay-flow" | "--replay-effects" => {
+                    let flag = args[i].as_str();
                     let text = needed()?;
                     out.replay_flow = match text.as_str() {
                         "on" => true,
                         "off" => false,
-                        _ => return Err(format!("--replay-flow is on or off: {text}")),
+                        _ => return Err(format!("{flag} is on or off: {text}")),
                     };
                     i += 1;
                 }
@@ -501,6 +502,8 @@ mod tests {
         assert!(parse("--replay").unwrap().replay_flow);
         assert!(!parse("--replay --replay-flow off").unwrap().replay_flow);
         assert!(parse("--replay --replay-flow on").unwrap().replay_flow);
+        assert!(!parse("--replay --replay-effects off").unwrap().replay_flow);
+        assert!(parse("--replay --replay-effects on").unwrap().replay_flow);
         for bad in ["--replay-flow", "--replay-flow maybe", "--replay-flow 0"] {
             assert!(parse(bad).is_err(), "{bad}");
         }

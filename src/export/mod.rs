@@ -1974,6 +1974,8 @@ mod connector_flow_export_tests {
             spacing: 30.0,
             direction: FlowDirection::Both,
             color: Some("#ff0000".into()),
+            end_color: None,
+            width_pulse: 0.0,
             size: 3.0,
             scenes: Vec::new(),
             delay: 0.5,
@@ -1982,6 +1984,82 @@ mod connector_flow_export_tests {
         let flowing = arrow_svg(&arrow_doc(Dash::Solid, Some(flow)));
         assert_eq!(plain, flowing, "SVG drew flow particles");
         assert!(!flowing.contains("#ff0000"), "{flowing}");
+    }
+
+    #[test]
+    fn still_exports_ignore_element_effects_and_new_flow_looks() {
+        use crate::render::RenderContext;
+        use crate::scene::{Effect, EffectKind, EffectTrigger};
+
+        let viewport = Viewport::default();
+        let assets = crate::assets::Assets::in_memory();
+        let ctx = RenderContext::new(&viewport, [240.0, 120.0], false, &assets);
+        assert!(ctx.flow.is_none(), "default RenderContext disables flow/effects");
+
+        let plain_doc = arrow_doc(Dash::Solid, None);
+        let plain_svg = arrow_svg(&plain_doc);
+
+        for look in [
+            FlowLook::Surge,
+            FlowLook::Beam,
+            FlowLook::Chevrons,
+            FlowLook::Tracer,
+            FlowLook::Glow,
+        ] {
+            let flow = Flow {
+                look,
+                color: Some("#ff00ff".into()),
+                end_color: Some("#00ffff".into()),
+                width_pulse: 0.6,
+                ..Flow::default()
+            };
+            let mut doc = arrow_doc(Dash::Solid, Some(flow));
+            doc.elements[0].style.effect = Some(Effect {
+                kind: EffectKind::Glow,
+                trigger: EffectTrigger::Always,
+                color: Some("#00ff00".into()),
+                end_color: Some("#0000ff".into()),
+                ..Effect::default()
+            });
+            let svg_out = arrow_svg(&doc);
+            assert_eq!(
+                plain_svg, svg_out,
+                "still SVG changed for flow look {look:?}"
+            );
+        }
+
+        let mut rect_plain = Document::default();
+        let mut rect = Element::new("rect", 10.0, 10.0);
+        rect.id = "r".into();
+        (rect.w, rect.h) = (100.0, 60.0);
+        rect_plain.elements.push(rect);
+        let rect_plain_svg = arrow_svg(&rect_plain);
+
+        for kind in [
+            EffectKind::Glow,
+            EffectKind::Orbit,
+            EffectKind::Ripple,
+            EffectKind::Sheen,
+            EffectKind::Vortex,
+            EffectKind::Highlight,
+            EffectKind::Trace,
+            EffectKind::Boil,
+            EffectKind::Breathe,
+            EffectKind::Float,
+        ] {
+            let mut doc = rect_plain.clone();
+            doc.elements[0].style.effect = Some(Effect {
+                kind,
+                trigger: EffectTrigger::Always,
+                color: Some("#ff3300".into()),
+                ..Effect::default()
+            });
+            assert_eq!(
+                rect_plain_svg,
+                arrow_svg(&doc),
+                "still SVG changed for effect {kind:?}"
+            );
+        }
     }
 }
 

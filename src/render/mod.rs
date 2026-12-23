@@ -28,12 +28,44 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-/// Connector-flow animation state for one rendered frame. `seconds` is the document time and
-/// `clock` maps it to each flow's own local time.
+/// Visual style of a transient presentation click highlight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentationHighlightKind {
+    Pulse,
+    Glow,
+}
+
+/// One active presentation click highlight sampled for a rendered frame.
+/// For `Pulse`, `value` is normalized age in `0.0..=1.0`.
+/// For `Glow`, `value` is elapsed seconds since the glow began.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PresentationHighlightSample {
+    pub element_id: String,
+    pub kind: PresentationHighlightKind,
+    pub value: f32,
+}
+
+/// Connector-flow and element-effect animation state for one rendered frame. `seconds` is the
+/// document time and `clock` maps it to each flow's own local time.
 #[derive(Clone, Copy, Debug)]
 pub struct FlowFrame<'a> {
     pub seconds: f32,
     pub clock: crate::flow::FlowClock<'a>,
+    pub highlights: &'a [PresentationHighlightSample],
+    pub effect_clock: Option<crate::effects::EffectClock<'a>>,
+    pub triggered_flows: Option<&'a HashMap<String, f32>>,
+}
+
+impl<'a> FlowFrame<'a> {
+    pub fn new(seconds: f32, clock: crate::flow::FlowClock<'a>) -> Self {
+        Self {
+            seconds,
+            clock,
+            highlights: &[],
+            effect_clock: None,
+            triggered_flows: None,
+        }
+    }
 }
 
 pub struct RenderContext<'a> {
@@ -573,12 +605,41 @@ pub(crate) fn flow_color(
     theme.color(&raw)
 }
 
-/// Batching accumulator for particles from one or many connectors. Fills are one compound path
-/// per colour/alpha bucket; dashes are round-capped short lines.
+/// Resolve an optional `#rrggbb` or `$token` colour string against the document and theme.
+pub(crate) fn resolve_optional_color(
+    document: &Document,
+    theme: &Theme,
+    value: Option<&str>,
+) -> Option<Color> {
+    let value = value?;
+    let raw = if value.starts_with('$') {
+        crate::components::resolve_color(document, value).ok()?
+    } else {
+        value.to_owned()
+    };
+    Some(theme.color(&raw))
+}
+
+fn lerp_color(a: Color, b: Color, t: f32) -> Color {
+    let t = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+/// Batching accumulator for flow and effect primitives from one or many elements. Fills are one
+/// compound path per colour/alpha bucket; polylines are round-capped segments.
 #[derive(Default)]
 pub(crate) struct FlowShapes {
     fills: BTreeMap<u64, (Color, Vec<Vec<Point>>)>,
-    strokes: Vec<(Point, Point, Color, f32)>,
+    polylines: Vec<(Vec<Point>, Color, f32)>,
 }
 
 fn flow_color_key(color: Color) -> u64 {
@@ -607,7 +668,129 @@ fn flow_circle(center: Point, radius: f32) -> Vec<Point> {
 
 impl FlowShapes {
     pub(crate) fn is_empty(&self) -> bool {
-        self.fills.is_empty() && self.strokes.is_empty()
+        self.fills.is_empty() && self.polylines.is_empty()
+    }
+
+    /// Add precomputed `FlowPrimitive`s (shared by connector flows, element effects, and click
+    /// highlights).
+    pub(crate) fn add_primitives(
+        &mut self,
+        primitives: &[crate::flow::FlowPrimitive],
+        start_color: Color,
+        end_color: Option<Color>,
+        opacity: f32,
+        zoom: f32,
+        map: impl Fn(Point) -> Point,
+    ) {
+        if primitives.is_empty() {
+            return;
+        }
+        let opacity = if opacity.is_finite() {
+            opacity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let zoom = if zoom.is_finite() && zoom > 0.0 {
+            zoom
+        } else {
+            1.0
+        };
+        for primitive in primitives {
+            match primitive {
+                crate::flow::FlowPrimitive::Circle {
+                    at,
+                    radius,
+                    alpha,
+                    t_color,
+                } => {
+                    let base = match end_color {
+                        Some(end) => lerp_color(start_color, end, *t_color),
+                        None => start_color,
+                    };
+                    let a = (base.a * alpha * opacity).clamp(0.0, 1.0);
+                    if a <= 0.002 {
+                        continue;
+                    }
+                    let center = map(*at);
+                    let r = radius * zoom;
+                    if !center.iter().all(|v| v.is_finite()) || !r.is_finite() || r <= 0.0 {
+                        continue;
+                    }
+                    let color = base.alpha(a);
+                    let key = flow_color_key(color);
+                    let entry = self.fills.entry(key).or_insert_with(|| (color, Vec::new()));
+                    entry.1.push(flow_circle(center, r.max(0.25)));
+                }
+                crate::flow::FlowPrimitive::Polyline {
+                    points,
+                    width,
+                    alpha,
+                    t_color,
+                } => {
+                    if points.len() < 2 {
+                        continue;
+                    }
+                    let base = match end_color {
+                        Some(end) => lerp_color(start_color, end, *t_color),
+                        None => start_color,
+                    };
+                    let a = (base.a * alpha * opacity).clamp(0.0, 1.0);
+                    if a <= 0.002 {
+                        continue;
+                    }
+                    let w = (width * zoom).max(0.5);
+                    if !w.is_finite() {
+                        continue;
+                    }
+                    let mut mapped = Vec::with_capacity(points.len());
+                    let mut valid = true;
+                    for p in points {
+                        let m = map(*p);
+                        if !m.iter().all(|v| v.is_finite()) {
+                            valid = false;
+                            break;
+                        }
+                        mapped.push(m);
+                    }
+                    if valid && mapped.len() >= 2 {
+                        self.polylines.push((mapped, base.alpha(a), w));
+                    }
+                }
+                crate::flow::FlowPrimitive::Polygon {
+                    points,
+                    alpha,
+                    t_color,
+                } => {
+                    if points.len() < 3 {
+                        continue;
+                    }
+                    let base = match end_color {
+                        Some(end) => lerp_color(start_color, end, *t_color),
+                        None => start_color,
+                    };
+                    let a = (base.a * alpha * opacity).clamp(0.0, 1.0);
+                    if a <= 0.002 {
+                        continue;
+                    }
+                    let mut mapped = Vec::with_capacity(points.len());
+                    let mut valid = true;
+                    for p in points {
+                        let m = map(*p);
+                        if !m.iter().all(|v| v.is_finite()) {
+                            valid = false;
+                            break;
+                        }
+                        mapped.push(m);
+                    }
+                    if valid && mapped.len() >= 3 {
+                        let color = base.alpha(a);
+                        let key = flow_color_key(color);
+                        let entry = self.fills.entry(key).or_insert_with(|| (color, Vec::new()));
+                        entry.1.push(mapped);
+                    }
+                }
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -624,51 +807,16 @@ impl FlowShapes {
         zoom: f32,
         map: impl Fn(Point) -> Point,
     ) {
-        let particles = crate::flow::particles(path, flow, stroke_width, seconds);
-        if particles.is_empty() {
+        let primitives = crate::flow::primitives(path, flow, stroke_width, seconds);
+        if primitives.is_empty() {
             return;
         }
-        let base = flow_color(document, theme, stroke, flow);
-        if base.a <= 0.0 {
+        let start = flow_color(document, theme, stroke, flow);
+        let end = resolve_optional_color(document, theme, flow.end_color.as_deref());
+        if start.a <= 0.0 && end.is_none_or(|c| c.a <= 0.0) {
             return;
         }
-        let opacity = if opacity.is_finite() {
-            opacity.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let zoom = if zoom.is_finite() && zoom > 0.0 {
-            zoom
-        } else {
-            1.0
-        };
-        for particle in particles {
-            let alpha = (base.a * particle.alpha * opacity).clamp(0.0, 1.0);
-            if alpha <= 0.002 {
-                continue;
-            }
-            let color = base.alpha(alpha);
-            if let Some((start, end)) = particle.dash {
-                let a = map(start);
-                let b = map(end);
-                let width = (particle.radius * 2.0 * zoom).max(0.5);
-                if [a[0], a[1], b[0], b[1], width]
-                    .iter()
-                    .all(|v| v.is_finite())
-                {
-                    self.strokes.push((a, b, color, width));
-                }
-                continue;
-            }
-            let center = map(particle.at);
-            let radius = particle.radius * zoom;
-            if !center.iter().all(|v| v.is_finite()) || !radius.is_finite() || radius <= 0.0 {
-                continue;
-            }
-            let key = flow_color_key(color);
-            let entry = self.fills.entry(key).or_insert_with(|| (color, Vec::new()));
-            entry.1.push(flow_circle(center, radius.max(0.25)));
-        }
+        self.add_primitives(&primitives, start, end, opacity, zoom, map);
     }
 
     pub(crate) fn shape(self, mut shape: Shape) -> Shape {
@@ -679,8 +827,10 @@ impl FlowShapes {
             }
             shape = shape.fill_path(&path, color);
         }
-        for (a, b, color, width) in self.strokes {
-            shape = shape.line(a, b, width, LineCap::Round, color);
+        for (points, color, width) in self.polylines {
+            for pair in points.windows(2) {
+                shape = shape.line(pair[0], pair[1], width, LineCap::Round, color);
+            }
         }
         shape
     }
@@ -727,7 +877,14 @@ pub(crate) fn flow_element(
     } else {
         2.0
     };
-    let pad = flow.size.max(0.0) * stroke_width * 0.5 + stroke_width + 2.0;
+    let pulse_mult = 1.0 + 0.5 * flow.width_pulse.clamp(0.0, 1.0);
+    let look_mult = match flow.look {
+        crate::scene::FlowLook::Glow => 2.4,
+        crate::scene::FlowLook::Beam => 1.55,
+        crate::scene::FlowLook::Chevrons => 1.4,
+        _ => 1.0,
+    };
+    let pad = flow.size.max(0.0) * stroke_width * 0.5 * pulse_mult * look_mult + stroke_width + 2.0;
     let corners = [
         map([min_x - pad, min_y - pad]),
         map([max_x + pad, min_y - pad]),
@@ -775,6 +932,235 @@ pub(crate) fn flow_element(
             .size(width, height)
             .pixel_snap(false),
     )
+}
+
+/// Colour for an effect or presentation click highlight: explicit override if present, else the
+/// element's stroke colour (falling back to the theme accent if the stroke matches the paper).
+pub(crate) fn highlight_color(
+    document: &Document,
+    theme: &Theme,
+    stroke: &str,
+    custom: Option<&str>,
+) -> Color {
+    if let Some(c) = resolve_optional_color(document, theme, custom) {
+        return c;
+    }
+    let resolved = theme.color(stroke);
+    let paper = theme.paper;
+    let diff = (resolved.r - paper.r).abs()
+        + (resolved.g - paper.g).abs()
+        + (resolved.b - paper.b).abs();
+    if resolved.a <= 0.05 || diff < 0.08 {
+        theme.accent
+    } else {
+        resolved
+    }
+}
+
+/// Arrival ages (seconds since the last particle reached `target_id`) from bound incoming
+/// connectors that are currently flowing.
+fn incoming_arrivals(
+    index: &Index,
+    document: &Document,
+    target_id: &str,
+    frame: FlowFrame<'_>,
+) -> Vec<f32> {
+    let mut arrivals = Vec::new();
+    for other in &document.elements {
+        if other.hidden || !geometry::is_connector(other) {
+            continue;
+        }
+        let Some(flow) = other.style.flow.as_ref() else {
+            continue;
+        };
+        if other.bindings.as_ref().and_then(|b| b.end_id.as_deref()) != Some(target_id) {
+            continue;
+        }
+        let Some(flow_t) =
+            crate::flow::flow_time_for(&other.id, flow, &frame.clock, frame.seconds)
+        else {
+            continue;
+        };
+        let path = connector_flow_path(index, other);
+        if let Some(since) = crate::flow::since_last_arrival(path.length, flow, flow_t) {
+            arrivals.push(since);
+        }
+    }
+    arrivals
+}
+
+/// Compute screen-space bounding box covering a list of world-space `FlowPrimitive`s.
+pub(crate) fn primitives_canvas(
+    primitives: &[crate::flow::FlowPrimitive],
+    start_color: Color,
+    end_color: Option<Color>,
+    opacity: f32,
+    zoom: f32,
+    key: String,
+    map: impl Fn(Point) -> Point,
+) -> Option<El> {
+    if primitives.is_empty() {
+        return None;
+    }
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for prim in primitives {
+        match prim {
+            crate::flow::FlowPrimitive::Circle { at, radius, .. } => {
+                let r = radius.max(0.0);
+                min_x = min_x.min(at[0] - r);
+                min_y = min_y.min(at[1] - r);
+                max_x = max_x.max(at[0] + r);
+                max_y = max_y.max(at[1] + r);
+            }
+            crate::flow::FlowPrimitive::Polyline { points, width, .. } => {
+                let half = width.max(0.0) * 0.5 + 1.0;
+                for p in points {
+                    min_x = min_x.min(p[0] - half);
+                    min_y = min_y.min(p[1] - half);
+                    max_x = max_x.max(p[0] + half);
+                    max_y = max_y.max(p[1] + half);
+                }
+            }
+            crate::flow::FlowPrimitive::Polygon { points, .. } => {
+                for p in points {
+                    min_x = min_x.min(p[0]);
+                    min_y = min_y.min(p[1]);
+                    max_x = max_x.max(p[0]);
+                    max_y = max_y.max(p[1]);
+                }
+            }
+        }
+    }
+    if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+        return None;
+    }
+    let pad = 4.0 / zoom.max(1e-4);
+    let corners = [
+        map([min_x - pad, min_y - pad]),
+        map([max_x + pad, min_y - pad]),
+        map([max_x + pad, max_y + pad]),
+        map([min_x - pad, max_y + pad]),
+    ];
+    let mut ox = f32::INFINITY;
+    let mut oy = f32::INFINITY;
+    let mut ex = f32::NEG_INFINITY;
+    let mut ey = f32::NEG_INFINITY;
+    for corner in corners {
+        if !corner.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        ox = ox.min(corner[0]);
+        oy = oy.min(corner[1]);
+        ex = ex.max(corner[0]);
+        ey = ey.max(corner[1]);
+    }
+    let mut shapes = FlowShapes::default();
+    shapes.add_primitives(primitives, start_color, end_color, opacity, zoom, |point| {
+        let mapped = map(point);
+        [mapped[0] - ox, mapped[1] - oy]
+    });
+    if shapes.is_empty() {
+        return None;
+    }
+    let width = (ex - ox).max(1.0);
+    let height = (ey - oy).max(1.0);
+    Some(
+        canvas(shapes.shape(Shape::new()))
+            .key(key)
+            .absolute(ox, oy)
+            .size(width, height)
+            .pixel_snap(false),
+    )
+}
+
+/// One-shot `FlowLook::Pulse` overlay along a connector triggered by clicking its source node.
+#[allow(clippy::too_many_arguments)]
+fn triggered_flow_element(
+    document: &Document,
+    index: &Index,
+    theme: &Theme,
+    e: &Element,
+    elapsed: f32,
+    zoom: f32,
+    key: String,
+    map: impl Fn(Point) -> Point,
+) -> Option<El> {
+    if !geometry::is_connector(e) || !elapsed.is_finite() || elapsed < 0.0 {
+        return None;
+    }
+    let flow = e.style.flow.as_ref()?;
+    let path = connector_flow_path(index, e);
+    if path.length <= 0.0 || !path.length.is_finite() {
+        return None;
+    }
+    let speed = if flow.speed.is_finite() && flow.speed > 0.0 {
+        flow.speed
+    } else {
+        120.0
+    };
+    let duration = path.length / speed + 0.4;
+    if elapsed > duration {
+        return None;
+    }
+    let mut one_shot = flow.clone();
+    one_shot.look = crate::scene::FlowLook::Pulse;
+    one_shot.delay = 0.0;
+    one_shot.scenes.clear();
+    let stroke_width = if e.style.stroke_width.is_finite() {
+        e.style.stroke_width.max(0.0)
+    } else {
+        2.0
+    };
+    let primitives = crate::flow::primitives(&path, &one_shot, stroke_width, elapsed);
+    let start_color = flow_color(document, theme, &e.style.stroke, &one_shot);
+    let end_color = resolve_optional_color(document, theme, one_shot.end_color.as_deref());
+    primitives_canvas(
+        &primitives,
+        start_color,
+        end_color,
+        e.style.opacity,
+        zoom,
+        key,
+        map,
+    )
+}
+
+/// Draw a `Trace` effect's progressive stroke prefix and leading dot.
+pub(crate) fn trace_canvas(
+    sample: &crate::effects::TraceSample,
+    color: Color,
+    stroke_width: f32,
+    opacity: f32,
+    zoom: f32,
+    key: String,
+    map: impl Fn(Point) -> Point,
+) -> Option<El> {
+    if sample.opacity <= 0.002 || sample.strokes.is_empty() {
+        return None;
+    }
+    let mut prims = Vec::with_capacity(sample.strokes.len() + 1);
+    for stroke in &sample.strokes {
+        if stroke.len() >= 2 {
+            prims.push(crate::flow::FlowPrimitive::Polyline {
+                points: stroke.clone(),
+                width: stroke_width.max(1.5),
+                alpha: sample.opacity,
+                t_color: 0.0,
+            });
+        }
+    }
+    if let Some(tip) = sample.tip {
+        prims.push(crate::flow::FlowPrimitive::Circle {
+            at: tip,
+            radius: (stroke_width * 1.4).max(3.0),
+            alpha: sample.opacity,
+            t_color: 0.0,
+        });
+    }
+    primitives_canvas(&prims, color, None, opacity, zoom, key, map)
 }
 
 /// Draw every visible element onto `root`, in painting order.
@@ -874,80 +1260,248 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         let unit = ink::zoom_free(e);
         let draw_zoom = if unit { 1.0 } else { zoom };
         let (opacity, fade) = ink::opacity_split(e, &theme);
-        let local = Local {
-            origin: [b[0], b[1]],
-            zoom: draw_zoom,
-            size: if unit {
-                [(b[2] - b[0]).max(1e-3), (b[3] - b[1]).max(1e-3)]
-            } else {
-                live_size
-            },
-            scroll: markdown_scroll(context, e),
-            link_error,
-            unit,
-            lod: ink::ink_lod(zoom),
-            tile_world: None,
-            tile_clip: None,
-            fade,
+
+        // Compute active element effect sample (if any) and presentation click highlights.
+        let mut active_effect: Option<(
+            &crate::scene::Effect,
+            crate::effects::EffectSample,
+            crate::effects::EffectGeometry,
+        )> = None;
+        let matching_highlights: Vec<&PresentationHighlightSample> = match context.flow {
+            Some(frame) if !frame.highlights.is_empty() => frame
+                .highlights
+                .iter()
+                .filter(|h| h.element_id == e.id)
+                .collect(),
+            _ => Vec::new(),
         };
-        let picture = picture_of(context, e);
-        let version = element_version(
-            e,
-            &theme,
-            zoom,
-            local.scroll,
-            &strokes,
-            picture.as_ref().map(|p| &p.processed),
-            picture.as_ref().and_then(|p| p.plain.as_ref()),
-            document.version,
-            context.mine,
-        );
-        let memo_key = match context.memo_prefix {
-            Some(prefix) => format!("{prefix}-draw-{}", e.id),
-            None => format!("draw-{}", e.id),
-        };
-        let body = rune::memo(memo_key, version, || {
-            #[cfg(test)]
-            DRAWN.set(DRAWN.get() + 1);
-            let body = el().absolute(0.0, 0.0);
-            // A unit drawing takes the size its wrapper is, which the zoom sets.
-            let body = if unit {
-                body.w_full().h_full()
+        if let Some(frame) = context.flow
+            && let Some(effect_clock) = frame.effect_clock
+            && let Some(effect) = e.style.effect.as_ref()
+        {
+            let arrivals = if effect.trigger == crate::scene::EffectTrigger::Arrival {
+                incoming_arrivals(&index, document, &e.id, frame)
             } else {
-                body.size(local.size[0], local.size[1])
+                Vec::new()
             };
-            body.children(element(
-                &local,
-                e,
+            if let Some(sample) =
+                crate::effects::effect_time_for(&e.id, effect, &arrivals, &effect_clock, frame.seconds)
+            {
+                let geom = crate::effects::EffectGeometry::for_element(&index, e);
+                active_effect = Some((effect, sample, geom));
+            }
+        }
+
+        // Tier B effects: Trace, Boil, Breathe, Float + click-pulse pop scale.
+        let mut scale = 1.0_f32;
+        let mut offset_y = 0.0_f32;
+        let mut boil_clone: Option<Element> = None;
+        let mut boil_tag: Option<u64> = None;
+        let mut trace_sample_opt: Option<crate::effects::TraceSample> = None;
+        if let Some((effect, sample, ref geom)) = active_effect {
+            match effect.kind {
+                crate::scene::EffectKind::Trace => {
+                    trace_sample_opt = Some(crate::effects::trace_sample(geom, effect, sample));
+                }
+                crate::scene::EffectKind::Boil => {
+                    let mut h = DefaultHasher::new();
+                    e.id.hash(&mut h);
+                    let seed = crate::effects::boil_seed(h.finish(), effect, sample);
+                    let frame_idx = seed % 3;
+                    let mut cloned = e.clone();
+                    cloned.id = format!("{}-boil-{frame_idx}", e.id);
+                    let intensity = if effect.intensity.is_finite() {
+                        effect.intensity.clamp(0.1, 2.0)
+                    } else {
+                        1.0
+                    };
+                    cloned.style.roughness = cloned.style.roughness.max(0.8 * intensity);
+                    boil_clone = Some(cloned);
+                    boil_tag = Some(seed);
+                }
+                crate::scene::EffectKind::Breathe => {
+                    scale *= crate::effects::breathe_scale(effect, sample);
+                }
+                crate::scene::EffectKind::Float => {
+                    offset_y += crate::effects::float_offset_y(effect, sample) * zoom;
+                }
+                _ => {}
+            }
+        }
+        for hl in &matching_highlights {
+            if hl.kind == PresentationHighlightKind::Pulse {
+                scale *= crate::effects::pop_scale(hl.value);
+            }
+        }
+
+        // Paint Tier A effect overlays and click highlight halos behind/around the element.
+        if let Some((effect, sample, ref geom)) = active_effect {
+            let prims =
+                crate::effects::overlay_primitives(geom, effect, e.style.stroke_width, sample);
+            if !prims.is_empty() {
+                let start_color =
+                    highlight_color(document, &theme, &e.style.stroke, effect.color.as_deref());
+                let end_color =
+                    resolve_optional_color(document, &theme, effect.end_color.as_deref());
+                if let Some(el_fx) = primitives_canvas(
+                    &prims,
+                    start_color,
+                    end_color,
+                    e.style.opacity,
+                    zoom,
+                    format!("fx-{}", e.id),
+                    |point| context.to_screen(point),
+                ) {
+                    root = root.child(el_fx);
+                }
+            }
+        }
+        if !matching_highlights.is_empty() {
+            let hl_geom = active_effect
+                .as_ref()
+                .map(|(_, _, g)| g.clone())
+                .unwrap_or_else(|| crate::effects::EffectGeometry::for_element(&index, e));
+            let hl_color = highlight_color(document, &theme, &e.style.stroke, None);
+            for (hl_idx, hl) in matching_highlights.iter().enumerate() {
+                let prims = match hl.kind {
+                    PresentationHighlightKind::Pulse => {
+                        crate::effects::pulse_overlay_primitives(&hl_geom, hl.value)
+                    }
+                    PresentationHighlightKind::Glow => {
+                        crate::effects::glow_overlay_primitives(&hl_geom, hl.value)
+                    }
+                };
+                if let Some(hl_el) = primitives_canvas(
+                    &prims,
+                    hl_color,
+                    None,
+                    1.0,
+                    zoom,
+                    format!("hl-{}-{hl_idx}", e.id),
+                    |point| context.to_screen(point),
+                ) {
+                    root = root.child(hl_el);
+                }
+            }
+        }
+
+        if let Some(ts) = trace_sample_opt {
+            let fx_color = active_effect
+                .as_ref()
+                .map(|(eff, _, _)| {
+                    highlight_color(document, &theme, &e.style.stroke, eff.color.as_deref())
+                })
+                .unwrap_or_else(|| theme.color(&e.style.stroke));
+            if let Some(trace_el) = trace_canvas(
+                &ts,
+                fx_color,
+                e.style.stroke_width,
+                e.style.opacity,
+                zoom,
+                format!("trace-{}", e.id),
+                |point| context.to_screen(point),
+            ) {
+                root = root.child(trace_el);
+            }
+        } else {
+            let draw_e = boil_clone.as_ref().unwrap_or(e);
+            let local = Local {
+                origin: [b[0], b[1]],
+                zoom: draw_zoom,
+                size: if unit {
+                    [(b[2] - b[0]).max(1e-3), (b[3] - b[1]).max(1e-3)]
+                } else {
+                    live_size
+                },
+                scroll: markdown_scroll(context, e),
+                link_error,
+                unit,
+                lod: ink::ink_lod(zoom),
+                tile_world: None,
+                tile_clip: None,
+                fade,
+            };
+            let picture = picture_of(context, e);
+            let version = element_version(
+                draw_e,
                 &theme,
+                zoom,
+                local.scroll,
                 &strokes,
-                picture.as_ref(),
+                picture.as_ref().map(|p| &p.processed),
+                picture.as_ref().and_then(|p| p.plain.as_ref()),
                 document.version,
                 context.mine,
-                end_boxes,
-            ))
-        });
-        root = root.child(
-            el().key(format!("element-{}", e.id))
-                .absolute(x, y)
-                .size(live_size[0], live_size[1])
-                .layer_opacity(opacity)
-                .child(body),
-        );
-        if let Some(frame) = context.flow
-            && e.style.flow.is_some()
-            && let Some(flow_el) = flow_element(
-                document,
-                &index,
-                &theme,
-                e,
-                frame,
-                zoom,
-                format!("flow-{}", e.id),
-                |point| context.to_screen(point),
-            )
-        {
-            root = root.child(flow_el);
+            );
+            let memo_key = match (context.memo_prefix, boil_tag) {
+                (Some(prefix), Some(tag)) => format!("{prefix}-draw-{}-boil-{tag}", e.id),
+                (Some(prefix), None) => format!("{prefix}-draw-{}", e.id),
+                (None, Some(tag)) => format!("draw-{}-boil-{tag}", e.id),
+                (None, None) => format!("draw-{}", e.id),
+            };
+            let body = rune::memo(memo_key, version, || {
+                #[cfg(test)]
+                DRAWN.set(DRAWN.get() + 1);
+                let body = el().absolute(0.0, 0.0);
+                // A unit drawing takes the size its wrapper is, which the zoom sets.
+                let body = if unit {
+                    body.w_full().h_full()
+                } else {
+                    body.size(local.size[0], local.size[1])
+                };
+                body.children(element(
+                    &local,
+                    draw_e,
+                    &theme,
+                    &strokes,
+                    picture.as_ref(),
+                    document.version,
+                    context.mine,
+                    end_boxes,
+                ))
+            });
+            let draw_w = live_size[0] * scale;
+            let draw_h = live_size[1] * scale;
+            let draw_x = x - (draw_w - live_size[0]) * 0.5;
+            let draw_y = y - (draw_h - live_size[1]) * 0.5 + offset_y;
+            root = root.child(
+                el().key(format!("element-{}", e.id))
+                    .absolute(draw_x, draw_y)
+                    .size(draw_w, draw_h)
+                    .layer_opacity(opacity)
+                    .child(body),
+            );
+        }
+        if let Some(frame) = context.flow {
+            if e.style.flow.is_some()
+                && let Some(flow_el) = flow_element(
+                    document,
+                    &index,
+                    &theme,
+                    e,
+                    frame,
+                    zoom,
+                    format!("flow-{}", e.id),
+                    |point| context.to_screen(point),
+                )
+            {
+                root = root.child(flow_el);
+            }
+            if let Some(triggered) = frame.triggered_flows
+                && let Some(&trigger_t) = triggered.get(&e.id)
+                && let Some(trig_el) = triggered_flow_element(
+                    document,
+                    &index,
+                    &theme,
+                    e,
+                    frame.seconds - trigger_t,
+                    zoom,
+                    format!("trig-flow-{}", e.id),
+                    |point| context.to_screen(point),
+                )
+            {
+                root = root.child(trig_el);
+            }
         }
     }
     root
@@ -2060,6 +2614,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         align,
         text_color,
         flow,
+        effect,
         smart_grid,
         grid_step,
         line_spacing,
@@ -2113,6 +2668,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     )
         .hash(state);
     crate::flow::hash_optional_flow(flow.as_ref(), state);
+    crate::flow::hash_optional_effect(effect.as_ref(), state);
     connector.hash(state);
     points(std::slice::from_ref(own), state);
     for p in pressure {
@@ -2242,10 +2798,7 @@ mod flow_render_tests {
         let mut first_keys = Vec::new();
         for (index, seconds) in [0.0_f32, 1.3].into_iter().enumerate() {
             let mut context = RenderContext::new(&viewport, size, false, &assets);
-            context.flow = Some(FlowFrame {
-                seconds,
-                clock: FlowClock::Always,
-            });
+            context.flow = Some(FlowFrame::new(seconds, FlowClock::Always));
             tiles.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
             if index == 0 {
                 first_keys = tiles.slice_keys();
@@ -2271,10 +2824,7 @@ mod flow_render_tests {
         let index = Index::new(&doc);
         let theme = Theme::on_paper(None, false);
         let e = &doc.elements[0];
-        let frame = FlowFrame {
-            seconds: 1.0,
-            clock: FlowClock::Always,
-        };
+        let frame = FlowFrame::new(1.0, FlowClock::Always);
         assert!(
             flow_element(
                 &doc,
@@ -2325,10 +2875,7 @@ mod flow_render_tests {
         gated.elements[0].style.flow.as_mut().unwrap().scenes = vec!["s2".into()];
         let gated_index = Index::new(&gated);
         let starts: Vec<(String, f32, f32)> = Vec::new();
-        let hidden = FlowFrame {
-            seconds: 1.0,
-            clock: FlowClock::Scenes { starts: &starts },
-        };
+        let hidden = FlowFrame::new(1.0, FlowClock::Scenes { starts: &starts });
         assert!(
             flow_element(
                 &gated,
@@ -2359,10 +2906,7 @@ mod flow_render_tests {
         fn view(state: &Active, _cx: &mut Cx<Active>) -> El {
             let mut context =
                 RenderContext::new(&state.viewport, [800.0, 600.0], false, &state.assets);
-            context.flow = Some(FlowFrame {
-                seconds: 1.0,
-                clock: FlowClock::Always,
-            });
+            context.flow = Some(FlowFrame::new(1.0, FlowClock::Always));
             el().key("root")
                 .w_full()
                 .h_full()

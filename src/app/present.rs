@@ -8,12 +8,13 @@ use crate::camera::{breathing, ease, ease_out_cubic, glide, viewport_for};
 use crate::geometry;
 use crate::replay::{ReplayPace, ReplayPlan};
 use crate::scene::{
-    Document, Element, MAX_TRANSITION_SECS, MIN_TRANSITION_SECS, PresentControls, SlideDirection,
-    SlideSettings, Transition, Viewport,
+    ClickHighlight, Document, EffectTrigger, Element, MAX_TRANSITION_SECS, MIN_TRANSITION_SECS,
+    PresentControls, SlideDirection, SlideSettings, Transition, Viewport,
 };
 use crate::scenes;
-use rune::{Drag, Key, KeyEvent, Live, Phase, Tx};
+use rune::{Drag, Key, KeyEvent, Live, Mods, Phase, Tx};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// How long a glide between slides takes.
@@ -30,6 +31,48 @@ const HUD_POINTER_GAP: Duration = Duration::from_millis(150);
 const CLICK_SLOP: f32 = 4.0;
 /// Auto-advance waits this long after the last laser point before it resumes.
 const LASER_RESUME: Duration = Duration::from_secs(2);
+/// Duration of one presentation click-to-pulse animation.
+const PULSE_DURATION: Duration = Duration::from_millis(900);
+/// Auto-advance waits this long after a click highlight before it resumes.
+const HIGHLIGHT_RESUME: Duration = Duration::from_millis(2500);
+/// How long the click-mode toast stays visible after cycling with `C`.
+const CLICK_TOAST_DURATION: Duration = Duration::from_millis(1800);
+
+/// Whether a click highlight is a brief expanding pulse or a sustained breathing glow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HighlightStyle {
+    Pulse,
+    Glow,
+}
+
+/// One ephemeral highlight placed on an element during a presentation (never saved, never dirties
+/// the document).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PresentationHighlight {
+    pub element_id: String,
+    pub style: HighlightStyle,
+    pub started_at: Instant,
+}
+
+/// Short label for the HUD button showing the active click-highlight mode.
+pub fn click_highlight_button_label(mode: ClickHighlight) -> &'static str {
+    match mode {
+        ClickHighlight::Pulse => "Click: Pulse",
+        ClickHighlight::Glow => "Click: Glow",
+        ClickHighlight::PinGlow => "Click: Pin",
+        ClickHighlight::Off => "Click: Off",
+    }
+}
+
+/// Next mode when cycling with `C` or the HUD button.
+pub fn next_click_highlight(mode: ClickHighlight) -> ClickHighlight {
+    match mode {
+        ClickHighlight::Pulse => ClickHighlight::Glow,
+        ClickHighlight::Glow => ClickHighlight::PinGlow,
+        ClickHighlight::PinGlow => ClickHighlight::Off,
+        ClickHighlight::Off => ClickHighlight::Pulse,
+    }
+}
 
 /// The distance between two window points, in points.
 fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -330,6 +373,67 @@ pub struct Presenting {
     /// `(scene id, start, end)` presentation times for flow scene gating. `end` is infinite while
     /// that slide is the current one.
     pub flow_starts: Vec<(String, f32, f32)>,
+    /// Active click-highlight mode for this presentation (starts from `meta.slides.click_highlight`).
+    pub click_highlight: ClickHighlight,
+    /// Ephemeral pulse and glow highlights currently active on this slide.
+    pub highlights: Vec<PresentationHighlight>,
+    /// Pre-sampled highlight entries matching `highlights`, borrowed by `FlowFrame`.
+    pub highlight_samples: Vec<crate::render::PresentationHighlightSample>,
+    /// Element id -> presentation seconds when last clicked (for `EffectTrigger::Click`).
+    pub clicked_effects: HashMap<String, f32>,
+    /// Connector id -> presentation seconds when last cascaded by clicking its source node.
+    pub triggered_flows: HashMap<String, f32>,
+    /// When the last click highlight or click effect fired; holds auto-advance like `laser_at`.
+    pub highlight_at: Option<Instant>,
+    /// Brief toast message shown in the HUD after cycling click mode with `C`.
+    pub click_toast: Option<(String, Instant)>,
+}
+
+impl Presenting {
+    /// Remove finished `Pulse` highlights and refresh `highlight_samples` at `now`.
+    pub(super) fn sync_highlights(&mut self, now: Instant) {
+        let pulse_secs = PULSE_DURATION.as_secs_f32();
+        self.highlights.retain(|h| match h.style {
+            HighlightStyle::Pulse => now.saturating_duration_since(h.started_at) < PULSE_DURATION,
+            HighlightStyle::Glow => true,
+        });
+        self.highlight_samples.clear();
+        self.highlight_samples.reserve(self.highlights.len());
+        for h in &self.highlights {
+            let elapsed = now.saturating_duration_since(h.started_at).as_secs_f32();
+            match h.style {
+                HighlightStyle::Pulse => {
+                    let age = (elapsed / pulse_secs).clamp(0.0, 1.0);
+                    if age < 1.0 {
+                        self.highlight_samples.push(
+                            crate::render::PresentationHighlightSample {
+                                element_id: h.element_id.clone(),
+                                kind: crate::render::PresentationHighlightKind::Pulse,
+                                value: age,
+                            },
+                        );
+                    }
+                }
+                HighlightStyle::Glow => {
+                    self.highlight_samples.push(
+                        crate::render::PresentationHighlightSample {
+                            element_id: h.element_id.clone(),
+                            kind: crate::render::PresentationHighlightKind::Glow,
+                            value: elapsed.max(0.0),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Clear all ephemeral highlights, click-triggered effects, and cascaded flows.
+    pub(super) fn clear_ephemeral_highlights(&mut self) {
+        self.highlights.clear();
+        self.highlight_samples.clear();
+        self.clicked_effects.clear();
+        self.triggered_flows.clear();
+    }
 }
 
 /// The id of the scene element presented as slide `index`, when slides are scenes (frames have
@@ -455,6 +559,13 @@ impl AppState {
             .slides
             .as_ref()
             .is_some_and(|s| s.show_notes);
+        let click_highlight = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .map_or(ClickHighlight::Pulse, |s| s.click_highlight);
         self.popover = None;
         self.context_menu = None;
         self.selected.clear();
@@ -502,6 +613,13 @@ impl AppState {
             hidden_hint_at: (controls == PresentControls::None).then_some(now),
             started: now,
             flow_starts,
+            click_highlight,
+            highlights: Vec::new(),
+            highlight_samples: Vec::new(),
+            clicked_effects: HashMap::new(),
+            triggered_flows: HashMap::new(),
+            highlight_at: None,
+            click_toast: None,
         });
         self.presentation_intro_cache.clear();
         if self
@@ -690,6 +808,13 @@ impl AppState {
             hidden_hint_at: current.hidden_hint_at,
             started: current.started,
             flow_starts,
+            click_highlight: current.click_highlight,
+            highlights: Vec::new(),
+            highlight_samples: Vec::new(),
+            clicked_effects: HashMap::new(),
+            triggered_flows: HashMap::new(),
+            highlight_at: None,
+            click_toast: current.click_toast,
         });
         let landed = self.slideshow.as_ref().unwrap().landed;
         self.begin_slide_intro(index, landed, now);
@@ -812,6 +937,9 @@ impl AppState {
         if p.laser_at.is_some_and(|at| now < at + LASER_RESUME) {
             return false;
         }
+        if p.highlight_at.is_some_and(|at| now < at + HIGHLIGHT_RESUME) {
+            return false;
+        }
         !(p.ended && !slides.looping)
     }
 
@@ -906,6 +1034,17 @@ impl AppState {
         let Some(p) = self.slideshow.as_mut() else {
             return out;
         };
+        let had_highlights = !p.highlights.is_empty();
+        p.sync_highlights(now);
+        if had_highlights && p.highlights.is_empty() {
+            out.changed = true;
+        }
+        if let Some((_, toast_at)) = &p.click_toast
+            && now.saturating_duration_since(*toast_at) >= CLICK_TOAST_DURATION
+        {
+            p.click_toast = None;
+            out.changed = true;
+        }
         if p.replayed && self.modal != Modal::Replay {
             // The replay closed: the slide's time starts again in full.
             p.replayed = false;
@@ -976,6 +1115,19 @@ impl AppState {
                 let wait = until - now;
                 out.wake = Some(out.wake.map_or(wait, |w| w.min(wait)));
             }
+        }
+        // A click highlight hold ends HIGHLIGHT_RESUME after its last click; wake then to resume.
+        if let Some(at) = self.slideshow.as_ref().and_then(|p| p.highlight_at) {
+            let until = at + HIGHLIGHT_RESUME;
+            if now < until {
+                let wait = until - now;
+                out.wake = Some(out.wake.map_or(wait, |w| w.min(wait)));
+            }
+        }
+        if self.has_active_highlights(now) {
+            let frame = Duration::from_millis(33);
+            out.wake = Some(out.wake.map_or(frame, |w| w.min(frame)));
+            out.changed = true;
         }
         let (flow_running, flow_wait) = self.presentation_flow_status(now);
         if flow_running {
@@ -1103,6 +1255,137 @@ impl AppState {
             return;
         }
         self.edit_slides(|s| s.controls = controls);
+    }
+
+    /// Saves what clicking a content element does during a presentation. One undo step.
+    pub fn set_click_highlight(&mut self, mode: ClickHighlight) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if self.edit_slides(|s| s.click_highlight = mode)
+            && let Some(p) = self.slideshow.as_mut()
+        {
+            p.click_highlight = mode;
+        }
+    }
+
+    /// Cycles the click-highlight mode for this presentation only (unsaved, no undo step).
+    pub fn cycle_click_highlight(&mut self) {
+        self.cycle_click_highlight_at(Instant::now());
+    }
+
+    fn cycle_click_highlight_at(&mut self, now: Instant) {
+        let Some(p) = self.slideshow.as_mut() else {
+            return;
+        };
+        let next = next_click_highlight(p.click_highlight);
+        p.click_highlight = next;
+        p.hud_at = Some(now);
+        p.click_toast = Some((click_highlight_button_label(next).to_owned(), now));
+    }
+
+    /// Clears all ephemeral presentation highlights and click-triggered effects (`Shift+C`).
+    pub fn clear_click_highlights(&mut self) {
+        if let Some(p) = self.slideshow.as_mut() {
+            p.clear_ephemeral_highlights();
+        }
+    }
+
+    /// Active click-mode toast text if still within its display window.
+    pub fn click_toast(&self, now: Instant) -> Option<&str> {
+        let p = self.slideshow.as_ref()?;
+        let (label, at) = p.click_toast.as_ref()?;
+        (now.saturating_duration_since(*at) < CLICK_TOAST_DURATION).then_some(label.as_str())
+    }
+
+    /// The active click-highlight mode for the running presentation, or the saved default.
+    pub fn current_click_highlight(&self) -> ClickHighlight {
+        self.slideshow.as_ref().map_or_else(
+            || {
+                self.store
+                    .document
+                    .meta
+                    .slides
+                    .as_ref()
+                    .map_or(ClickHighlight::Pulse, |s| s.click_highlight)
+            },
+            |p| p.click_highlight,
+        )
+    }
+
+    /// The topmost content element at world coordinates `world`, excluding hidden elements and
+    /// `"scene"` / `"frame"` metadata containers.
+    pub fn present_element_at(&self, world: [f32; 2]) -> Option<&Element> {
+        let id = crate::geometry::hit_where(&self.store.document, world[0], world[1], |e| {
+            !e.hidden && !matches!(e.kind.as_str(), "scene" | "frame")
+        })?;
+        self.store.document.elements.iter().find(|e| e.id == id)
+    }
+
+    /// Record a one-shot pulse cascade for every outgoing flowing connector bound to `element_id`.
+    fn cascade_outgoing_flows(&mut self, element_id: &str, now: Instant) {
+        let Some(p) = self.slideshow.as_ref() else {
+            return;
+        };
+        let t = now.saturating_duration_since(p.started).as_secs_f32();
+        let outgoing: Vec<String> = self
+            .store
+            .document
+            .elements
+            .iter()
+            .filter(|e| {
+                !e.hidden
+                    && geometry::is_connector(e)
+                    && e.style.flow.is_some()
+                    && e.bindings.as_ref().and_then(|b| b.start_id.as_deref()) == Some(element_id)
+            })
+            .map(|e| e.id.clone())
+            .collect();
+        if let Some(p) = self.slideshow.as_mut() {
+            for cid in outgoing {
+                p.triggered_flows.insert(cid, t);
+            }
+        }
+    }
+
+    /// Whether any ephemeral click highlight, click-triggered effect, or cascaded flow is active.
+    fn has_active_highlights(&self, now: Instant) -> bool {
+        let Some(p) = self.slideshow.as_ref() else {
+            return false;
+        };
+        if p.highlights.iter().any(|h| match h.style {
+            HighlightStyle::Pulse => now.saturating_duration_since(h.started_at) < PULSE_DURATION,
+            HighlightStyle::Glow => true,
+        }) {
+            return true;
+        }
+        if !p.clicked_effects.is_empty() {
+            return true;
+        }
+        if !p.triggered_flows.is_empty() {
+            let t = now.saturating_duration_since(p.started).as_secs_f32();
+            let index = geometry::Index::new(&self.store.document);
+            for (cid, &start_t) in &p.triggered_flows {
+                let elapsed = t - start_t;
+                if elapsed < 0.0 {
+                    continue;
+                }
+                if let Some(e) = index.get(cid)
+                    && let Some(flow) = e.style.flow.as_ref()
+                {
+                    let path = crate::render::connector_flow_path(&index, e);
+                    let speed = if flow.speed.is_finite() && flow.speed > 0.0 {
+                        flow.speed
+                    } else {
+                        120.0
+                    };
+                    if elapsed <= path.length / speed + 0.4 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Sets the deck-wide transition style and applies it to every scene in one undo step.
@@ -1455,6 +1738,12 @@ impl AppState {
             clock: crate::flow::FlowClock::Scenes {
                 starts: &presenting.flow_starts,
             },
+            highlights: &presenting.highlight_samples,
+            effect_clock: Some(crate::effects::EffectClock::Scenes {
+                starts: &presenting.flow_starts,
+                clicked_at: &presenting.clicked_effects,
+            }),
+            triggered_flows: Some(&presenting.triggered_flows),
         })
     }
 
@@ -1553,6 +1842,7 @@ impl AppState {
             || (!sticky_end && self.hud_alpha(now).is_some())
             || self.hidden_hint_alpha(now).is_some()
             || self.presentation_flow_status(now).0
+            || self.has_active_highlights(now)
     }
 
     /// Keys while presenting: they navigate, replay or pause. Other keys, Q included, do nothing,
@@ -1572,6 +1862,10 @@ impl AppState {
             Key::Text(c) if c == "p" || c == "P" => self.toggle_pause(),
             Key::Text(c) if c == "h" || c == "H" => self.cycle_present_controls(),
             Key::Text(c) if c == "n" || c == "N" => self.toggle_present_notes(),
+            Key::Text(c) if (c == "c" || c == "C") && ev.mods.shift => {
+                self.clear_click_highlights();
+            }
+            Key::Text(c) if c == "c" || c == "C" => self.cycle_click_highlight(),
             Key::Text(c) if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() => {
                 let n = c.parse::<usize>().unwrap_or(1);
                 if (1..=9).contains(&n) {
@@ -1588,7 +1882,7 @@ impl AppState {
     /// CLICK_SLOP is a click and advances, unless it ends on the HUD. A press that travels further
     /// draws a laser stroke and never advances. Nothing else (panning, selecting, editing) reaches
     /// the drawing, and a press that starts on the HUD never draws or advances.
-    pub(super) fn present_drag(&mut self, drag: &Drag, tx: &mut rune::Tx) -> bool {
+    pub(super) fn present_drag(&mut self, drag: &Drag, mods: Mods, tx: &mut rune::Tx) -> bool {
         if !self.presenting() {
             return false;
         }
@@ -1637,9 +1931,126 @@ impl AppState {
                     let now = Instant::now();
                     if let Some(v) = self.presented_viewport(self.canvas_size, now) {
                         let world = [(here[0] - v.pan_x) / v.zoom, (here[1] - v.pan_y) / v.zoom];
+                        // 1. Linked element: trigger link + brief Pulse highlight.
                         if let Some(id) = self.linked_element_at(world).map(|e| e.id.clone()) {
                             self.trigger_element_link(&id, tx);
+                            if let Some(p) = self.slideshow.as_mut() {
+                                p.highlights.retain(|h| {
+                                    !(h.element_id == id && h.style == HighlightStyle::Pulse)
+                                });
+                                p.highlights.push(PresentationHighlight {
+                                    element_id: id.clone(),
+                                    style: HighlightStyle::Pulse,
+                                    started_at: now,
+                                });
+                                p.highlight_at = Some(now);
+                                p.sync_highlights(now);
+                            }
+                            self.cascade_outgoing_flows(&id, now);
+                            self.sync_clock(now);
                             return true;
+                        }
+                        // 2. Content element click-effect or click-highlight.
+                        if let Some((id, is_click_effect)) = self
+                            .present_element_at(world)
+                            .map(|e| {
+                                let eff = e
+                                    .style
+                                    .effect
+                                    .as_ref()
+                                    .is_some_and(|ef| ef.trigger == EffectTrigger::Click);
+                                (e.id.clone(), eff)
+                            })
+                        {
+                            if is_click_effect {
+                                if let Some(p) = self.slideshow.as_mut() {
+                                    let t = now.saturating_duration_since(p.started).as_secs_f32();
+                                    p.clicked_effects.insert(id.clone(), t);
+                                    p.highlight_at = Some(now);
+                                }
+                                self.cascade_outgoing_flows(&id, now);
+                                self.sync_clock(now);
+                                return true;
+                            }
+                            let mode = self
+                                .slideshow
+                                .as_ref()
+                                .map_or(ClickHighlight::Off, |p| p.click_highlight);
+                            if mode != ClickHighlight::Off || mods.shift {
+                                let effective_mode = if mode == ClickHighlight::Off && mods.shift {
+                                    ClickHighlight::Pulse
+                                } else {
+                                    mode
+                                };
+                                if let Some(p) = self.slideshow.as_mut() {
+                                    match effective_mode {
+                                        ClickHighlight::Pulse => {
+                                            p.highlights.retain(|h| {
+                                                !(h.element_id == id
+                                                    && h.style == HighlightStyle::Pulse)
+                                            });
+                                            p.highlights.push(PresentationHighlight {
+                                                element_id: id.clone(),
+                                                style: HighlightStyle::Pulse,
+                                                started_at: now,
+                                            });
+                                        }
+                                        ClickHighlight::Glow => {
+                                            let already = p.highlights.iter().any(|h| {
+                                                h.element_id == id
+                                                    && h.style == HighlightStyle::Glow
+                                            });
+                                            if already {
+                                                p.highlights.retain(|h| {
+                                                    !(h.element_id == id
+                                                        && h.style == HighlightStyle::Glow)
+                                                });
+                                            } else {
+                                                p.highlights
+                                                    .retain(|h| h.style != HighlightStyle::Glow);
+                                                p.highlights.push(PresentationHighlight {
+                                                    element_id: id.clone(),
+                                                    style: HighlightStyle::Glow,
+                                                    started_at: now,
+                                                });
+                                                p.highlights.retain(|h| {
+                                                    !(h.element_id == id
+                                                        && h.style == HighlightStyle::Pulse)
+                                                });
+                                                p.highlights.push(PresentationHighlight {
+                                                    element_id: id.clone(),
+                                                    style: HighlightStyle::Pulse,
+                                                    started_at: now,
+                                                });
+                                            }
+                                        }
+                                        ClickHighlight::PinGlow => {
+                                            let already = p.highlights.iter().any(|h| {
+                                                h.element_id == id
+                                                    && h.style == HighlightStyle::Glow
+                                            });
+                                            if already {
+                                                p.highlights.retain(|h| {
+                                                    !(h.element_id == id
+                                                        && h.style == HighlightStyle::Glow)
+                                                });
+                                            } else {
+                                                p.highlights.push(PresentationHighlight {
+                                                    element_id: id.clone(),
+                                                    style: HighlightStyle::Glow,
+                                                    started_at: now,
+                                                });
+                                            }
+                                        }
+                                        ClickHighlight::Off => {}
+                                    }
+                                    p.highlight_at = Some(now);
+                                    p.sync_highlights(now);
+                                }
+                                self.cascade_outgoing_flows(&id, now);
+                                self.sync_clock(now);
+                                return true;
+                            }
                         }
                     }
                     self.present_next();
@@ -3740,5 +4151,243 @@ mod flow_tests {
         );
         let mut awake = Tx::default();
         assert!(crate::app::poll(&mut rt.state, 0.0, &mut awake));
+    }
+}
+
+#[cfg(test)]
+mod click_highlight_tests {
+    use super::*;
+    use crate::app::tests::{rect_at, rt_for};
+    use crate::scene::{Bindings, Element, Flow, SlideSettings};
+    use rune::{Key, KeyEvent, Mods};
+
+    fn key(k: Key) -> KeyEvent {
+        KeyEvent {
+            key: k,
+            mods: Mods::default(),
+        }
+    }
+
+    fn index_of(s: &AppState) -> usize {
+        s.slideshow.as_ref().expect("presenting").slide
+    }
+
+    fn deck(frames: &[(&str, f32, f32)]) -> AppState {
+        let mut s = AppState::new();
+        s.canvas_size = [1200.0, 800.0];
+        for (id, x, y) in frames {
+            let mut e = Element::new("frame", *x, *y);
+            e.id = (*id).into();
+            e.w = 300.0;
+            e.h = 200.0;
+            s.store.document.elements.push(e);
+        }
+        s
+    }
+
+    fn screen_of_world(s: &AppState, world: [f32; 2]) -> [f32; 2] {
+        let v = s
+            .presented_viewport(s.canvas_size, Instant::now())
+            .expect("presenting viewport");
+        [world[0] * v.zoom + v.pan_x, world[1] * v.zoom + v.pan_y]
+    }
+
+    fn click_world(rt: &mut rune::Runtime<AppState>, world: [f32; 2]) {
+        let pt = screen_of_world(&rt.state, world);
+        rt.pointer_down(pt[0], pt[1]);
+        rt.pointer_up(pt[0], pt[1]);
+        rt.frame(0.016);
+    }
+
+    fn two_slide_deck_with_boxes() -> AppState {
+        let mut s = deck(&[("s1", 0.0, 0.0), ("s2", 400.0, 0.0)]);
+        let mut b1 = rect_at("b1", 40.0, 40.0);
+        b1.w = 100.0;
+        b1.h = 60.0;
+        b1.style.fill = "#ffffff".into();
+        let mut b2 = rect_at("b2", 160.0, 40.0);
+        b2.w = 100.0;
+        b2.h = 60.0;
+        b2.style.fill = "#ffffff".into();
+        s.store.document.elements.push(b1);
+        s.store.document.elements.push(b2);
+        s
+    }
+
+    #[test]
+    fn clicking_a_content_element_pulses_it_without_advancing() {
+        let mut rt = rt_for(two_slide_deck_with_boxes());
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        assert_eq!(index_of(&rt.state), 0);
+
+        // Default click_highlight is Pulse.
+        click_world(&mut rt, [90.0, 70.0]);
+        assert_eq!(index_of(&rt.state), 0, "clicking a box must not advance");
+        let p = rt.state.slideshow.as_ref().unwrap();
+        assert_eq!(p.highlights.len(), 1);
+        assert_eq!(p.highlights[0].element_id, "b1");
+        assert_eq!(p.highlights[0].style, super::HighlightStyle::Pulse);
+        assert_eq!(p.highlight_samples.len(), 1);
+        assert_eq!(
+            p.highlight_samples[0].kind,
+            crate::render::PresentationHighlightKind::Pulse
+        );
+    }
+
+    #[test]
+    fn clicking_empty_canvas_or_frame_still_advances() {
+        let mut rt = rt_for(two_slide_deck_with_boxes());
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        assert_eq!(index_of(&rt.state), 0);
+
+        // Click inside frame s1 away from both boxes.
+        click_world(&mut rt, [10.0, 150.0]);
+        assert_eq!(index_of(&rt.state), 1, "clicking frame background advances");
+    }
+
+    #[test]
+    fn glow_mode_toggles_single_focus_and_pin_glow_keeps_multiple() {
+        let mut s = two_slide_deck_with_boxes();
+        s.set_click_highlight(crate::scene::ClickHighlight::Glow);
+        let mut rt = rt_for(s);
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+
+        // Clicking b1 turns on Glow (+ entry Pulse).
+        click_world(&mut rt, [90.0, 70.0]);
+        let glows = |s: &AppState| -> Vec<String> {
+            s.slideshow
+                .as_ref()
+                .unwrap()
+                .highlights
+                .iter()
+                .filter(|h| h.style == super::HighlightStyle::Glow)
+                .map(|h| h.element_id.clone())
+                .collect()
+        };
+        assert_eq!(glows(&rt.state), vec!["b1"]);
+
+        // Clicking b2 replaces b1's glow in Glow mode.
+        click_world(&mut rt, [210.0, 70.0]);
+        assert_eq!(glows(&rt.state), vec!["b2"]);
+
+        // Clicking b2 again toggles its glow off.
+        click_world(&mut rt, [210.0, 70.0]);
+        assert!(glows(&rt.state).is_empty());
+
+        // Switch to PinGlow via C key (Glow -> PinGlow).
+        rt.key(key(Key::Text("c".into())));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.current_click_highlight(),
+            crate::scene::ClickHighlight::PinGlow
+        );
+        click_world(&mut rt, [90.0, 70.0]);
+        click_world(&mut rt, [210.0, 70.0]);
+        let pinned = glows(&rt.state);
+        assert_eq!(pinned, vec!["b1", "b2"], "PinGlow keeps multiple glows");
+
+        // Shift+C clears all highlights.
+        rt.key(KeyEvent {
+            key: Key::Text("C".into()),
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(0.016);
+        assert!(rt.state.slideshow.as_ref().unwrap().highlights.is_empty());
+    }
+
+    #[test]
+    fn advancing_a_slide_clears_ephemeral_highlights_and_never_dirties_document() {
+        let mut rt = rt_for(two_slide_deck_with_boxes());
+        let before = rt.state.store.document.clone();
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        click_world(&mut rt, [90.0, 70.0]);
+        assert!(!rt.state.slideshow.as_ref().unwrap().highlights.is_empty());
+
+        rt.state.present_next();
+        let p = rt.state.slideshow.as_ref().unwrap();
+        assert_eq!(p.slide, 1);
+        assert!(p.highlights.is_empty());
+        assert!(p.highlight_samples.is_empty());
+        assert!(p.clicked_effects.is_empty());
+        assert!(p.triggered_flows.is_empty());
+        assert_eq!(rt.state.store.document, before, "document is never dirtied");
+    }
+
+    #[test]
+    fn active_pulse_keeps_presentation_busy_until_it_finishes() {
+        let mut rt = rt_for(two_slide_deck_with_boxes());
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        let start = Instant::now();
+        click_world(&mut rt, [90.0, 70.0]);
+
+        // Past HUD fade so only the pulse can keep it busy.
+        let p = rt.state.slideshow.as_mut().unwrap();
+        p.hud_at = Some(start - Duration::from_secs(10));
+        p.moved_at = None;
+        let mid = start + Duration::from_millis(200);
+        assert!(rt.state.presentation_busy(mid));
+
+        let done = start + super::PULSE_DURATION + Duration::from_millis(50);
+        rt.state.tick_presentation(done);
+        assert!(rt.state.slideshow.as_ref().unwrap().highlights.is_empty());
+        assert!(!rt.state.presentation_busy(done));
+    }
+
+    #[test]
+    fn click_highlight_holds_auto_advance_clock_like_laser() {
+        let mut s = two_slide_deck_with_boxes();
+        s.store.document.meta.slides = Some(SlideSettings {
+            auto_advance: true,
+            show_for: Some(5.0),
+            ..Default::default()
+        });
+        let mut rt = rt_for(s);
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        click_world(&mut rt, [90.0, 70.0]);
+        let click_at = rt.state.slideshow.as_ref().unwrap().highlight_at.unwrap();
+        assert!(
+            !rt.state.clock_wanted(click_at + Duration::from_millis(500)),
+            "auto-advance clock held shortly after click highlight"
+        );
+        assert!(
+            rt.state
+                .clock_wanted(click_at + super::HIGHLIGHT_RESUME + Duration::from_millis(10)),
+            "auto-advance clock resumes after HIGHLIGHT_RESUME"
+        );
+    }
+
+    #[test]
+    fn clicking_a_node_cascades_outgoing_flowing_connectors() {
+        let mut s = two_slide_deck_with_boxes();
+        let mut arrow = Element::new("arrow", 140.0, 70.0);
+        arrow.id = "edge1".into();
+        arrow.w = 20.0;
+        arrow.h = 0.0;
+        arrow.bindings = Some(Bindings {
+            start_id: Some("b1".into()),
+            end_id: Some("b2".into()),
+            ..Default::default()
+        });
+        arrow.style.flow = Some(Flow::default());
+        s.store.document.elements.push(arrow);
+
+        let mut rt = rt_for(s);
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        click_world(&mut rt, [90.0, 70.0]);
+        let p = rt.state.slideshow.as_ref().unwrap();
+        assert!(
+            p.triggered_flows.contains_key("edge1"),
+            "clicking b1 cascades outgoing flowing connector edge1"
+        );
     }
 }

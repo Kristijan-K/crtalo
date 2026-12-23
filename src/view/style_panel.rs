@@ -6,8 +6,8 @@ use super::{Palette, button, panel, small};
 use crate::app::style::Mixed;
 use crate::app::{AppState, Popover, Tool};
 use crate::scene::{
-    Align, Arrowhead, Brush, Dash, ELBOW_CORNER_PRESETS, FillStyle, Flow, FlowDirection, FlowLook,
-    Font, Hand, LineJump, Relation, Route,
+    Align, Arrowhead, Brush, Dash, ELBOW_CORNER_PRESETS, Effect, EffectKind, EffectTrigger,
+    FillStyle, Flow, FlowDirection, FlowLook, Font, Hand, LineJump, Relation, Route,
 };
 use crate::shortcut_text::shortcut_label;
 use rune::{Color, Cursor, El, LineCap, Phase, Shape, canvas, col, el, row, text, text_input};
@@ -890,57 +890,140 @@ fn flow_look_icon(look: Option<FlowLook>, color: Color) -> El {
             );
             shape = dot(shape, 10.0, 10.0, 1.8);
         }
+        Some(FlowLook::Surge) => {
+            shape = shape.stroke_with(
+                vec![
+                    [3.0, 10.0],
+                    [6.5, 6.5],
+                    [10.0, 10.0],
+                    [13.5, 13.5],
+                    [17.0, 10.0],
+                ],
+                false,
+                2.0,
+                LineCap::Round,
+                color,
+            );
+        }
+        Some(FlowLook::Beam) => {
+            shape = shape.fill(
+                vec![[3.0, 10.0], [16.5, 6.5], [17.5, 10.0], [16.5, 13.5]],
+                color,
+            );
+        }
+        Some(FlowLook::Chevrons) => {
+            shape = shape.stroke_with(
+                vec![[4.0, 6.0], [8.5, 10.0], [4.0, 14.0]],
+                false,
+                1.8,
+                LineCap::Round,
+                color,
+            );
+            shape = shape.stroke_with(
+                vec![[11.0, 6.0], [15.5, 10.0], [11.0, 14.0]],
+                false,
+                1.8,
+                LineCap::Round,
+                color,
+            );
+        }
+        Some(FlowLook::Tracer) => {
+            shape = shape.line(
+                [3.0, 10.0],
+                [17.0, 10.0],
+                1.1,
+                LineCap::Round,
+                color.alpha(0.35),
+            );
+            shape = shape.line([6.5, 10.0], [14.5, 10.0], 2.6, LineCap::Round, color);
+        }
+        Some(FlowLook::Glow) => {
+            shape = shape.fill(
+                crate::geometry::ellipse([10.0, 10.0], [6.5, 6.5], 0.08),
+                color.alpha(0.22),
+            );
+            shape = shape.fill(
+                crate::geometry::ellipse([10.0, 10.0], [4.2, 4.2], 0.08),
+                color.alpha(0.45),
+            );
+            shape = dot(shape, 10.0, 10.0, 2.2);
+        }
     }
     canvas(shape).size(20.0, 20.0)
 }
 
-/// The five flow choices: Off, Dots, Dashes, Comet and Pulse.
+/// The 2x5 grid of flow choices:
+/// Row 1: Off, Dots, Dashes, Comet, Pulse
+/// Row 2: Surge, Beam, Chevrons, Tracer, Glow
 fn flow_look_row(current: Mixed<Option<FlowLook>>, p: &Palette) -> El {
-    const CHOICES: [Option<FlowLook>; 5] = [
-        None,
-        Some(FlowLook::Dots),
-        Some(FlowLook::Dashes),
-        Some(FlowLook::Comet),
-        Some(FlowLook::Pulse),
+    const ROWS: [[Option<FlowLook>; 5]; 2] = [
+        [
+            None,
+            Some(FlowLook::Dots),
+            Some(FlowLook::Dashes),
+            Some(FlowLook::Comet),
+            Some(FlowLook::Pulse),
+        ],
+        [
+            Some(FlowLook::Surge),
+            Some(FlowLook::Beam),
+            Some(FlowLook::Chevrons),
+            Some(FlowLook::Tracer),
+            Some(FlowLook::Glow),
+        ],
     ];
-    let mut buttons = row().key("style-flow-choice").gap(3.0).flex_wrap();
-    for choice in CHOICES {
-        let active = current == Mixed::Value(choice);
-        let slug = choice.map(FlowLook::name).unwrap_or("off");
-        let label = match choice {
-            None => "Off",
-            Some(FlowLook::Dots) => "Dots",
-            Some(FlowLook::Dashes) => "Dashes",
-            Some(FlowLook::Comet) => "Comet",
-            Some(FlowLook::Pulse) => "Pulse",
-        };
-        let help = match choice {
-            None => "No flow on this connector",
-            Some(FlowLook::Dots) => "Dots travel along the connector",
-            Some(FlowLook::Dashes) => "Short dashes travel along the connector",
-            Some(FlowLook::Comet) => "A comet head with a trailing tail",
-            Some(FlowLook::Pulse) => "One pulse traverses the connector and pauses",
-        };
-        buttons = buttons.child(
-            col()
-                .key(format!("style-flow-{slug}"))
-                .center()
-                .w(p.sp(28.0).max(24.0))
-                .h(p.sp(28.0).max(24.0))
-                .radius(p.sp(6.0).max(4.0))
-                .fill(if active { p.wash } else { Color::TRANSPARENT })
-                .role("button")
-                .label(label)
-                .help(help)
-                .focusable(true)
-                .child(flow_look_icon(
-                    choice,
-                    if active { p.accent } else { p.ink },
-                ))
-                .on_press(move |s: &mut AppState| s.set_flow_look(choice)),
-        );
+    let mut grid = col().key("style-flow-choice").gap(3.0);
+    for choices in ROWS {
+        let mut buttons = row().gap(3.0);
+        for choice in choices {
+            let active = current == Mixed::Value(choice);
+            let slug = choice.map(FlowLook::name).unwrap_or("off");
+            let label = match choice {
+                None => "Off",
+                Some(FlowLook::Dots) => "Dots",
+                Some(FlowLook::Dashes) => "Dashes",
+                Some(FlowLook::Comet) => "Comet",
+                Some(FlowLook::Pulse) => "Pulse",
+                Some(FlowLook::Surge) => "Surge",
+                Some(FlowLook::Beam) => "Beam",
+                Some(FlowLook::Chevrons) => "Chevrons",
+                Some(FlowLook::Tracer) => "Tracer",
+                Some(FlowLook::Glow) => "Glow",
+            };
+            let help = match choice {
+                None => "No flow on this connector",
+                Some(FlowLook::Dots) => "Dots travel along the connector",
+                Some(FlowLook::Dashes) => "Short dashes travel along the connector",
+                Some(FlowLook::Comet) => "A comet head with a trailing tail",
+                Some(FlowLook::Pulse) => "One pulse traverses the connector and pauses",
+                Some(FlowLook::Surge) => "Variable-width traveling ribbon",
+                Some(FlowLook::Beam) => "Curve-following tapered beam",
+                Some(FlowLook::Chevrons) => "Directional chevrons aligned to the path",
+                Some(FlowLook::Tracer) => "Draw-and-erase lit segment",
+                Some(FlowLook::Glow) => "Multi-layer translucent halo pulse",
+            };
+            buttons = buttons.child(
+                col()
+                    .key(format!("style-flow-{slug}"))
+                    .center()
+                    .w(p.sp(28.0).max(24.0))
+                    .h(p.sp(28.0).max(24.0))
+                    .radius(p.sp(6.0).max(4.0))
+                    .fill(if active { p.wash } else { Color::TRANSPARENT })
+                    .role("button")
+                    .label(label)
+                    .help(help)
+                    .focusable(true)
+                    .child(flow_look_icon(
+                        choice,
+                        if active { p.accent } else { p.ink },
+                    ))
+                    .on_press(move |s: &mut AppState| s.set_flow_look(choice)),
+            );
+        }
+        grid = grid.child(buttons);
     }
-    buttons
+    grid
 }
 
 /// Direction chips: forward, reverse or both ways.
@@ -1077,6 +1160,35 @@ fn flow_section(s: &AppState, p: &Palette, palette_colors: &[&str]) -> El {
             Mixed::Value(bits) => f32::from_bits(bits),
             Mixed::Mixed => Flow::default().size,
         };
+        let width_pulse = match s.connector_style_value(
+            |st| {
+                st.flow
+                    .as_ref()
+                    .map(|flow| flow.width_pulse.to_bits())
+                    .unwrap_or_else(|| Flow::default().width_pulse.to_bits())
+            },
+            s.defaults
+                .flow
+                .as_ref()
+                .map(|flow| flow.width_pulse.to_bits())
+                .unwrap_or_else(|| Flow::default().width_pulse.to_bits()),
+        ) {
+            Mixed::Value(bits) => f32::from_bits(bits),
+            Mixed::Mixed => Flow::default().width_pulse,
+        };
+        let end_colour = s.connector_style_value(
+            |st| {
+                st.flow
+                    .as_ref()
+                    .and_then(|flow| flow.end_color.clone())
+                    .unwrap_or_else(|| "auto".into())
+            },
+            s.defaults
+                .flow
+                .as_ref()
+                .and_then(|flow| flow.end_color.clone())
+                .unwrap_or_else(|| "auto".into()),
+        );
         let flow_invalid = hex_invalid(&s.flow_hex.borrow());
         body = body
             .child(flow_direction_row(direction, p))
@@ -1127,6 +1239,29 @@ fn flow_section(s: &AppState, p: &Palette, palette_colors: &[&str]) -> El {
                     );
                 },
             ))
+            .child(slider_row(
+                "style-flow-width-pulse",
+                "Width pulse",
+                format!("{:.0}%", width_pulse.clamp(0.0, 1.0) * 100.0),
+                width_pulse.clamp(0.0, 1.0),
+                p,
+                |s, phase, frac| {
+                    let pulse = frac.clamp(0.0, 1.0);
+                    s.connector_style_slider(
+                        phase,
+                        move |st| {
+                            if let Some(flow) = &mut st.flow {
+                                flow.width_pulse = pulse;
+                            }
+                        },
+                        move |defaults| {
+                            if let Some(flow) = &mut defaults.flow {
+                                flow.width_pulse = pulse;
+                            }
+                        },
+                    );
+                },
+            ))
             .child(
                 col()
                     .key("flow-colour")
@@ -1148,9 +1283,490 @@ fn flow_section(s: &AppState, p: &Palette, palette_colors: &[&str]) -> El {
                                 .on_edit(|s: &mut AppState| s.flow_hex.get_mut()),
                         ),
                     ),
+            )
+            .child(
+                col()
+                    .key("style-flow-end-color")
+                    .gap(3.0)
+                    .w_full()
+                    .child(small(p, "End colour"))
+                    .child(swatch_row(
+                        "flow-end-colour-swatches",
+                        palette_colors,
+                        end_colour,
+                        p,
+                        |s, colour| {
+                            let val = if colour == "auto" {
+                                None
+                            } else {
+                                Some(colour.to_owned())
+                            };
+                            s.set_flow_end_color(val);
+                        },
+                        None,
+                    )),
             );
     }
     section(p, "FLOW", body)
+}
+
+/// A tiny visual for one element effect kind, drawn in the style panel.
+fn effect_icon(kind: Option<EffectKind>, color: Color) -> El {
+    let mut shape = Shape::new();
+    let dot = |shape: Shape, x: f32, y: f32, r: f32| {
+        shape.fill(crate::geometry::ellipse([x, y], [r, r], 0.08), color)
+    };
+    match kind {
+        None => {
+            shape = shape.line([4.0, 16.0], [16.0, 4.0], 1.6, LineCap::Round, color);
+            shape = shape.stroke_with(
+                crate::geometry::ellipse([10.0, 10.0], [5.5, 5.5], 0.1),
+                true,
+                1.2,
+                LineCap::Round,
+                color.alpha(0.4),
+            );
+        }
+        Some(EffectKind::Glow) => {
+            shape = shape.fill(
+                crate::geometry::ellipse([10.0, 10.0], [6.8, 6.8], 0.08),
+                color.alpha(0.22),
+            );
+            shape = shape.fill(
+                crate::geometry::ellipse([10.0, 10.0], [4.3, 4.3], 0.08),
+                color.alpha(0.48),
+            );
+            shape = dot(shape, 10.0, 10.0, 2.2);
+        }
+        Some(EffectKind::Orbit) => {
+            shape = shape.stroke_with(
+                crate::geometry::ellipse([10.0, 10.0], [6.0, 4.5], 0.1),
+                true,
+                1.3,
+                LineCap::Round,
+                color.alpha(0.45),
+            );
+            shape = dot(shape, 15.2, 8.0, 2.2);
+        }
+        Some(EffectKind::Ripple) => {
+            shape = shape.stroke_with(
+                crate::geometry::ellipse([10.0, 10.0], [6.8, 6.8], 0.1),
+                true,
+                1.1,
+                LineCap::Round,
+                color.alpha(0.45),
+            );
+            shape = shape.stroke_with(
+                crate::geometry::ellipse([10.0, 10.0], [4.0, 4.0], 0.1),
+                true,
+                1.4,
+                LineCap::Round,
+                color,
+            );
+            shape = dot(shape, 10.0, 10.0, 1.4);
+        }
+        Some(EffectKind::Sheen) => {
+            shape = shape.stroke_with(
+                vec![[4.0, 5.0], [16.0, 5.0], [16.0, 15.0], [4.0, 15.0]],
+                true,
+                1.2,
+                LineCap::Round,
+                color.alpha(0.45),
+            );
+            shape = shape.fill(
+                vec![[8.0, 5.0], [12.0, 5.0], [9.5, 15.0], [5.5, 15.0]],
+                color.alpha(0.7),
+            );
+        }
+        Some(EffectKind::Highlight) => {
+            shape = shape.fill(
+                vec![[3.5, 7.5], [16.5, 7.5], [16.5, 13.0], [3.5, 13.0]],
+                color.alpha(0.4),
+            );
+            shape = shape.line([5.0, 10.2], [15.0, 10.2], 1.6, LineCap::Round, color);
+        }
+        Some(EffectKind::Trace) => {
+            shape = shape.stroke_with(
+                vec![
+                    [4.0, 14.0],
+                    [7.5, 6.5],
+                    [11.5, 13.0],
+                    [14.5, 7.5],
+                ],
+                false,
+                1.7,
+                LineCap::Round,
+                color,
+            );
+            shape = dot(shape, 14.5, 7.5, 2.0);
+        }
+        Some(EffectKind::Vortex) => {
+            shape = shape.stroke_with(
+                crate::geometry::ellipse([10.0, 10.0], [5.8, 5.8], 0.12),
+                true,
+                1.5,
+                LineCap::Round,
+                color.alpha(0.35),
+            );
+            shape = shape.stroke_with(
+                vec![[10.0, 4.2], [14.5, 6.5], [15.5, 11.0]],
+                false,
+                2.2,
+                LineCap::Round,
+                color,
+            );
+        }
+        Some(EffectKind::Boil) => {
+            shape = shape.stroke_with(
+                vec![
+                    [4.0, 10.0],
+                    [6.5, 7.0],
+                    [9.5, 12.5],
+                    [12.5, 7.5],
+                    [16.0, 10.5],
+                ],
+                false,
+                1.7,
+                LineCap::Round,
+                color,
+            );
+        }
+        Some(EffectKind::Breathe) => {
+            shape = shape.fill(
+                crate::geometry::ellipse([10.0, 10.0], [5.8, 5.8], 0.08),
+                color.alpha(0.3),
+            );
+            shape = shape.stroke_with(
+                crate::geometry::ellipse([10.0, 10.0], [3.5, 3.5], 0.1),
+                true,
+                1.6,
+                LineCap::Round,
+                color,
+            );
+        }
+        Some(EffectKind::Float) => {
+            shape = shape.fill(
+                crate::geometry::ellipse([10.0, 8.0], [4.2, 3.2], 0.08),
+                color,
+            );
+            shape = shape.line(
+                [6.5, 14.5],
+                [13.5, 14.5],
+                1.6,
+                LineCap::Round,
+                color.alpha(0.45),
+            );
+        }
+    }
+    canvas(shape).size(20.0, 20.0)
+}
+
+fn effect_kind_label(kind: Option<EffectKind>) -> (&'static str, &'static str) {
+    match kind {
+        None => ("Off", "No effect on this element"),
+        Some(EffectKind::Glow) => ("Glow", "Breathing multi-layer halo"),
+        Some(EffectKind::Orbit) => ("Orbit", "Comet orbiting the outline"),
+        Some(EffectKind::Ripple) => ("Ripple", "Expanding concentric rings"),
+        Some(EffectKind::Sheen) => ("Sheen", "Diagonal specular sweep"),
+        Some(EffectKind::Highlight) => ("Highlight", "Marker wipe across bounds"),
+        Some(EffectKind::Trace) => ("Trace", "Continuous self-drawing loop"),
+        Some(EffectKind::Vortex) => ("Vortex", "Chasing lit window along paths"),
+        Some(EffectKind::Boil) => ("Boil", "Hand-drawn living-ink wiggle"),
+        Some(EffectKind::Breathe) => ("Breathe", "Subtle scale pulse"),
+        Some(EffectKind::Float) => ("Float", "Gentle vertical hover"),
+    }
+}
+
+/// 2-row icon choice grid for element effects:
+/// Row 1: Off, Glow, Orbit, Ripple, Sheen, Highlight
+/// Row 2: Trace, Vortex, Boil, Breathe, Float
+fn effect_kind_grid(current: Mixed<Option<EffectKind>>, p: &Palette) -> El {
+    const ROW1: [Option<EffectKind>; 6] = [
+        None,
+        Some(EffectKind::Glow),
+        Some(EffectKind::Orbit),
+        Some(EffectKind::Ripple),
+        Some(EffectKind::Sheen),
+        Some(EffectKind::Highlight),
+    ];
+    const ROW2: [Option<EffectKind>; 5] = [
+        Some(EffectKind::Trace),
+        Some(EffectKind::Vortex),
+        Some(EffectKind::Boil),
+        Some(EffectKind::Breathe),
+        Some(EffectKind::Float),
+    ];
+    let make_row = |choices: &[Option<EffectKind>]| {
+        let mut buttons = row().gap(3.0);
+        for &choice in choices {
+            let active = current == Mixed::Value(choice);
+            let slug = choice.map(EffectKind::name).unwrap_or("off");
+            let (label, help) = effect_kind_label(choice);
+            buttons = buttons.child(
+                col()
+                    .key(format!("style-effect-{slug}"))
+                    .center()
+                    .w(p.sp(24.0).max(22.0))
+                    .h(p.sp(26.0).max(22.0))
+                    .radius(p.sp(6.0).max(4.0))
+                    .fill(if active { p.wash } else { Color::TRANSPARENT })
+                    .role("button")
+                    .label(label)
+                    .help(help)
+                    .focusable(true)
+                    .child(effect_icon(choice, if active { p.accent } else { p.ink }))
+                    .on_press(move |s: &mut AppState| s.set_effect_kind(choice)),
+            );
+        }
+        buttons
+    };
+    col()
+        .key("style-effect-choice")
+        .gap(3.0)
+        .child(make_row(&ROW1))
+        .child(make_row(&ROW2))
+}
+
+fn effect_trigger_row(current: Mixed<EffectTrigger>, p: &Palette) -> El {
+    let choices = [
+        (EffectTrigger::Always, "Always"),
+        (EffectTrigger::Enter, "On scene"),
+        (EffectTrigger::Arrival, "On arrival"),
+        (EffectTrigger::Click, "On click"),
+    ];
+    let mut buttons = row().key("style-effect-triggers").gap(3.0).flex_wrap();
+    for (trigger, label) in choices {
+        let active = current == Mixed::Value(trigger);
+        let slug = trigger.name();
+        buttons = buttons.child(
+            row()
+                .key(format!("style-effect-trigger-{slug}"))
+                .center()
+                .px(p.sp(6.0).max(4.0))
+                .py(p.sp(3.0).max(2.0))
+                .radius(p.sp(6.0).max(4.0))
+                .fill(if active { p.wash } else { Color::TRANSPARENT })
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .child(small(p, label).color(if active { p.accent } else { p.ink }))
+                .on_press(move |s: &mut AppState| s.set_effect_trigger(trigger)),
+        );
+    }
+    buttons
+}
+
+fn effect_speed_row(speed: f32, p: &Palette) -> El {
+    let presets = [
+        ("slow", 0.5_f32, "Slow 0.5×"),
+        ("normal", 1.0_f32, "Normal 1×"),
+        ("fast", 2.0_f32, "Fast 2×"),
+    ];
+    let mut buttons = row().key("style-effect-speed-presets").gap(3.0).flex_wrap();
+    for (slug, value, label) in presets {
+        let active = (speed - value).abs() < 0.05;
+        let color = if active { p.accent } else { p.ink };
+        buttons = buttons.child(
+            row()
+                .key(format!("style-effect-speed-{slug}"))
+                .center()
+                .px(p.sp(5.0).max(3.0))
+                .py(p.sp(3.0).max(2.0))
+                .radius(p.sp(6.0).max(4.0))
+                .fill(if active { p.wash } else { Color::TRANSPARENT })
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .child(small(p, label).color(color))
+                .on_press(move |s: &mut AppState| s.set_effect_speed(value)),
+        );
+    }
+    buttons
+}
+
+/// The element EFFECT controls shown under More for any non-scene selection.
+fn effect_section(s: &AppState, p: &Palette, palette_colors: &[&str]) -> El {
+    let kind = s.effect_style_value(
+        |st| st.effect.as_ref().map(|fx| fx.kind),
+        s.defaults.effect.as_ref().map(|fx| fx.kind),
+    );
+    let mut body = col().gap(6.0).w_full().child(effect_kind_grid(kind, p));
+    let on = !matches!(kind, Mixed::Value(None));
+    if on {
+        let trigger = s.effect_style_value(
+            |st| {
+                st.effect
+                    .as_ref()
+                    .map(|fx| fx.trigger)
+                    .unwrap_or_default()
+            },
+            s.defaults
+                .effect
+                .as_ref()
+                .map(|fx| fx.trigger)
+                .unwrap_or_default(),
+        );
+        let speed = match s.effect_style_value(
+            |st| {
+                st.effect
+                    .as_ref()
+                    .map(|fx| fx.speed.to_bits())
+                    .unwrap_or_else(|| Effect::default().speed.to_bits())
+            },
+            s.defaults
+                .effect
+                .as_ref()
+                .map(|fx| fx.speed.to_bits())
+                .unwrap_or_else(|| Effect::default().speed.to_bits()),
+        ) {
+            Mixed::Value(bits) => f32::from_bits(bits),
+            Mixed::Mixed => Effect::default().speed,
+        };
+        let intensity = match s.effect_style_value(
+            |st| {
+                st.effect
+                    .as_ref()
+                    .map(|fx| fx.intensity.to_bits())
+                    .unwrap_or_else(|| Effect::default().intensity.to_bits())
+            },
+            s.defaults
+                .effect
+                .as_ref()
+                .map(|fx| fx.intensity.to_bits())
+                .unwrap_or_else(|| Effect::default().intensity.to_bits()),
+        ) {
+            Mixed::Value(bits) => f32::from_bits(bits),
+            Mixed::Mixed => Effect::default().intensity,
+        };
+        let colour = s.effect_style_value(
+            |st| {
+                st.effect
+                    .as_ref()
+                    .and_then(|fx| fx.color.clone())
+                    .unwrap_or_else(|| "auto".into())
+            },
+            s.defaults
+                .effect
+                .as_ref()
+                .and_then(|fx| fx.color.clone())
+                .unwrap_or_else(|| "auto".into()),
+        );
+        let supports_end_color = matches!(
+            kind,
+            Mixed::Value(Some(
+                EffectKind::Orbit | EffectKind::Vortex | EffectKind::Glow
+            )) | Mixed::Mixed
+        );
+        body = body
+            .child(effect_trigger_row(trigger, p))
+            .child(effect_speed_row(speed, p))
+            .child(slider_row(
+                "style-effect-speed",
+                "Speed",
+                format!("{speed:.1}×"),
+                ((speed - 0.1) / 4.9).clamp(0.0, 1.0),
+                p,
+                |s, phase, frac| {
+                    let speed = (0.1 + frac * 4.9).clamp(0.1, 5.0);
+                    s.effect_style_slider(
+                        phase,
+                        move |st| {
+                            if let Some(fx) = &mut st.effect {
+                                fx.speed = speed;
+                            }
+                        },
+                        move |d| {
+                            if let Some(fx) = &mut d.effect {
+                                fx.speed = speed;
+                            }
+                        },
+                    );
+                },
+            ))
+            .child(slider_row(
+                "style-effect-intensity",
+                "Intensity",
+                format!("{intensity:.1}×"),
+                ((intensity - 0.1) / 1.9).clamp(0.0, 1.0),
+                p,
+                |s, phase, frac| {
+                    let intensity = (0.1 + frac * 1.9).clamp(0.1, 2.0);
+                    s.effect_style_slider(
+                        phase,
+                        move |st| {
+                            if let Some(fx) = &mut st.effect {
+                                fx.intensity = intensity;
+                            }
+                        },
+                        move |d| {
+                            if let Some(fx) = &mut d.effect {
+                                fx.intensity = intensity;
+                            }
+                        },
+                    );
+                },
+            ))
+            .child(
+                col()
+                    .key("style-effect-colour")
+                    .gap(3.0)
+                    .w_full()
+                    .child(small(p, "Colour"))
+                    .child(swatch_row(
+                        "effect-colour-swatches",
+                        palette_colors,
+                        colour,
+                        p,
+                        |s, colour| {
+                            let val = if colour == "auto" {
+                                None
+                            } else {
+                                Some(colour.to_owned())
+                            };
+                            s.set_effect_color(val);
+                        },
+                        None,
+                    )),
+            );
+        if supports_end_color {
+            let end_colour = s.effect_style_value(
+                |st| {
+                    st.effect
+                        .as_ref()
+                        .and_then(|fx| fx.end_color.clone())
+                        .unwrap_or_else(|| "auto".into())
+                },
+                s.defaults
+                    .effect
+                    .as_ref()
+                    .and_then(|fx| fx.end_color.clone())
+                    .unwrap_or_else(|| "auto".into()),
+            );
+            body = body.child(
+                col()
+                    .key("style-effect-end-color")
+                    .gap(3.0)
+                    .w_full()
+                    .child(small(p, "End colour"))
+                    .child(swatch_row(
+                        "effect-end-colour-swatches",
+                        palette_colors,
+                        end_colour,
+                        p,
+                        |s, colour| {
+                            let val = if colour == "auto" {
+                                None
+                            } else {
+                                Some(colour.to_owned())
+                            };
+                            s.set_effect_end_color(val);
+                        },
+                        None,
+                    )),
+            );
+        }
+    }
+    section(p, "EFFECT", body)
 }
 
 /// The elbow corner controls for connectors: the Sharp, Soft and Round presets and the radius
@@ -2019,6 +2635,15 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
     if want.connector {
         more.push(flow_section(s, p, palette_colors));
         more.push(relationship_section(s, p));
+    }
+    let has_non_scene_selection = s.selected.is_empty()
+        || s.store
+            .document
+            .elements
+            .iter()
+            .any(|e| s.selected.contains(&e.id) && e.kind != "scene");
+    if has_non_scene_selection {
+        more.push(effect_section(s, p, palette_colors));
     }
     if want.dash {
         more.push(section(
